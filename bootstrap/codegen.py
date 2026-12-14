@@ -44,6 +44,7 @@ RUNTIME_C = r'''/* ---- Mandela runtime (v0.5) ---------------------------------
 #include <stdint.h>
 #include <ctype.h>
 #include <math.h>
+#include <sys/stat.h>
 
 typedef struct MndStr MndStr;
 typedef struct MndList MndList;
@@ -1559,6 +1560,18 @@ static MndValue mnd_bi_write_file(MndValue p, MndValue data) {
     return mnd_nil_v();
 }
 
+static MndValue mnd_bi_file_exists(MndValue p) {
+    if (p.tag != MND_STR) mnd_panic("file_exists() expects a `str` path");
+    struct stat st;
+    return mnd_bool_v(stat(p.u.s->data, &st) == 0 && S_ISREG(st.st_mode));
+}
+
+static MndValue mnd_bi_dir_exists(MndValue p) {
+    if (p.tag != MND_STR) mnd_panic("dir_exists() expects a `str` path");
+    struct stat st;
+    return mnd_bool_v(stat(p.u.s->data, &st) == 0 && S_ISDIR(st.st_mode));
+}
+
 static MndValue mnd_bi_args(void) {
     MndList *src = mnd_g_args.u.l;
     MndValue out = mnd_list_lit(0, NULL);
@@ -1941,6 +1954,8 @@ class CodeGen:
             "pop": "mnd_bi_pop",
             "split": "mnd_bi_split", "substr": "mnd_bi_substr",
             "read_file": "mnd_bi_read_file", "write_file": "mnd_bi_write_file",
+            "file_exists": "mnd_bi_file_exists",
+            "dir_exists": "mnd_bi_dir_exists",
             "args": "mnd_bi_args", "fatal": "mnd_bi_fatal", "exit": "mnd_bi_exit",
             "range": "mnd_range_err",
             "alloc": "mnd_bi_alloc", "arena_new": "mnd_bi_arena_new",

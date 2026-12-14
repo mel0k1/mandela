@@ -218,7 +218,7 @@ class Lowering:
             return sig[name]
         if name in self.fns:
             return self.fns[name][1]
-        raise NativeError("native backend: unknown function `%s`" % name)
+        raise NativeError("native backend: `%s` is not supported yet" % name)
 
     def gate(self, n):
         tag = n[0]
@@ -697,7 +697,7 @@ class Lowering:
             raise NativeError("`range` is only allowed in `for` loops", ln)
 
         if name not in self.fns:
-            raise NativeError("native backend: unknown function `%s`" % name,
+            raise NativeError("native backend: `%s` is not supported yet" % name,
                               ln)
         ptypes, ret = self.fns[name]
         if len(args) != len(ptypes):

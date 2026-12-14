@@ -1154,6 +1154,13 @@ def bi_file_exists(args, ip):
     return os.path.isfile(p)
 
 
+def bi_dir_exists(args, ip):
+    p = one_arg(args, "dir_exists()")
+    if not isinstance(p, str):
+        raise Panic("dir_exists() expects a `str` path")
+    return os.path.isdir(p)
+
+
 def bi_write_file(args, ip):
     if len(args) != 2:
         raise Panic("write_file() takes exactly 2 arguments but %d were given" % len(args))
@@ -1400,7 +1407,7 @@ BUILTINS = {
     "int": bi_int, "f64": bi_f64, "chr": bi_chr, "ord": bi_ord,
     "push": bi_push, "pop": bi_pop,
     "split": bi_split, "substr": bi_substr, "read_file": bi_read_file,
-    "file_exists": bi_file_exists,
+    "file_exists": bi_file_exists, "dir_exists": bi_dir_exists,
     "write_file": bi_write_file, "args": lambda a, ip: list(ip.argv),
     "fatal": bi_fatal, "exit": bi_exit, "range": bi_range,
     "alloc": bi_alloc, "arena_new": bi_arena_new, "arena_alloc": bi_arena_alloc,
