@@ -1,0 +1,3 @@
+def scale(n: int) -> int:
+    let adder = fn(x: int) -> int: return x + n * 100
+    return adder(7)

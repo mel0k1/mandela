@@ -1,4 +1,4 @@
-# The Mandela Language Specification — v0.10.0
+# The Mandela Language Specification — v0.11.0
 
 Status: draft, implemented by the compiler in `src/` and the code
 generator in `bootstrap/codegen.py`.
@@ -121,6 +121,44 @@ let r: list[int] = swap[int](1, 2)
   parameters are a checker-time contract only.
 - Generic functions are imported like ordinary ones; each importing module
   states its own type arguments at the call.
+
+### 4.2 Function values and closures
+
+```text
+def apply(f: fn(int, int) -> int, x: int, y: int) -> int:
+    return f(x, y)
+
+let g = add
+print(apply(g, 2, 3))
+
+let adder = fn(x: int) -> int: return x + 10
+```
+
+- A function used without a call is a value: `let g = add`. Its type is
+  `fn(T1, ..., Tn) -> R`; a function declared with no `->` has return type
+  `nil`, written `fn(...) -> nil`.
+- Function types are annotations: parameters of type `fn(...)` receive
+  functions, and functions may return functions.
+- A lambda is an anonymous function expression: `fn(x: int) -> int: body`,
+  with the same two block forms as `def`. Parameter annotations are
+  mandatory. A lambda with no parameters must declare `-> R`, otherwise the
+  sequence would be read as a call.
+- Any expression of function type may be called: a name (`g(1, 2)`), an
+  index (`fns[0](10)`), a call result (`make_adder(5)(1)`).
+- Calling a value that is not a function is `E0618`; comparing functions
+  with `==` or `!=` is `E0369`; a wrong argument count or type is `E0061` /
+  `E0308`.
+- Built-ins cannot be used as values: `let f = print` is `E0425`. Methods
+  are not first-class: `b.get` outside a call is an error.
+- A lambda captures the local variables it reads from enclosing scopes by
+  value, at the moment of creation. Later changes to the originals are not
+  visible through the closure. Assigning to a captured variable inside the
+  lambda is `E0384`; assigning to a field of a captured receiver is `E0384`
+  too.
+- Global variables are read live, not captured. Top-level functions are
+  called directly and are not captured.
+- A function value that is called with the wrong number of arguments panics
+  at run time (the compiler rejects it first in checked programs).
 
 ## 5. Structs
 
@@ -641,6 +679,8 @@ pass the strict check and `mandela build src/main.mnd` compiles the compiler
 itself into a native executable. The direct backend does not model type
 parameters; programs that use generics route to `mandela build`, which
 emits one body per declaration and one struct table per instantiation.
+Functions as values, lambdas and closures also route to `mandela build`:
+the direct backend reports them as unsupported rather than miscompiling.
 
 Memory model in v0.5: runtime objects (strings, lists, dicts, structs) are
 allocated from a process-wide arena and live for the duration of the process.

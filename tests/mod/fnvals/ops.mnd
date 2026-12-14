@@ -1,0 +1,5 @@
+def combine(a: int, b: int) -> int:
+    return a * 10 + b
+
+def twice(f: fn(int, int) -> int, x: int, y: int) -> int:
+    return f(f(x, y), y)

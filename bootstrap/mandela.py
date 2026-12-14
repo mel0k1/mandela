@@ -281,6 +281,7 @@ class Parser:
     def __init__(self, toks):
         self.toks = toks
         self.i = 0
+        self.justblock = False
 
     def peek(self):
         return self.toks[self.i]
@@ -477,6 +478,17 @@ class Parser:
             inner = self.parse_type()
             self.expect("op", "]", "`]`")
             return "ptr[%s]" % inner
+        if t[1] == "fn" and self.at("op", "("):
+            self.next()
+            sig = "fn("
+            if not self.at("op", ")"):
+                sig = sig + self.parse_type()
+                while self.eat("op", ","):
+                    sig = sig + "," + self.parse_type()
+            self.expect("op", ")", "`)`")
+            if self.eat("op", "->"):
+                return sig + ")->" + self.parse_type()
+            return sig + ")->nil"
         if self.at("op", "["):
             self.next()
             nm = t[1] + "[" + self.parse_type()
@@ -488,6 +500,7 @@ class Parser:
 
     def parse_block(self):
         self.expect("op", ":", "`:`")
+        self.justblock = False
         if self.eat("nl"):
             if not self.at("indent"):
                 t = self.peek()
@@ -505,23 +518,29 @@ class Parser:
                 t = self.peek()
                 raise CompileError("unexpected end of file: unclosed block", t[2], t[3])
             self.next()
+            self.justblock = True
             return body
-        return [self.parse_simple()]
+        body = [self.parse_simple()]
+        self.justblock = True
+        return body
 
     def parse_stmt(self):
         if self.at("kw", "if"):
-            return self.parse_if()
-        if self.at("kw", "while"):
-            return self.parse_while()
-        if self.at("kw", "for"):
-            return self.parse_for()
-        if self.at("kw", "unsafe"):
-            return self.parse_unsafe()
-        if self.at("kw", "import") or self.at("kw", "from"):
-            t = self.peek()
-            raise CompileError("`import` is only allowed at the top level of a module",
-                               t[2], t[3])
-        return self.parse_simple()
+            node = self.parse_if()
+        elif self.at("kw", "while"):
+            node = self.parse_while()
+        elif self.at("kw", "for"):
+            node = self.parse_for()
+        elif self.at("kw", "unsafe"):
+            node = self.parse_unsafe()
+        else:
+            if self.at("kw", "import") or self.at("kw", "from"):
+                t = self.peek()
+                raise CompileError("`import` is only allowed at the top level of a module",
+                                   t[2], t[3])
+            return self.parse_simple()
+        self.justblock = False
+        return node
 
     def parse_unsafe(self):
         t = self.next()
@@ -545,7 +564,12 @@ class Parser:
             self.next()
         elif not (self.at("eof") or self.at("dedent")):
             t = self.peek()
-            raise CompileError("expected end of line, found %s" % describe(t), t[2], t[3])
+            if t[0] == "op" and t[1] in (",", ")", "]", "}"):
+                self.justblock = False
+                return node
+            if not self.justblock:
+                raise CompileError("expected end of line, found %s" % describe(t), t[2], t[3])
+        self.justblock = False
         return node
 
     def parse_let(self):
@@ -667,6 +691,51 @@ class Parser:
             return ["un", "-", self.parse_unary(), op[2], op[3]]
         return self.parse_postfix()
 
+    def lambda_ahead(self):
+        depth = 0
+        hascolon = False
+        i = self.i + 1
+        while i < len(self.toks):
+            t = self.toks[i]
+            if t[0] == "op" and t[1] in ("(", "[", "{"):
+                depth = depth + 1
+            elif t[0] == "op" and t[1] in (")", "]", "}"):
+                depth = depth - 1
+                if depth == 0:
+                    nt = self.toks[i + 1]
+                    if nt[0] == "op" and nt[1] == "->":
+                        return True
+                    return hascolon and nt[0] == "op" and nt[1] == ":"
+            elif depth == 1 and t[0] == "op" and t[1] == ":":
+                hascolon = True
+            i = i + 1
+        return False
+
+    def parse_fnexpr(self):
+        t = self.next()
+        self.expect("op", "(", "`(`")
+        params = []
+        if not self.at("op", ")"):
+            while True:
+                is_mut = False
+                if self.at("kw", "mut"):
+                    self.next()
+                    is_mut = True
+                pn = self.expect("id", None, "a parameter name")
+                self.expect("op", ":", "`:`")
+                pt = self.parse_type()
+                params.append([pn[1], pt, pn[2], pn[3]])
+                if not self.eat("op", ","):
+                    break
+                if self.at("op", ")"):
+                    break
+        self.expect("op", ")", "`)`")
+        ret = ""
+        if self.eat("op", "->"):
+            ret = self.parse_type()
+        body = self.parse_block()
+        return ["fnexpr", params, ret, body, t[2], t[3]]
+
     def parse_postfix(self):
         e = self.parse_atom()
         while True:
@@ -725,6 +794,8 @@ class Parser:
                 return self.parse_slit()
             if nxt[0] == "op" and nxt[1] == "[" and self.scan_targs(1, "{"):
                 return self.parse_slit()
+            if t[1] == "fn" and nxt[0] == "op" and nxt[1] == "(" and self.lambda_ahead():
+                return self.parse_fnexpr()
             self.next()
             return ["var", t[1], t[2], t[3]]
         if t[0] == "kw":
@@ -987,6 +1058,8 @@ def format_value(v, nested=False):
         return v
     if isinstance(v, list):
         return "[" + ", ".join(format_value(x, True) for x in v) + "]"
+    if isinstance(v, tuple) and len(v) == 3 and isinstance(v[1], list):
+        return "<fn>"
     if isinstance(v, MStruct):
         parts = ["%s: %s" % (f[0], format_value(v.vals[f[0]], True))
                  for f in v.sd.fields]
@@ -1472,6 +1545,76 @@ def call_dict_method(d, name, args):
     return fn(d, args)
 
 
+def _need_stmts(stmts, bound, out):
+    for s in stmts:
+        _need_stmt(s, bound, out)
+
+
+def _need_stmt(s, bound, out):
+    t = s[0]
+    if t == "let":
+        _need_expr(s[3], bound, out)
+        bound.add(s[1])
+    elif t == "assign":
+        if s[1][0] != "var":
+            _need_expr(s[1], bound, out)
+        _need_expr(s[2], bound, out)
+    elif t == "expr":
+        _need_expr(s[1], bound, out)
+    elif t == "return":
+        if s[1] is not None:
+            _need_expr(s[1], bound, out)
+    elif t == "if":
+        for cond, body in s[1]:
+            _need_expr(cond, bound, out)
+            _need_stmts(body, set(bound), out)
+        if s[2] is not None:
+            _need_stmts(s[2], set(bound), out)
+    elif t == "while":
+        _need_expr(s[1], bound, out)
+        _need_stmts(s[2], set(bound), out)
+    elif t == "for":
+        _need_expr(s[2], bound, out)
+        _need_stmts(s[3], bound | {s[1]}, out)
+    elif t == "unsafe":
+        _need_stmts(s[1], bound, out)
+
+
+def _need_expr(e, bound, out):
+    if e is None or not isinstance(e, list):
+        return
+    t = e[0]
+    if t == "var":
+        if e[1] not in bound:
+            out.add(e[1])
+    elif t == "bin":
+        _need_expr(e[2], bound, out)
+        _need_expr(e[3], bound, out)
+    elif t == "un":
+        _need_expr(e[2], bound, out)
+    elif t == "call":
+        _need_expr(e[1], bound, out)
+        for a in e[2]:
+            _need_expr(a, bound, out)
+    elif t == "index":
+        _need_expr(e[1], bound, out)
+        _need_expr(e[2], bound, out)
+    elif t == "field":
+        _need_expr(e[1], bound, out)
+    elif t == "list":
+        for x in e[1]:
+            _need_expr(x, bound, out)
+    elif t == "dict":
+        for kv in e[1]:
+            _need_expr(kv[0], bound, out)
+            _need_expr(kv[1], bound, out)
+    elif t == "slit":
+        for f in e[2]:
+            _need_expr(f[1], bound, out)
+    elif t == "fnexpr":
+        _need_stmts(e[3], bound | set(p[0] for p in e[1]), out)
+
+
 BUILTINS = {
     "print": bi_print, "eprint": bi_eprint, "len": bi_len, "str": bi_str,
     "int": bi_int, "f64": bi_f64, "chr": bi_chr, "ord": bi_ord,
@@ -1734,6 +1877,21 @@ class Interp:
 
     def eval(self, node, env):
         tag = node[0]
+        if tag == "fnexpr":
+            root = env
+            while root.parent is not None:
+                root = root.parent
+            env2 = Env(root)
+            need = set()
+            _need_stmts(node[3], set(p[0] for p in node[1]), need)
+            for name in need:
+                scope = env
+                while scope is not None and scope is not root:
+                    if name in scope.vars:
+                        env2.vars[name] = scope.vars[name]
+                        break
+                    scope = scope.parent
+            return (node[1], node[3], env2)
         if tag == "num":
             return node[1] if node[1] < (1 << 63) else wrap64(node[1])
         if tag == "fnum" or tag == "str" or tag == "bool":
@@ -1845,7 +2003,11 @@ class Interp:
         if fn[0] == "field":
             return self.eval_method(node, env)
         if fn[0] != "var":
-            raise Panic("cannot call a non-function expression")
+            args = [self.eval(a, env) for a in node[2]]
+            f = self.eval(fn, env)
+            if not isinstance(f, tuple):
+                raise Panic("cannot call a non-function value")
+            return self.call_fn(f, None, args, "<expr>")
         name = fn[1]
         args = [self.eval(a, env) for a in node[2]]
         b = BUILTINS.get(name)

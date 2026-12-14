@@ -31,6 +31,7 @@ class Unit:
         self.pending = []
         self.import_seq = []
         self.fns = []
+        self.fn_params = {}
         self.lets = []
         self.structs = []
         self.structmap = {}
@@ -40,7 +41,8 @@ class Unit:
         if name in self.submods:
             return ("module", self.submods[name])
         if name in self.fns:
-            return ("fn", "mnd_fn_" + self.prefix + name)
+            return ("fn", "mnd_fn_" + self.prefix + name,
+                    self.fn_params.get(name, 0))
         if name in self.lets:
             return ("global", "g_" + self.prefix + name)
         if name in self.structs:
@@ -205,7 +207,11 @@ typedef struct MndValue MndValue;
 typedef struct MndArena MndArena;
 typedef struct MndPtr MndPtr;
 
-typedef enum { MND_NIL = 0, MND_INT, MND_FLOAT, MND_BOOL, MND_STR, MND_LIST, MND_STRUCT, MND_DICT, MND_PTR, MND_ARENA } MndTag;
+typedef MndValue (*MndCfn)(void *env, int64_t n, const MndValue *args);
+
+typedef struct { MndCfn fn; void *env; int64_t nparams; } MndFnPair;
+
+typedef enum { MND_NIL = 0, MND_INT, MND_FLOAT, MND_BOOL, MND_STR, MND_LIST, MND_STRUCT, MND_DICT, MND_PTR, MND_ARENA, MND_FN } MndTag;
 
 struct MndValue {
     MndTag tag;
@@ -219,6 +225,7 @@ struct MndValue {
         MndDict *d;
         MndPtr *pt;
         MndArena *ar;
+        MndFnPair *fnp;
     } u;
 };
 
@@ -287,6 +294,7 @@ static const char *mnd_type_name(MndValue v) {
     case MND_DICT: return "dict";
     case MND_PTR: return "ptr";
     case MND_ARENA: return "arena";
+    case MND_FN: return "fn";
     case MND_STRUCT: return v.u.st->def->name;
     }
     return "?";
@@ -299,6 +307,30 @@ static MndValue mnd_bool_v(int b) { MndValue v; v.tag = MND_BOOL; v.u.b = b ? 1 
 static MndValue mnd_ptr_v(int tag, void *p) { MndValue v; v.tag = (MndTag)tag; v.u.s = p; return v; }
 static MndValue mnd_ptr_val(MndPtr *p) { MndValue v; v.tag = MND_PTR; v.u.pt = p; return v; }
 static MndValue mnd_arena_v(MndArena *a) { MndValue v; v.tag = MND_ARENA; v.u.ar = a; return v; }
+
+static MndValue mnd_fn_val(MndCfn fn, void *env, int64_t nparams) {
+    MndFnPair *fp = mnd_alloc(sizeof(MndFnPair));
+    fp->fn = fn;
+    fp->env = env;
+    fp->nparams = nparams;
+    MndValue v;
+    v.tag = MND_FN;
+    v.u.fnp = fp;
+    return v;
+}
+
+static MndValue mnd_call_value(MndValue f, const char *name, int64_t n,
+                               const MndValue *args) {
+    if (f.tag != MND_FN) mnd_panic("cannot call a non-function value");
+    MndFnPair *fp = f.u.fnp;
+    if (n != fp->nparams) {
+        char msg[160];
+        snprintf(msg, sizeof(msg), "function `%s` takes %lld argument(s) but %lld were given",
+                 name, (long long)fp->nparams, (long long)n);
+        mnd_panic(msg);
+    }
+    return fp->fn(fp->env, n, args);
+}
 
 static MndStr *mnd_str_new(const char *data, int64_t len) {
     MndStr *s = mnd_alloc(sizeof(MndStr));
@@ -493,6 +525,9 @@ static void mnd_format_into(MndBuf *b, MndValue v, int nested) {
         break;
     case MND_ARENA:
         mnd_buf_cstr(b, "<arena>");
+        break;
+    case MND_FN:
+        mnd_buf_cstr(b, "<fn>");
         break;
     }
 }
@@ -1780,6 +1815,9 @@ class CodeGen:
         self.globals = {}
         self.structmap = {}
         self.struct_order = []
+        self.lam_n = 0
+        self.lam_queue = []
+        self.fn_arity = {}
         self.struct_fields = {}
         self.struct_methods = {}
         self.struct_display = {}
@@ -1806,6 +1844,31 @@ class CodeGen:
         cname = self.newname("v_" + name)
         self.scopes[-1][name] = cname
         return cname
+
+    def declare_expr(self, name, cexpr):
+        self.scopes[-1][name] = cexpr
+
+    def lookup_scope(self, name):
+        for sc in reversed(self.scopes):
+            if name in sc:
+                return sc[name]
+        return None
+
+    def fn_value(self, cname):
+        tr = "mnd_tr_" + cname[len("mnd_fn_"):]
+        k = self.fn_arity.get(cname, 0)
+        return "mnd_fn_val(%s, NULL, %d)" % (tr, k)
+
+    def value_call(self, cv, name, es):
+        if es:
+            pre, na = self.temps(es)
+            arr = "(const MndValue[]){%s}" % ", ".join(na)
+        else:
+            pre = ""
+            arr = "NULL"
+        name_lit, _ = c_str(name)
+        return "({ %s mnd_call_value(%s, %s, %d, %s); })" % (
+            pre, cv, name_lit, len(es), arr)
 
     def lookup(self, name):
         for sc in reversed(self.scopes):
@@ -1858,6 +1921,8 @@ class CodeGen:
             elif it[0] == "def":
                 self.fns.append((unit, it))
                 unit.fns.append(it[1])
+                unit.fn_params[it[1]] = len(it[2])
+                self.fn_arity["mnd_fn_%s%s" % (unit.prefix, it[1])] = len(it[2])
             elif it[0] == "let" and it[1] not in unit.lets:
                 unit.lets.append(it[1])
                 self.gdecls.append("static MndValue g_%s;" % (unit.prefix + it[1]))
@@ -2028,8 +2093,7 @@ class CodeGen:
         if r[0] == "global":
             return r[1]
         if r[0] == "fn":
-            fail("error: `%s.%s` is a function; functions are not values yet "
-                 "(see the roadmap)" % (m.dotted, node[2]))
+            return self.fn_value(r[1])
         if r[0] == "struct":
             fail("error: `%s.%s` is a struct; import it with `from` and use "
                  "`%s{...}`" % (m.dotted, node[2], node[2]))
@@ -2063,7 +2127,11 @@ class CodeGen:
             if isinstance(cname, tuple):
                 if cname[0] == "global":
                     return cname[1]
+                if cname[0] == "fn":
+                    return self.fn_value(cname[1])
                 fail("error: `%s` cannot be used as a value here" % node[1])
+            if cname.startswith("mnd_fn_"):
+                return self.fn_value(cname)
             return cname
         if tag == "list":
             return self.call_arr("mnd_list_lit", [self.expr(x) for x in node[1]])
@@ -2086,6 +2154,8 @@ class CodeGen:
                 narr = "NULL"
             return "({ %s mnd_struct_lit(&mnd_def_%s, %d, %s, %s); })" % (
                 pre, self.structmap.get(node[1], node[1]), len(es), narr, arr)
+        if tag == "fnexpr":
+            return self.gen_fnexpr(node)
         if tag == "field":
             mv = self.module_value(node)
             if mv is not None:
@@ -2158,16 +2228,11 @@ class CodeGen:
             return "({ %s %s mnd_call_method(%s, %s, %d, %s); })" % (
                 pre_r, pre_a, nr[0], name_lit, len(es), arr)
         if fnode[0] != "var":
-            return "mnd_call_err()"
+            ct = self.expr(fnode)
+            es = [self.expr(a) for a in node[2]]
+            return self.value_call(ct, "<expr>", es)
         name = fnode[1]
         es = [self.expr(a) for a in node[2]]
-        b = self.globals.get(name)
-        if isinstance(b, tuple):
-            if b[0] == "fn":
-                return self.calln(b[1], es)
-            fail("error: `%s` is not callable here" % name)
-        if isinstance(b, str) and b.startswith("g_"):
-            fail("error: cannot call variable `%s`" % name)
         builtins = {
             "print": "mnd_bi_print", "eprint": "mnd_bi_eprint", "len": "mnd_bi_len",
             "str": "mnd_bi_str", "int": "mnd_bi_int", "f64": "mnd_bi_f64",
@@ -2187,6 +2252,16 @@ class CodeGen:
         }
         if name in builtins:
             return self.calln(builtins[name], es)
+        cv = self.lookup_scope(name)
+        if cv is not None:
+            return self.value_call(cv, name, es)
+        b = self.globals.get(name)
+        if isinstance(b, tuple):
+            if b[0] == "fn":
+                return self.calln(b[1], es)
+            fail("error: `%s` is not callable here" % name)
+        if isinstance(b, str) and b.startswith("g_"):
+            return self.value_call(b, name, es)
         if isinstance(b, str):
             return self.calln(b, es)
         return self.calln("mnd_fn_" + name, es)
@@ -2317,6 +2392,136 @@ class CodeGen:
             self.struct_display[sym] = self.struct_display[bsym] + nm[bi:]
         u.structmap[nm] = sym
 
+    # -- functions as values ----------------------------------------------------
+
+    def need_stmts(self, stmts, bound, out):
+        for s in stmts:
+            self.need_stmt(s, bound, out)
+
+    def need_stmt(self, s, bound, out):
+        t = s[0]
+        if t == "let":
+            self.need_expr(s[3], bound, out)
+            bound.add(s[1])
+        elif t == "assign":
+            if s[1][0] != "var":
+                self.need_expr(s[1], bound, out)
+            self.need_expr(s[2], bound, out)
+        elif t == "expr":
+            self.need_expr(s[1], bound, out)
+        elif t == "return":
+            if s[1] is not None:
+                self.need_expr(s[1], bound, out)
+        elif t == "if":
+            for cond, body in s[1]:
+                self.need_expr(cond, bound, out)
+                self.need_stmts(body, set(bound), out)
+            if s[2] is not None:
+                self.need_stmts(s[2], set(bound), out)
+        elif t == "while":
+            self.need_expr(s[1], bound, out)
+            self.need_stmts(s[2], set(bound), out)
+        elif t == "for":
+            self.need_expr(s[2], bound, out)
+            self.need_stmts(s[3], bound | {s[1]}, out)
+        elif t == "unsafe":
+            self.need_stmts(s[1], bound, out)
+
+    def need_expr(self, e, bound, out):
+        if e is None or not isinstance(e, list):
+            return
+        t = e[0]
+        if t == "var":
+            if e[1] not in bound:
+                out.add(e[1])
+        elif t == "bin":
+            self.need_expr(e[2], bound, out)
+            self.need_expr(e[3], bound, out)
+        elif t == "un":
+            self.need_expr(e[2], bound, out)
+        elif t == "call":
+            self.need_expr(e[1], bound, out)
+            for a in e[2]:
+                self.need_expr(a, bound, out)
+        elif t == "index":
+            self.need_expr(e[1], bound, out)
+            self.need_expr(e[2], bound, out)
+        elif t == "field":
+            self.need_expr(e[1], bound, out)
+        elif t == "list":
+            for x in e[1]:
+                self.need_expr(x, bound, out)
+        elif t == "dict":
+            for kv in e[1]:
+                self.need_expr(kv[0], bound, out)
+                self.need_expr(kv[1], bound, out)
+        elif t == "slit":
+            for f in e[2]:
+                self.need_expr(f[1], bound, out)
+        elif t == "fnexpr":
+            inner_bound = bound | set(p[0] for p in e[1])
+            self.need_stmts(e[3], inner_bound, out)
+
+    def gen_fnexpr(self, node):
+        params, body = node[1], node[3]
+        self.lam_n += 1
+        cname = "mnd_fn_lam_%d" % self.lam_n
+        need = set()
+        self.need_stmts(body, set(p[0] for p in params), need)
+        caps = []
+        for nm in sorted(need):
+            cv = self.lookup_scope(nm)
+            if cv is not None:
+                caps.append((nm, cv))
+        self.protos.append("static MndValue %s(void *, int64_t, const MndValue *);" % cname)
+        lam_body = []
+        self.lam_queue.append(lam_body)
+        self.push_scope()
+        decls = []
+        for i, p in enumerate(params):
+            pc = self.declare(p[0])
+            decls.append("MndValue %s = args[%d];" % (pc, i))
+        lam_body.append("static MndValue %s(void *mnd_cl, int64_t n, const MndValue *args) {" % cname)
+        lam_body.append("    (void)n;")
+        if caps:
+            lam_body.append("    const MndValue *cl_v = (const MndValue *)mnd_cl;")
+            for i, (nm, cv) in enumerate(caps):
+                self.declare_expr(nm, "cl_v[%d]" % i)
+        else:
+            lam_body.append("    (void)mnd_cl;")
+        for d in decls:
+            lam_body.append("    " + d)
+        for s in body:
+            self.stmt(s, lam_body)
+        lam_body.append("    return mnd_nil_v();")
+        lam_body.append("}")
+        self.pop_scope()
+        k = len(params)
+        if not caps:
+            return "mnd_fn_val(%s, NULL, %d)" % (cname, k)
+        parts = ["({ MndValue *cl_e = mnd_alloc(sizeof(MndValue) * %d);" % len(caps)]
+        for i, (nm, cv) in enumerate(caps):
+            parts.append(" cl_e[%d] = %s;" % (i, cv))
+        parts.append(" mnd_fn_val(%s, cl_e, %d); })" % (cname, len(caps)))
+        return "".join(parts)
+
+    def gen_trampoline(self, unit, f):
+        name, params = f[1], f[2]
+        cname = "mnd_fn_%s%s" % (unit.prefix, name)
+        tr = "mnd_tr_%s%s" % (unit.prefix, name)
+        k = len(params)
+        self.protos.append("static MndValue %s(void *, int64_t, const MndValue *);" % tr)
+        self.bodies.append("static MndValue %s(void *mnd_env, int64_t n, const MndValue *args) {" % tr)
+        self.bodies.append("    (void)mnd_env;")
+        if k == 0:
+            self.bodies.append("    (void)n; (void)args;")
+            self.bodies.append("    return %s();" % cname)
+        else:
+            self.bodies.append('    if (n != %d) mnd_panic_arity("%s", %d, n);' % (k, name, k))
+            self.bodies.append("    return %s(%s);" % (
+                cname, ", ".join("args[%d]" % i for i in range(k))))
+        self.bodies.append("}")
+
     # -- top level --------------------------------------------------------------
 
     def generate(self, prog):
@@ -2354,6 +2559,8 @@ class CodeGen:
             self.gen_fn(unit, m, sname=sname)
         for unit, f in self.fns:
             self.gen_fn(unit, f)
+        for unit, f in self.fns:
+            self.gen_trampoline(unit, f)
         for u in prog.order:
             self.gen_init(u)
         parts = [RUNTIME_C, ""]
@@ -2363,6 +2570,8 @@ class CodeGen:
         parts.append("")
         parts.extend(self.gdecls)
         parts.extend(self.bodies)
+        for lam_lines in self.lam_queue:
+            parts.extend(lam_lines)
         parts.append("")
         parts.append("int main(int argc, char **argv) {")
         parts.append("    mnd_g_args = mnd_rt_args(argc, argv);")
@@ -2389,6 +2598,8 @@ class CodeGen:
             nm[n] = "g_" + unit.prefix + n
         for bname, b in unit.binds.items():
             nm[bname] = b
+            if isinstance(b, tuple) and b[0] == "fn":
+                self.fn_arity[b[1]] = b[2]
         unit.namemap = nm
 
     def gen_init(self, unit):

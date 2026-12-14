@@ -43,6 +43,7 @@ UNSUPPORTED_EXPR = {
     "dict": "dict literals",
     "slit": "struct literals",
     "field": "field access",
+    "fnexpr": "functions as values",
 }
 
 def type_of_ann(ann, ln):

@@ -1,0 +1,8 @@
+def main_test() -> int:
+    let mut c = 1
+    let inc = fn() -> int:
+        c = c + 1
+        return c
+    return inc()
+
+print(main_test())

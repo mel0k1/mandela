@@ -1,0 +1,9 @@
+from ops import combine
+from extras import scale
+import ops
+
+let f = combine
+print(f(2, 3))
+print(scale(4))
+let g = ops.twice
+print(g(f, 1, 2))

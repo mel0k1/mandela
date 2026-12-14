@@ -9,8 +9,8 @@
 [English](README_EN.md) | Русский
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v0.10%20generics-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-151%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v0.11%20functions--first--class-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-166%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -263,7 +263,7 @@ error[E0061]: this function takes 2 arguments but 1 arguments were supplied
 ./bin/mandela ast file.mnd              # дамп AST в s-выражениях (отладка)
 ```
 
-## Возможности v0.10
+## Возможности v0.11
 
 - Модули и пакеты: `import`, `import ... as`, `from ... import ...`;
   модуль это файл `.mnd`, пакет это каталог с `__init__.mnd` или без него
@@ -274,6 +274,10 @@ error[E0061]: this function takes 2 arguments but 1 arguments were supplied
 - Дженерики: `def swap[T](a: T, b: T) -> list[T]`, `struct Box[T]` с методами;
   явные типо-аргументы в точке вызова (`swap[int](1, 2)`, `Box[int]{val: 1}`),
   подстановка проверяется чекером, рантайм остаётся динамическим
+- Функции первого класса: `let g = add`, лямбды
+  `fn(x: int) -> int: return x * 2`, замыкания с захватом локалей по значению,
+  функции как параметры (`fn(int) -> int`) и результаты, вызов по любому
+  выражению (`fns[0](10)`, `make_adder(5)(1)`)
 - Числа с плавающей точкой `f64` (IEEE 754): литералы `2.5`, `1.5e-3`,
   арифметика без паник (`inf`/`nan`), кратчайший round-trip вывод,
   математика `abs sqrt floor ceil round pow`, явные конверсии `f64()`/`int()`
@@ -310,7 +314,7 @@ error[E0061]: this function takes 2 arguments but 1 arguments were supplied
 | v0.8 | Модули в кодогенерации: нативная сборка программ с импортами, самосборка через `--emit c` |
 | v0.9 | Самосборка: токены и AST на структурах, компилятор проверяет себя строгим чекером и собирает себя в нативный бинарь |
 | v0.10 | Дженерики: функции и структуры с типо-параметрами, подстановки проверяются чекером в точке вызова |
-| v0.11 | Функции первого класса: значения-функции, замыкания, передача функций в параметры |
+| v0.11 | Функции первого класса: значения, лямбды и замыкания с захватом по значению, функции как параметры и результаты |
 | v1.0 | Юникод-строки: посимвольные индексы и длина в нативном рантайме; коллекции: map, filter, sort |
 | v1.1 | Обработка ошибок: `Result[T, E]` и `?` для пользовательского кода; паники остаются для контрактов |
 | v1.2 | Релизный тулчейн: нативные бинарники компилятора для x86-64/ARM64, bootstrap удаляется из поставки |
@@ -318,7 +322,7 @@ error[E0061]: this function takes 2 arguments but 1 arguments were supplied
 ## Разработка
 
 ```bash
-make test        # 151 тест: позитивные, негативные, паники, модули, дженерики, паритет нативной сборки и самосборка компилятора
+make test        # 166 тестов: позитивные, негативные, паники, модули, дженерики, функции первого класса, паритет нативной сборки и самосборка компилятора
 ```
 
 Каждый позитивный тест прогоняется дважды: интерпретатором и в скомпилированном
@@ -334,7 +338,7 @@ bootstrap/mandela.py бутстрап-движок (интерпретатор +
 bootstrap/codegen.py бэкенд кодогенерации
 bootstrap/native.py  прямой бэкенд машинного кода (x86-64/ARM64)
 src/*.mnd            компилятор Mandela (модули: err ast lexer parser checker main)
-spec/SPEC.md         спецификация языка v0.10
+spec/SPEC.md         спецификация языка v0.11
 examples/            примеры программ
 tests/               тесты (позитивные, негативные, паники, модули, нативные)
 ```

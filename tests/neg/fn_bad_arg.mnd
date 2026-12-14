@@ -1,0 +1,6 @@
+def apply(f: fn(int) -> int, x: int) -> int:
+    return f(x)
+
+let g = fn(x: int) -> int: return x
+
+print(apply(g, "a"))

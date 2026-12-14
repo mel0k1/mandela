@@ -1,0 +1,11 @@
+struct S:
+    v: int
+
+    def bump(self) -> int:
+        let f = fn() -> int:
+            self.v = self.v + 1
+            return self.v
+        return f()
+
+let s = S{v: 1}
+print(s.bump())

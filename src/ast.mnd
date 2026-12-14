@@ -70,6 +70,7 @@ struct Binding:
     rw: bool
     uses: int
     kind: str
+    lam: int
     line: int
     col: int
 
@@ -309,10 +310,18 @@ def mk_methsig(name: str, ptypes: list[str], ret: str, self_mut: bool,
     return MethSig{name: name, ptypes: ptypes, ret: ret, self_mut: self_mut,
                    d: d}
 
-def mk_binding(name: str, ty: str, rw: bool, kind: str, line: int,
-               col: int) -> Binding:
-    return Binding{name: name, ty: ty, rw: rw, uses: 0, kind: kind,
+def mk_binding(name: str, ty: str, rw: bool, kind: str, lam: int,
+               line: int, col: int) -> Binding:
+    return Binding{name: name, ty: ty, rw: rw, uses: 0, kind: kind, lam: lam,
                    line: line, col: col}
+
+def mk_fnexpr(params: list[Pair], ret: str, body: list[Node],
+              line: int, col: int) -> Node:
+    let mut n = mk_node("fnexpr", line, col)
+    n.ps = params
+    n.s2 = ret
+    n.xs = body
+    return n
 
 def mk_letsig(name: str, ty: str) -> LetSig:
     return LetSig{name: name, ty: ty}

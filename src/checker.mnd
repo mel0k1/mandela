@@ -19,6 +19,7 @@ let mut c_loading: list[str] = []
 let mut c_entry = ""
 let mut c_declared: list[str] = []
 let mut c_tps: list[str] = []
+let mut c_lamdepth = 0
 
 def ck_builtins() -> list[str]:
     return ["print", "eprint", "len", "str", "int", "f64", "chr", "ord",
@@ -67,6 +68,16 @@ def ck_err(code: str, msg: str, line: int, col: int):
     push(c_errs, fmt_error("error", code, msg, line, col))
 
 def ck_valid_type(t: str) -> bool:
+    if ck_is_fn(t):
+        let ci = ck_fn_paren_end(t)
+        if ci < 0:
+            return false
+        let inner = substr(t, 3, ci - 3)
+        if inner != "":
+            for pt in ck_split_targs(inner):
+                if not ck_valid_type(pt):
+                    return false
+        return ck_valid_type(substr(t, ci + 3, len(t) - ci - 3))
     if ck_in_list(c_tps, t):
         return true
     if t == "int" or t == "f64" or t == "str" or t == "bool" or t == "nil" or t == "Arena":
@@ -125,9 +136,9 @@ def ck_split_targs(s: str) -> list[str]:
     let mut i = 0
     while i < len(s):
         let c = s[i]
-        if c == "[":
+        if c == "[" or c == "(":
             depth = depth + 1
-        elif c == "]":
+        elif c == "]" or c == ")":
             depth = depth - 1
         elif c == "," and depth == 0:
             push(out, substr(s, start, i - start))
@@ -195,6 +206,97 @@ def ck_bad_type(t: str, line: int, col: int):
         return
     ck_err("E0412", "cannot find type `" + t + "` in this scope", line, col)
 
+def ck_is_fn(t: str) -> bool:
+    if len(t) < 5 or substr(t, 0, 3) != "fn(":
+        return false
+    return ck_fn_paren_end(t) >= 0
+
+def ck_fn_paren_end(t: str) -> int:
+    let mut depth = 0
+    let mut i = 2
+    while i < len(t):
+        let c = t[i]
+        if c == "(":
+            depth = depth + 1
+        elif c == ")":
+            depth = depth - 1
+            if depth == 0:
+                return i
+        i = i + 1
+    return -1
+
+def ck_fn_params(t: str) -> list[str]:
+    let ci = ck_fn_paren_end(t)
+    if ci < 0:
+        return []
+    let inner = substr(t, 3, ci - 3)
+    if inner == "":
+        return []
+    return ck_split_targs(inner)
+
+def ck_fn_ret(t: str) -> str:
+    let ci = ck_fn_paren_end(t)
+    if ci < 0:
+        return "nil"
+    return substr(t, ci + 3, len(t) - ci - 3)
+
+def ck_join_ptypes(ptypes: list[str], ret: str) -> str:
+    let mut sig = "fn("
+    let mut i = 0
+    while i < len(ptypes):
+        if i > 0:
+            sig = sig + ","
+        sig = sig + ptypes[i]
+        i = i + 1
+    if ret == "":
+        return sig + ")->nil"
+    return sig + ")->" + ret
+
+def ck_fn_sig_str(f: FnSig) -> str:
+    return ck_join_ptypes(f.ptypes, f.ret)
+
+def ck_check_fnval(ft: str, args: list[Node], pos: list[int]) -> str:
+    let ptypes = ck_fn_params(ft)
+    let ret = ck_fn_ret(ft)
+    if len(args) != len(ptypes):
+        ck_arity(len(ptypes), len(args), pos)
+    let mut i = 0
+    while i < len(args) and i < len(ptypes):
+        let at = ck_expr(args[i])
+        if at != ptypes[i] and at != "list[_]" and not ck_nil_or_wild_ptr(ptypes[i], at) and not ck_nil_into(ptypes[i], at):
+            let apos = args[i]
+            ck_err("E0308", "mismatched types: expected `" + ptypes[i] + "`, found `" + at + "`", apos.line, apos.col)
+        i = i + 1
+    return ret
+
+def ck_fnexpr(node: Node) -> str:
+    let saved_ret = c_ret
+    let saved_retc = c_retc
+    let saved_fn = c_fn
+    c_ret = node.s2
+    c_retc = 0
+    c_fn = true
+    c_lamdepth = c_lamdepth + 1
+    push(c_scopes, [])
+    for p in node.ps:
+        if p.b != "" and not ck_valid_type(p.b):
+            ck_bad_type(p.b, p.line, p.col)
+        ck_declare(p.a, p.b, true, "parameter", p.line, p.col)
+    for s in node.xs:
+        ck_stmt(s)
+    pop(c_scopes)
+    c_lamdepth = c_lamdepth - 1
+    c_ret = saved_ret
+    c_retc = saved_retc
+    c_fn = saved_fn
+    return ck_join_ptypes_sig(node.ps, node.s2)
+
+def ck_join_ptypes_sig(params: list[Pair], ret: str) -> str:
+    let mut ptypes: list[str] = []
+    for p in params:
+        push(ptypes, p.b)
+    return ck_join_ptypes(ptypes, ret)
+
 def ck_is_struct_name(t: str) -> bool:
     let bi = ck_top_bracket(t)
     if bi >= 0:
@@ -218,9 +320,9 @@ def ck_comma_at(s: str) -> int:
     let mut i = 0
     while i < len(s):
         let c = s[i]
-        if c == "[":
+        if c == "[" or c == "(":
             depth = depth + 1
-        elif c == "]":
+        elif c == "]" or c == ")":
             depth = depth - 1
         elif c == "," and depth == 0:
             return i
@@ -238,7 +340,10 @@ def ck_elem(t: str) -> str:
     return substr(t, 5, len(t) - 6)
 
 def ck_declare(name: str, ty: str, is_mut: bool, kind: str, line: int, col: int):
-    push(c_scopes[len(c_scopes) - 1], mk_binding(name, ty, is_mut, kind, line, col))
+    if ck_find_fn(name) != nil:
+        ck_err("E0428", "the name `" + name + "` is defined multiple times", line, col)
+        return
+    push(c_scopes[len(c_scopes) - 1], mk_binding(name, ty, is_mut, kind, c_lamdepth, line, col))
 
 def ck_new_scope() -> list[Binding]:
     return []
@@ -384,8 +489,7 @@ def ck_mod_field(dotted: str, name: str, line: int, col: int) -> str:
         return "int"
     let f = ck_mod_fn(rec, name)
     if f != nil:
-        ck_err("E0618", "function `" + dotted + "." + name + "` can only be called", line, col)
-        return "int"
+        return ck_fn_sig_str(f)
     let st = ck_mod_struct(rec, name)
     if st != nil:
         ck_err("E0412", "cannot find type `" + name + "` in this scope; import it with `from " + dotted + " import " + name + "`", line, col)
@@ -462,6 +566,7 @@ def ck_load_unit(dotted: str, path: str, line: int, col: int) -> ModRec:
     c_ret = ""
     c_retc = 0
     c_tps = []
+    c_lamdepth = 0
     ck_check_items(ast.xs)
     let mut rec = mk_modrec(dotted, path)
     rec.fns = c_funcs
@@ -546,7 +651,7 @@ def ck_bind_name(name: str, ty: str, kind: str, line: int, col: int) -> bool:
     if ck_lookup(name) != nil or ck_find_fn(name) != nil or ck_find_struct(name) != nil or ck_is_builtin(name):
         ck_err("E0252", "the name `" + name + "` is defined multiple times", line, col)
         return false
-    push(c_scopes[0], mk_binding(name, ty, false, kind, line, col))
+    push(c_scopes[0], mk_binding(name, ty, false, kind, c_lamdepth, line, col))
     return true
 
 def ck_do_import(node: Node):
@@ -643,6 +748,7 @@ def check_program(ast: Node) -> int:
     c_loading = []
     c_declared = []
     c_tps = []
+    c_lamdepth = 0
     c_entry = err_cur_path()
     ck_check_items(ast.xs)
     for e in c_errs:
@@ -858,7 +964,9 @@ def ck_assign(node: Node):
             ck_expr(node.y)
             return
         e.uses = e.uses + 1
-        if not e.rw:
+        if e.lam < c_lamdepth:
+            ck_err("E0384", "cannot assign to `" + target.s1 + "`, as it is captured inside a closure", target.line, target.col)
+        elif not e.rw:
             ck_err("E0384", "cannot assign to `" + target.s1 + "`, as it is not declared as mutable", target.line, target.col)
         let rt = ck_expr(node.y)
         if rt != e.ty and rt != "list[_]" and rt != "dict[_,_]" and not ck_nil_or_wild_ptr(e.ty, rt) and not ck_nil_into(e.ty, rt):
@@ -902,7 +1010,9 @@ def ck_assign_field(node: Node, target: Node):
     let bt = ck_expr(target.x)
     if target.x.tag == "var":
         let e = ck_lookup(target.x.s1)
-        if e != nil and not e.rw:
+        if e != nil and e.lam < c_lamdepth:
+            ck_err("E0384", "cannot assign to `" + target.x.s1 + "." + target.s1 + "`, as `" + target.x.s1 + "` is captured inside a closure", target.line, target.col)
+        elif e != nil and not e.rw:
             ck_err("E0384", "cannot assign to `" + target.x.s1 + "." + target.s1 + "`, as `" + target.x.s1 + "` is not declared as mutable", target.line, target.col)
     let mut base = bt
     let mut stas: list[str] = []
@@ -981,22 +1091,31 @@ def ck_expr(node: Node) -> str:
     elif tag == "nil":
         t = "nil"
     elif tag == "var":
-        let mut e = ck_lookup(node.s1)
-        if e == nil:
-            ck_err("E0425", "cannot find value `" + node.s1 + "` in this scope", node.line, node.col)
-            t = "int"
-        elif e.kind == "module":
-            ck_err("E0609", "module `" + node.s1 + "` is not a value", node.line, node.col)
-            t = "int"
+        let f = ck_find_fn(node.s1)
+        if f != nil:
+            let mut e = ck_lookup(node.s1)
+            if e != nil and e.kind == "import":
+                e.uses = e.uses + 1
+            t = ck_fn_sig_str(f)
         else:
-            e.uses = e.uses + 1
-            t = e.ty
+            let mut e = ck_lookup(node.s1)
+            if e == nil:
+                ck_err("E0425", "cannot find value `" + node.s1 + "` in this scope", node.line, node.col)
+                t = "int"
+            elif e.kind == "module":
+                ck_err("E0609", "module `" + node.s1 + "` is not a value", node.line, node.col)
+                t = "int"
+            else:
+                e.uses = e.uses + 1
+                t = e.ty
     elif tag == "list":
         t = ck_list(node)
     elif tag == "dict":
         t = ck_dict(node)
     elif tag == "call":
         t = ck_call(node)
+    elif tag == "fnexpr":
+        t = ck_fnexpr(node)
     elif tag == "field":
         let mdotted = ck_mod_chain(node.x)
         if mdotted != "":
@@ -1106,6 +1225,9 @@ def ck_bin(node: Node) -> str:
     let lt = ck_expr(node.x)
     let rt = ck_expr(node.y)
     if op == "==" or op == "!=":
+        if ck_is_fn(lt) or ck_is_fn(rt):
+            ck_err("E0369", "functions cannot be compared with `" + op + "`", node.line, node.col)
+            return "bool"
         if lt != rt and lt != "list[_]" and rt != "list[_]" and not (ck_is_ptr(lt) and rt == "nil") and not (lt == "nil" and ck_is_ptr(rt)) and not ck_nil_into(lt, rt) and not ck_nil_into(rt, lt):
             ck_err("E0308", "mismatched types: cannot compare `" + lt + "` with `" + rt + "`", node.line, node.col)
         return "bool"
@@ -1319,9 +1441,12 @@ def ck_call(node: Node) -> str:
             return ck_mod_call(mdotted, fnode.s1, node)
         return ck_method_call(node, fnode)
     if fnode.tag != "var":
-        ck_err("E0618", "cannot call a non-function expression", pos[0], pos[1])
+        let ct = ck_expr(fnode)
+        if ck_is_fn(ct):
+            return ck_check_fnval(ct, args, pos)
         for a in args:
             ck_expr(a)
+        ck_err("E0618", "cannot call a non-function expression", pos[0], pos[1])
         return "int"
     let name = fnode.s1
     let n = len(args)
@@ -1485,7 +1610,10 @@ def ck_call(node: Node) -> str:
         return "bool"
     let f = ck_find_fn(name)
     if f == nil:
-        let v = ck_lookup(name)
+        let mut v = ck_lookup(name)
+        if v != nil and ck_is_fn(v.ty):
+            v.uses = v.uses + 1
+            return ck_check_fnval(v.ty, args, pos)
         if v != nil:
             if v.kind == "module":
                 ck_err("E0618", "module `" + name + "` is not callable", pos[0], pos[1])
