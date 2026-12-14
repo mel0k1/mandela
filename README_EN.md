@@ -6,8 +6,6 @@
 
 **Simple syntax · Strict typing · Native code**
 
-The Mandela compiler is written in Mandela itself.
-
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
@@ -214,7 +212,7 @@ more. The full list lives in the [specification](spec/SPEC.md).
 ./bin/mandela build program.mnd --emit asm   # assembly listing
 ```
 
-The pipeline: the self-hosted checker validates types → the backend lowers the
+The pipeline: the checker validates types → the backend lowers the
 AST to a self-contained intermediate representation — a single portable source
 whose runtime is described by a handful of structs: a tagged value, a string, a
 list, a struct, a dict; user structs become definition tables, methods become
@@ -222,18 +220,18 @@ plain functions. The system compiler then turns it into machine code with
 `-O2`. The test suite guarantees the interpreter and the native binary print
 the same output.
 
-## Architecture: self-hosted
+## Architecture
 
-The defining feature of Mandela is **self-hosting**. The compiler front-end
-(lexer, parser, type checker) is written in Mandela itself:
+The compiler front-end (lexer, parser, type checker) lives in `src/*.mnd` and
+goes through the same checks as any other Mandela code:
 
 ```text
           your .mnd code
                │
                ▼
    ┌───────────────────────────┐
-   │  src/*.mnd                │  ← the Mandela compiler,
-   │  lexer · parser · checker │    written in Mandela
+   │  src/*.mnd                │  ← the Mandela compiler:
+   │  lexer · parser · checker │    front-end
    └────────────┬──────────────┘
                 │  error[E0308] with a caret
                 ▼
@@ -251,7 +249,7 @@ The defining feature of Mandela is **self-hosting**. The compiler front-end
 ```
 
 `bootstrap/mandela.py` is temporary scaffolding: a minimal interpreter that
-exists only to launch the self-hosted compiler. It will be retired once Mandela
+exists only to launch the compiler. It will be retired once Mandela
 generates machine code on its own (see the roadmap).
 
 ## CLI
@@ -330,7 +328,7 @@ bin/mandela          CLI
 bootstrap/mandela.py bootstrap engine (interpreter + module loader)
 bootstrap/codegen.py code generation backend
 bootstrap/native.py  direct machine-code backend (x86-64/ARM64)
-src/*.mnd            the compiler, written in Mandela (modules: err lexer parser checker)
+src/*.mnd            the Mandela compiler (modules: err lexer parser checker)
 spec/SPEC.md         language specification v0.7
 examples/            example programs
 tests/               positive, negative, panic, module and native tests

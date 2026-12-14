@@ -1,6 +1,6 @@
 # The Mandela Language Specification — v0.7.0
 
-Status: draft, implemented by the self-hosted compiler in `src/` and the code
+Status: draft, implemented by the compiler in `src/` and the code
 generator in `bootstrap/codegen.py`.
 
 Mandela is a statically typed, indentation-based language: a compact syntax on
@@ -548,7 +548,7 @@ error: expected `(`, found identifier `x`
 
 `mandela build program.mnd` produces a native executable:
 
-1. **Check** — the self-hosted compiler front-end (`src/`: `lexer.mnd`,
+1. **Check** — the compiler front-end (`src/`: `lexer.mnd`,
    `parser.mnd`, `checker.mnd`, wired together by `main.mnd` over the module
    system) validates the program. Import graphs are resolved by the checker;
    every imported module is checked once.
