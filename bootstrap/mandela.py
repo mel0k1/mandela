@@ -1497,7 +1497,10 @@ class Interp:
                     menv.vars[item[1]] = fnval
                     mod.members[item[1]] = fnval
             for item in ast[1]:
-                if item[0] not in ("def", "struct"):
+                if item[0] in ("import", "from"):
+                    self.exec_stmt(item, menv)
+            for item in ast[1]:
+                if item[0] not in ("def", "struct", "import", "from"):
                     self.exec_stmt(item, menv)
             for k, v in menv.vars.items():
                 if k not in mod.members:

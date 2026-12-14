@@ -1,0 +1,4 @@
+let x = helper()
+from m import helper
+
+print(x)
