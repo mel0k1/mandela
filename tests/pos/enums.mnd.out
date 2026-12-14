@@ -1,0 +1,14 @@
+Color.red
+true
+false
+Shape.circle(1.5)
+true
+false
+Wrap.some(Color.green, 7)
+70
+3.0
+1
+five
+neg
+g
+42

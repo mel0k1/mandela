@@ -1,0 +1,11 @@
+from shapes import Shape, area
+
+let s = Shape.circle(2.0)
+print(s)
+print(area(s))
+
+match s:
+    case Shape.circle(r):
+        print(r)
+    case Shape.square(a):
+        print(a)

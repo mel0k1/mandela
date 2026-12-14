@@ -1,0 +1,6 @@
+enum Color:
+    red
+
+let x = Color
+
+print(x)

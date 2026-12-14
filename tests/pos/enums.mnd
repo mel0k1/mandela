@@ -1,0 +1,74 @@
+enum Color:
+    red
+    green
+
+enum Shape:
+    circle(r: f64)
+    square(a: f64)
+    point
+
+enum Wrap:
+    none
+    some(c: Color, n: int)
+
+let c = Color.red
+print(c)
+print(c == Color.red)
+print(c == Color.green)
+
+let s = Shape.circle(1.5)
+print(s)
+print(s == Shape.circle(1.5))
+print(s == Shape.square(1.5))
+
+let w = Wrap.some(Color.green, 7)
+print(w)
+
+match w:
+    case Wrap.none:
+        print(-1)
+    case Wrap.some(Color.red, n):
+        print(n)
+    case Wrap.some(Color.green, n):
+        print(n * 10)
+
+match s:
+    case Shape.circle(r):
+        print(r * 2.0)
+    case Shape.square(a):
+        print(a)
+    case Shape.point:
+        print(0.0)
+
+match c:
+    case Color.red:
+        print(1)
+    case Color.green:
+        print(2)
+
+match 5:
+    case 5:
+        print("five")
+    case _:
+        print("other")
+
+match -3:
+    case -3:
+        print("neg")
+    case _:
+        print("pos")
+
+let items: list[Color] = [Color.red, Color.green]
+match items[1]:
+    case Color.red:
+        print("r")
+    case Color.green:
+        print("g")
+
+match "hi":
+    case "ho":
+        print(0)
+    case "hi":
+        print(42)
+    case _:
+        print(1)

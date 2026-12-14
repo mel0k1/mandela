@@ -34,6 +34,8 @@ FLT_REGS_MAX = 8
 
 UNSUPPORTED_STMT = {
     "struct": "`struct` definitions",
+    "enum": "`enum` definitions",
+    "match": "`match` statements",
     "unsafe": "`unsafe` blocks",
     "import": "module imports",
     "from": "module imports",

@@ -1,0 +1,5 @@
+match 5:
+    case "a":
+        print(1)
+    case _:
+        print(2)

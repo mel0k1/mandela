@@ -1,0 +1,4 @@
+enum Shape:
+    circle(x: Foo)
+
+print(1)

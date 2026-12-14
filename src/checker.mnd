@@ -1,4 +1,4 @@
-from ast import Node, Pair, Binding, FnSig, StructDef, MethSig, FieldDef, LetSig, SubRef, ModRec, Saved, mk_fnsig, mk_structdef, mk_fielddef, mk_methsig, mk_binding, mk_letsig, mk_subref, mk_modrec, mk_saved
+from ast import Node, Pair, EnumDef, EVar, mk_enumdef, mk_evar, mk_pair, Binding, FnSig, StructDef, MethSig, FieldDef, LetSig, SubRef, ModRec, Saved, mk_fnsig, mk_structdef, mk_fielddef, mk_methsig, mk_binding, mk_letsig, mk_subref, mk_modrec, mk_saved
 from err import fmt_error, err_set_source, err_cur_path, err_cur_lines, arg_word, arg_tword
 import lexer
 import parser
@@ -20,6 +20,7 @@ let mut c_entry = ""
 let mut c_declared: list[str] = []
 let mut c_tps: list[str] = []
 let mut c_lamdepth = 0
+let mut c_enums: list[EnumDef] = []
 
 def ck_builtins() -> list[str]:
     return ["print", "eprint", "len", "str", "int", "f64", "chr", "ord",
@@ -46,6 +47,65 @@ def ck_find_struct(name: str) -> StructDef:
             return s
     return nil
 
+def ck_find_enum(name: str) -> EnumDef:
+    for e in c_enums:
+        if e.name == name:
+            return e
+    return nil
+
+def ck_enum_var(ed: EnumDef, name: str) -> EVar:
+    for v in ed.variants:
+        if v.name == name:
+            return v
+    return nil
+
+def ck_enum_var_index(ed: EnumDef, name: str) -> int:
+    let mut i = 0
+    for v in ed.variants:
+        if v.name == name:
+            return i
+        i = i + 1
+    return -1
+
+def ck_mod_enum(rec: ModRec, name: str) -> EnumDef:
+    for e in rec.enums:
+        if e.name == name:
+            return e
+    return nil
+
+def ck_enum_used(name: str):
+    let mut e = ck_lookup(name)
+    if e != nil and e.kind == "import":
+        e.uses = e.uses + 1
+
+def ck_declare_enum(d: Node):
+    let name = d.s1
+    if ck_find_struct(name) != nil or ck_find_fn(name) != nil or ck_find_enum(name) != nil or ck_is_builtin(name):
+        ck_err("E0428", "the name `" + name + "` is defined multiple times", d.line, d.col)
+        return
+    push(c_enums, mk_enumdef(name, [], d.line, d.col))
+    push(c_declared, name)
+
+def ck_collect_enum(d: Node):
+    let name = d.s1
+    if not ck_in_list(c_declared, name):
+        return
+    let ed = ck_find_enum(name)
+    if ed == nil:
+        return
+    let mut seen: list[str] = []
+    for v in d.xs:
+        if ck_in_list(seen, v.s1):
+            ck_err("E0428", "the variant `" + v.s1 + "` is defined multiple times", v.line, v.col)
+            continue
+        push(seen, v.s1)
+        let mut ptypes: list[str] = []
+        for p in v.ps:
+            if not ck_valid_type(p.b):
+                ck_bad_type(p.b, v.line, v.col)
+            push(ptypes, p.b)
+        push(ed.variants, mk_evar(v.s1, ptypes, v.line, v.col))
+
 def ck_find_field(sd: StructDef, fname: str) -> str:
     for f in sd.fields:
         if f.name == fname:
@@ -57,6 +117,12 @@ def ck_find_method(sd: StructDef, mname: str) -> MethSig:
         if m.name == mname:
             return m
     return nil
+
+def ck_in_list_int(xs: list[int], v: int) -> bool:
+    for x in xs:
+        if x == v:
+            return true
+    return false
 
 def ck_in_list(lst: list[str], s: str) -> bool:
     for x in lst:
@@ -78,6 +144,8 @@ def ck_valid_type(t: str) -> bool:
                 if not ck_valid_type(pt):
                     return false
         return ck_valid_type(substr(t, ci + 3, len(t) - ci - 3))
+    if ck_find_enum(t) != nil:
+        return true
     if ck_in_list(c_tps, t):
         return true
     if t == "int" or t == "f64" or t == "str" or t == "bool" or t == "nil" or t == "Arena":
@@ -553,11 +621,13 @@ def ck_load_unit(dotted: str, path: str, line: int, col: int) -> ModRec:
     let lines = split(text, "\n")
     let toks = lexer.lex(text)
     let ast = parser.parse(toks)
-    let saved = mk_saved(c_funcs, c_structs, c_scopes, c_loop, c_fn, c_infor,
-                         c_unsafe, c_ret, c_retc, err_cur_path(), err_cur_lines())
+    let saved = mk_saved(c_funcs, c_structs, c_enums, c_scopes, c_loop, c_fn,
+                         c_infor, c_unsafe, c_ret, c_retc, err_cur_path(),
+                         err_cur_lines())
     err_set_source(path, lines)
     c_funcs = []
     c_structs = []
+    c_enums = []
     c_scopes = [ck_new_scope()]
     c_loop = 0
     c_fn = false
@@ -567,16 +637,19 @@ def ck_load_unit(dotted: str, path: str, line: int, col: int) -> ModRec:
     c_retc = 0
     c_tps = []
     c_lamdepth = 0
+    c_enums = []
     ck_check_items(ast.xs)
     let mut rec = mk_modrec(dotted, path)
     rec.fns = c_funcs
     rec.structs = c_structs
+    rec.enums = c_enums
     for v in c_scopes[0]:
         if v.kind == "let":
             push(rec.lets, mk_letsig(v.name, v.ty))
     push(c_mods, rec)
     c_funcs = saved.fns
     c_structs = saved.structs
+    c_enums = saved.enums
     c_scopes = saved.scopes
     c_loop = saved.loop
     c_fn = saved.fn
@@ -688,6 +761,11 @@ def ck_do_from(node: Node):
                 alias_def.methods = st.methods
                 push(c_structs, alias_def)
             continue
+        let ed = ck_mod_enum(rec, name)
+        if ed != nil:
+            if ck_bind_name(bind, name, "import", node.line, node.col):
+                push(c_enums, mk_enumdef(bind, ed.variants, ed.line, ed.col))
+            continue
         let v = ck_mod_let(rec, name)
         if v != nil:
             ck_bind_name(bind, v.ty, "import", node.line, node.col)
@@ -716,8 +794,14 @@ def ck_check_items(items: list[Node]):
         if it.tag == "struct":
             ck_declare_struct(it)
     for it in items:
+        if it.tag == "enum":
+            ck_declare_enum(it)
+    for it in items:
         if it.tag == "struct":
             ck_collect_struct(it)
+    for it in items:
+        if it.tag == "enum":
+            ck_collect_enum(it)
     for it in items:
         if it.tag == "def":
             ck_collect_fn(it)
@@ -728,7 +812,7 @@ def ck_check_items(items: list[Node]):
     for it in items:
         if it.tag == "def":
             ck_fn(it)
-        elif it.tag != "struct" and it.tag != "import" and it.tag != "from":
+        elif it.tag != "struct" and it.tag != "enum" and it.tag != "import" and it.tag != "from":
             ck_stmt(it)
     ck_unused_imports()
 
@@ -749,6 +833,7 @@ def check_program(ast: Node) -> int:
     c_declared = []
     c_tps = []
     c_lamdepth = 0
+    c_enums = []
     c_entry = err_cur_path()
     ck_check_items(ast.xs)
     for e in c_errs:
@@ -884,12 +969,86 @@ def ck_method(sname: str, m: MethSig):
     c_fn = false
     c_tps = []
 
+def ck_check_pat(pat: Node, t: str) -> list[Pair]:
+    if pat.s1 == "lit":
+        let lt = ck_expr(pat.x)
+        if lt != t:
+            ck_err("E0308", "mismatched types in pattern: expected `" + t + "`, found `" + lt + "`", pat.line, pat.col)
+        return []
+    if pat.s1 == "bind":
+        return [mk_pair(pat.s2, t, false, pat.line, pat.col)]
+    if pat.s1 == "wild":
+        return []
+    let ename = pat.x.s1
+    let ed = ck_find_enum(ename)
+    if ed == nil:
+        ck_err("E0412", "cannot find enum `" + ename + "` in this scope", pat.line, pat.col)
+        return []
+    if ename != t:
+        ck_err("E0308", "mismatched types in pattern: expected `" + t + "`, found variant of `" + ename + "`", pat.line, pat.col)
+        return []
+    let v = ck_enum_var(ed, pat.s2)
+    if v == nil:
+        ck_err("E0433", "could not find `" + pat.s2 + "` in enum `" + ename + "`", pat.line, pat.col)
+        return []
+    let mut out: list[Pair] = []
+    let mut i = 0
+    while i < len(pat.xs):
+        if i >= len(v.ptypes):
+            ck_err("E0061", "variant `" + ename + "." + pat.s2 + "` takes " + arg_word(len(v.ptypes)) + " but " + str(len(pat.xs)) + " pattern(s) were given", pat.line, pat.col)
+            break
+        for b in ck_check_pat(pat.xs[i], v.ptypes[i]):
+            push(out, b)
+        i = i + 1
+    return out
+
+def ck_match(node: Node):
+    let st = ck_expr(node.x)
+    let ed_subj = ck_find_enum(st)
+    let mut covered: list[int] = []
+    let mut has_catch = false
+    for c in node.xs:
+        let binds = ck_check_pat(c.x, st)
+        if c.x.s1 == "wild" or c.x.s1 == "bind":
+            has_catch = true
+        elif c.x.s1 == "variant" and ed_subj != nil:
+            let vi = ck_enum_var_index(ed_subj, c.x.s2)
+            if vi >= 0 and not ck_in_list_int(covered, vi):
+                push(covered, vi)
+        push(c_scopes, [])
+        for b in binds:
+            ck_declare(b.a, b.b, false, "pattern", c.line, c.col)
+        for s in c.xs:
+            ck_stmt(s)
+        pop(c_scopes)
+    if not has_catch:
+        if ed_subj != nil:
+            let mut missing: list[str] = []
+            let mut i = 0
+            for v in ed_subj.variants:
+                if not ck_in_list_int(covered, i):
+                    push(missing, v.name)
+                i = i + 1
+            if len(missing) > 0:
+                let mut msg = "non-exhaustive match: missing "
+                let mut j = 0
+                for mn in missing:
+                    if j > 0:
+                        msg = msg + ", "
+                    msg = msg + "`" + ed_subj.name + "." + mn + "`"
+                    j = j + 1
+                ck_err("E0004", msg + " (or add a `case _:` branch)", node.line, node.col)
+        else:
+            ck_err("E0004", "non-exhaustive match: add a `case _:` branch", node.line, node.col)
+
 def ck_stmt(node: Node):
     let tag = node.tag
     if tag == "import" or tag == "from":
         return
     if tag == "let":
         ck_let(node)
+    elif tag == "match":
+        ck_match(node)
     elif tag == "assign":
         ck_assign(node)
     elif tag == "expr":
@@ -1100,8 +1259,12 @@ def ck_expr(node: Node) -> str:
         else:
             let mut e = ck_lookup(node.s1)
             if e == nil:
-                ck_err("E0425", "cannot find value `" + node.s1 + "` in this scope", node.line, node.col)
-                t = "int"
+                if ck_find_enum(node.s1) != nil:
+                    ck_err("E0609", "enum `" + node.s1 + "` is not a value, use `" + node.s1 + ".variant`", node.line, node.col)
+                    t = "int"
+                else:
+                    ck_err("E0425", "cannot find value `" + node.s1 + "` in this scope", node.line, node.col)
+                    t = "int"
             elif e.kind == "module":
                 ck_err("E0609", "module `" + node.s1 + "` is not a value", node.line, node.col)
                 t = "int"
@@ -1120,6 +1283,18 @@ def ck_expr(node: Node) -> str:
         let mdotted = ck_mod_chain(node.x)
         if mdotted != "":
             t = ck_mod_field(mdotted, node.s1, node.line, node.col)
+        elif node.x.tag == "var" and ck_find_enum(node.x.s1) != nil:
+            let ed = ck_find_enum(node.x.s1)
+            let v = ck_enum_var(ed, node.s1)
+            if v == nil:
+                ck_err("E0433", "could not find `" + node.s1 + "` in enum `" + node.x.s1 + "`", node.line, node.col)
+                t = "int"
+            elif len(v.ptypes) > 0:
+                ck_err("E0061", "constructor `" + node.x.s1 + "." + node.s1 + "` takes " + arg_word(len(v.ptypes)) + " but 0 arguments were supplied", node.line, node.col)
+                t = "int"
+            else:
+                ck_enum_used(node.x.s1)
+                t = node.x.s1
         else:
             let bt = ck_expr(node.x)
             let mut base = bt
@@ -1439,6 +1614,26 @@ def ck_call(node: Node) -> str:
         let mdotted = ck_mod_chain(fnode.x)
         if mdotted != "":
             return ck_mod_call(mdotted, fnode.s1, node)
+        if fnode.x.tag == "var":
+            let ed = ck_find_enum(fnode.x.s1)
+            if ed != nil:
+                let v = ck_enum_var(ed, fnode.s1)
+                if v == nil:
+                    ck_err("E0433", "could not find `" + fnode.s1 + "` in enum `" + fnode.x.s1 + "`", node.line, node.col)
+                    for a in args:
+                        ck_expr(a)
+                    return "int"
+                ck_enum_used(fnode.x.s1)
+                if len(args) != len(v.ptypes):
+                    ck_arity(len(v.ptypes), len(args), pos)
+                let mut i = 0
+                while i < len(args) and i < len(v.ptypes):
+                    let at = ck_expr(args[i])
+                    if at != v.ptypes[i] and at != "list[_]" and not ck_nil_or_wild_ptr(v.ptypes[i], at) and not ck_nil_into(v.ptypes[i], at):
+                        let apos = args[i]
+                        ck_err("E0308", "mismatched types: expected `" + v.ptypes[i] + "`, found `" + at + "`", apos.line, apos.col)
+                    i = i + 1
+                return fnode.x.s1
         return ck_method_call(node, fnode)
     if fnode.tag != "var":
         let ct = ck_expr(fnode)

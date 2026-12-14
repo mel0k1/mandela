@@ -40,6 +40,10 @@ class Unit:
     def export(self, name):
         if name in self.submods:
             return ("module", self.submods[name])
+        for it in self.items:
+            if it[0] == "enum" and it[1] == name:
+                return ("enum", "mnd_def_" + self.prefix + name,
+                        [v[1] for v in it[2]], [len(v[2]) for v in it[2]])
         if name in self.fns:
             return ("fn", "mnd_fn_" + self.prefix + name,
                     self.fn_params.get(name, 0))
@@ -256,6 +260,10 @@ struct MndStructDef {
     const char *const *field_names;
     int64_t nmethods;
     const MndMethodEntry *methods;
+    int is_enum;
+    const char *const *variants;
+    const int64_t *varieties;
+    int64_t nvariants;
 };
 
 struct MndStruct { const MndStructDef *def; MndValue *fields; };
@@ -316,6 +324,20 @@ static MndValue mnd_fn_val(MndCfn fn, void *env, int64_t nparams) {
     MndValue v;
     v.tag = MND_FN;
     v.u.fnp = fp;
+    return v;
+}
+
+static MndValue mnd_enum_lit(const MndStructDef *def, int64_t tag,
+                             int64_t n, const MndValue *vals) {
+    MndStruct *st = mnd_alloc(sizeof(MndStruct));
+    st->def = def;
+    st->fields = mnd_alloc(sizeof(MndValue) * (size_t)(def->nfields > 0 ? def->nfields : 1));
+    st->fields[0] = mnd_int_v(tag);
+    for (int64_t i = 1; i < def->nfields; i++) st->fields[i] = mnd_nil_v();
+    for (int64_t j = 0; j < n && j + 1 < def->nfields; j++) st->fields[1 + j] = vals[j];
+    MndValue v;
+    v.tag = MND_STRUCT;
+    v.u.st = st;
     return v;
 }
 
@@ -493,6 +515,22 @@ static void mnd_format_into(MndBuf *b, MndValue v, int nested) {
         mnd_buf_put(b, "]", 1);
         break;
     case MND_STRUCT: {
+        if (v.u.st->def->is_enum) {
+            int64_t tag = v.u.st->fields[0].u.i;
+            mnd_buf_cstr(b, v.u.st->def->name);
+            mnd_buf_put(b, ".", 1);
+            mnd_buf_cstr(b, v.u.st->def->variants[tag]);
+            int64_t ar = v.u.st->def->varieties[tag];
+            if (ar > 0) {
+                mnd_buf_put(b, "(", 1);
+                for (int64_t i = 0; i < ar; i++) {
+                    if (i > 0) mnd_buf_cstr(b, ", ");
+                    mnd_format_into(b, v.u.st->fields[1 + i], 1);
+                }
+                mnd_buf_put(b, ")", 1);
+            }
+            break;
+        }
         const MndStructDef *def = v.u.st->def;
         mnd_buf_cstr(b, def->name);
         mnd_buf_cstr(b, " { ");
@@ -1818,6 +1856,8 @@ class CodeGen:
         self.lam_n = 0
         self.lam_queue = []
         self.fn_arity = {}
+        self.enums = []
+        self.enummap = {}
         self.struct_fields = {}
         self.struct_methods = {}
         self.struct_display = {}
@@ -1918,6 +1958,19 @@ class CodeGen:
                 self.struct_display[name] = it[1]
                 for m in it[3]:
                     self.methods.append((unit, name, m))
+            elif it[0] == "enum":
+                vnames = [v[1] for v in it[2]]
+                arities = [len(v[2]) for v in it[2]]
+                maxar = max(arities) if arities else 0
+                fnames = ["tag"]
+                if arities:
+                    longest = max(it[2], key=lambda v: len(v[2]))
+                    fnames += [p[0] for p in longest[2]]
+                    fnames += ["p%d" % i for i in range(maxar - len(longest[2]))]
+                self.enums.append((unit, it, "mnd_def_" + unit.prefix + it[1],
+                                   vnames, arities, maxar, fnames))
+                self.enummap[it[1]] = ("mnd_def_" + unit.prefix + it[1],
+                                       vnames, arities)
             elif it[0] == "def":
                 self.fns.append((unit, it))
                 unit.fns.append(it[1])
@@ -1951,6 +2004,8 @@ class CodeGen:
             out.append("return %s;" % v)
         elif tag == "if":
             self.gen_if(node, out)
+        elif tag == "match":
+            self.gen_match(node, out)
         elif tag == "while":
             out.append("while (mnd_truthy(%s)) {" % self.expr(node[1]))
             self.push_scope()
@@ -2160,6 +2215,18 @@ class CodeGen:
             mv = self.module_value(node)
             if mv is not None:
                 return mv
+            if node[1][0] == "var":
+                ed = self.enummap.get(node[1][1])
+                if ed is not None:
+                    defname, vnames, arities = ed
+                    if node[2] not in vnames:
+                        fail("error: enum `%s` has no variant `%s`"
+                             % (node[1][1], node[2]))
+                    tag_i = vnames.index(node[2])
+                    if arities[tag_i] > 0:
+                        fail("error: constructor `%s.%s` takes %d argument(s)"
+                             % (node[1][1], node[2], arities[tag_i]))
+                    return "mnd_enum_lit(&%s, %d, 0, NULL)" % (defname, tag_i)
             name_lit, _ = c_str(node[2])
             return "mnd_struct_get(%s, %s)" % (self.expr(node[1]), name_lit)
         if tag == "index":
@@ -2214,6 +2281,27 @@ class CodeGen:
                          % (m.dotted, fnode[2]))
                 es = [self.expr(a) for a in node[2]]
                 return self.calln(r[1], es)
+            if fnode[1][0] == "var":
+                ed = self.enummap.get(fnode[1][1])
+                if ed is not None:
+                    defname, vnames, arities = ed
+                    if fnode[2] not in vnames:
+                        fail("error: enum `%s` has no variant `%s`"
+                             % (fnode[1][1], fnode[2]))
+                    tag_i = vnames.index(fnode[2])
+                    es = [self.expr(a) for a in node[2]]
+                    if len(es) != arities[tag_i]:
+                        fail("error: constructor `%s.%s` takes %d argument(s) "
+                             "but %d were supplied"
+                             % (fnode[1][1], fnode[2], arities[tag_i], len(es)))
+                    if es:
+                        pre, na = self.temps(es)
+                        arr = "(const MndValue[]){%s}" % ", ".join(na)
+                    else:
+                        pre = ""
+                        arr = "NULL"
+                    return "({ %s mnd_enum_lit(&%s, %d, %d, %s); })" % (
+                        pre, defname, tag_i, len(es), arr)
             recv = self.expr(fnode[1])
             mname = fnode[2]
             pre_r, nr = self.temps([recv])
@@ -2392,6 +2480,54 @@ class CodeGen:
             self.struct_display[sym] = self.struct_display[bsym] + nm[bi:]
         u.structmap[nm] = sym
 
+    # -- match -------------------------------------------------------------------
+
+    def pat_cond(self, pat, acc):
+        kind = pat[1]
+        if kind == "lit":
+            return "mnd_eq(%s, %s)" % (acc, self.expr(pat[2]))
+        if kind == "variant":
+            defname, vnames, arities = self.enummap[pat[2]]
+            tag = vnames.index(pat[3])
+            cond = ("(%s.tag == MND_STRUCT && %s.u.st->def == &%s && "
+                    "%s.u.st->fields[0].u.i == %d)") % (acc, acc, defname, acc, tag)
+            for i, sp in enumerate(pat[4]):
+                if sp[1] == "lit":
+                    cond += " && mnd_eq(%s.u.st->fields[%d], %s)" % (
+                        acc, 1 + i, self.expr(sp[2]))
+                elif sp[1] == "variant":
+                    cond += " && " + self.pat_cond(
+                        sp, "%s.u.st->fields[%d]" % (acc, 1 + i))
+            return cond
+        return "1"
+
+    def pat_binds(self, pat, acc, out):
+        kind = pat[1]
+        if kind == "bind":
+            pc = self.declare(pat[2])
+            out.append("            MndValue %s = %s;" % (pc, acc))
+        elif kind == "variant":
+            for i, sp in enumerate(pat[4]):
+                self.pat_binds(sp, "%s.u.st->fields[%d]" % (acc, 1 + i), out)
+
+    def gen_match(self, node, out):
+        subject, cases = node[1], node[2]
+        tmp = self.newtmp()
+        out.append("({ MndValue %s = %s;" % (tmp, self.expr(subject)))
+        opener = "    if"
+        for c in cases:
+            pat, body = c[1], c[2]
+            out.append("    %s (%s) {" % (opener, self.pat_cond(pat, tmp)))
+            opener = "} else if"
+            self.push_scope()
+            self.pat_binds(pat, tmp, out)
+            for s in body:
+                self.stmt(s, out)
+            self.pop_scope()
+        out.append("    } else {")
+        out.append('        mnd_panic("match: no arm matched the value");')
+        out.append("    } });")
+
     # -- functions as values ----------------------------------------------------
 
     def need_stmts(self, stmts, bound, out):
@@ -2552,9 +2688,25 @@ class CodeGen:
             self.tables.append("static const MndMethodEntry mnd_mtab_%s[] = {%s};"
                                % (sname, marr))
             self.tables.append(
-                'static const MndStructDef mnd_def_%s = {"%s", %d, mnd_fld_%s, %d, mnd_mtab_%s};'
+                'static const MndStructDef mnd_def_%s = {"%s", %d, mnd_fld_%s, %d, mnd_mtab_%s, 0, NULL, NULL, 0};'
                 % (sname, self.struct_display[sname], len(fields), sname,
                    len(methods), sname))
+        for unit, it, defname, vnames, arities, maxar, fnames in self.enums:
+            farr = ", ".join(c_str(f)[0] for f in fnames) or '""'
+            varr = ", ".join(c_str(v)[0] for v in vnames) or '""'
+            iarr = ", ".join(str(a) for a in arities) or "0"
+            self.tables.append("static const char *mnd_fld_%s[] = {%s};"
+                               % (defname, farr))
+            self.tables.append("static const char *mnd_vars_%s[] = {%s};"
+                               % (defname, varr))
+            self.tables.append("static const int64_t mnd_vari_%s[] = {%s};"
+                               % (defname, iarr))
+            self.tables.append("static const MndMethodEntry mnd_mtab_%s[] = {{0, 0}};"
+                               % defname)
+            self.tables.append(
+                'static const MndStructDef %s = {"%s", %d, mnd_fld_%s, 0, mnd_mtab_%s, 1, mnd_vars_%s, mnd_vari_%s, %d};'
+                % (defname, it[1], 1 + maxar, defname, defname, defname,
+                   defname, len(vnames)))
         for unit, sname, m in self.methods:
             self.gen_fn(unit, m, sname=sname)
         for unit, f in self.fns:
@@ -2600,6 +2752,8 @@ class CodeGen:
             nm[bname] = b
             if isinstance(b, tuple) and b[0] == "fn":
                 self.fn_arity[b[1]] = b[2]
+            if isinstance(b, tuple) and b[0] == "enum":
+                self.enummap[bname] = (b[1], b[2], b[3])
         unit.namemap = nm
 
     def gen_init(self, unit):
@@ -2608,7 +2762,7 @@ class CodeGen:
         self.globals = unit.namemap
         self.structmap = unit.structmap
         stmts = [it for it in unit.items
-                 if it[0] not in ("import", "from", "def", "struct")]
+                 if it[0] not in ("import", "from", "def", "struct", "enum")]
         deps = [d for d in unit.import_seq if d.path is not None]
         if unit.dotted == "":
             for d in deps:

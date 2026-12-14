@@ -1,0 +1,9 @@
+enum Color:
+    red
+    green
+
+let c = Color.red
+
+match c:
+    case Color.red:
+        print(1)

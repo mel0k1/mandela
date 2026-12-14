@@ -1,4 +1,4 @@
-# The Mandela Language Specification — v0.11.0
+# The Mandela Language Specification — v0.12.0
 
 Status: draft, implemented by the compiler in `src/` and the code
 generator in `bootstrap/codegen.py`.
@@ -240,6 +240,63 @@ print(b.get())
   method, write the parameters explicitly: `Box[T]{val: v, next: nil}`.
 - Struct-typed destinations accept `nil` under an instantiation just as for
   plain structs (`b.next == nil`).
+
+### 5.3 Enums and pattern matching
+
+```text
+enum Color:
+    red
+    green
+
+enum Shape:
+    circle(r: f64)
+    square(a: f64)
+    point
+
+match s:
+    case Shape.circle(r):
+        print(r * 2.0)
+    case Shape.square(a):
+        print(a)
+    case Shape.point:
+        print(0.0)
+    case _:
+        print("?")
+```
+
+- An `enum` is a nominal type with an ordered list of variants; `enum` is
+  allowed only at the top level of a module. A variant carries zero or more
+  named payloads: `circle(r: f64)` or bare `point`.
+- A variant is built qualified by the enum name: a payload-less variant is a
+  value (`Color.red`), a payload variant is a constructor call
+  (`Shape.circle(1.5)`). Constructors are always qualified: bare `Shape` is
+  not a value (`E0609`), and `circle` alone is not a constructor.
+- The enum name is a type in annotations, including function types and list
+  or dict elements (`list[Color]`, `fn(Shape) -> f64`).
+- Enum values are compared with `==` / `!=` by variant and payloads;
+  values of different enum types are never equal. Printing shows the
+  qualified variant: `Color.red`, `Shape.circle(1.5)`.
+- `match` is a statement. The subject is evaluated once; arms are tried in
+  order, the first matching arm runs, the rest are skipped. Patterns:
+  - literals: `5`, `-3`, `1.5`, `"a"`, `true`, `nil`;
+  - variants: `Color.red`, `Shape.circle(r)`, with sub-patterns for the
+    payloads in order, including nested variants (`Wrap.some(Color.red, n)`);
+  - a binding: `case n:` introduces an immutable variable of the subject
+    type (assigning to it is `E0384`);
+  - the wildcard: `case _:`.
+- A `match` must be exhaustive (`E0004`): an enum subject needs every
+  variant covered or a catch-all (`_` or a binding); any other subject
+  needs a catch-all. A value no arm matched panics at run time
+  ("match: no arm matched the value") — reachable only through unchecked
+  programs.
+- Variant pattern errors: unknown variant `E0433`, wrong sub-pattern count
+  `E0061`, pattern of a wrong type `E0308`. Duplicate variant names in an
+  enum are `E0428`.
+- Enums and `match` are supported by `mandela build`; the direct machine
+  code backend rejects them with a clear error.
+- Enum declarations may be imported with `from`: `from shapes import
+  Shape`; module-qualified `m.Shape.red` is not supported (import the enum
+  first).
 
 ## 6. Modules and packages
 

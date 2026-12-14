@@ -1,0 +1,10 @@
+enum Shape:
+    circle(r: f64)
+
+let s = Shape.circle(1.0)
+
+match s:
+    case Shape.circle(r, x):
+        print(r)
+    case _:
+        print(0)

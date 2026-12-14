@@ -63,6 +63,42 @@ class MStruct:
         self.vals = vals
 
 
+class EStructDef(StructDef):
+    __slots__ = ("is_enum", "variants", "varieties")
+
+    def __init__(self, name, fields, methods):
+        StructDef.__init__(self, name, fields, methods)
+        self.is_enum = True
+        self.variants = []
+        self.varieties = []
+
+
+class EDef:
+    __slots__ = ("name", "variants", "sd")
+
+    def __init__(self, name, variants, sd):
+        self.name = name
+        self.variants = variants
+        self.sd = sd
+
+    def tag_of(self, vname):
+        for i, (vn, _) in enumerate(self.variants):
+            if vn == vname:
+                return i
+        return -1
+
+    def build(self, tag, args):
+        ar = self.sd.varieties[tag]
+        if len(args) != ar:
+            raise Panic("constructor `%s.%s` takes %d argument(s) but %d "
+                        "were given" % (self.name, self.sd.variants[tag],
+                                        ar, len(args)))
+        vals = {"tag": tag}
+        for i, a in enumerate(args):
+            vals["p%d" % i] = a
+        return MStruct(self.sd, vals)
+
+
 class MndDict:
     __slots__ = ("d",)
 
@@ -102,6 +138,7 @@ KEYWORDS = {
     "def", "return", "if", "elif", "else", "while", "for", "in", "let",
     "mut", "true", "false", "nil", "and", "or", "not", "break", "continue",
     "struct", "unsafe", "import", "from", "as",
+    "match", "case", "enum",
 }
 
 OPS2 = ("->", "==", "!=", "<=", ">=")
@@ -317,6 +354,8 @@ class Parser:
                 items.append(self.parse_def())
             elif self.at("kw", "struct"):
                 items.append(self.parse_struct())
+            elif self.at("kw", "enum"):
+                items.append(self.parse_enum())
             elif self.at("kw", "import"):
                 items.append(self.parse_import())
             elif self.at("kw", "from"):
@@ -524,6 +563,129 @@ class Parser:
         self.justblock = True
         return body
 
+    def parse_pattern(self):
+        t = self.peek()
+        if t[0] in ("int", "fnum", "str"):
+            self.next()
+            if t[0] == "int":
+                e = ["num", t[1], t[2], t[3]]
+            elif t[0] == "fnum":
+                e = ["fnum", t[1], t[2], t[3]]
+            else:
+                e = ["str", t[1], t[2], t[3]]
+            return ["pat", "lit", e, t[2], t[3]]
+        if t[0] == "op" and t[1] == "-":
+            nt = self.toks[self.i + 1]
+            if nt[0] in ("int", "fnum"):
+                self.next()
+                self.next()
+                if nt[0] == "int":
+                    e = ["num", nt[1], nt[2], nt[3]]
+                else:
+                    e = ["fnum", nt[1], nt[2], nt[3]]
+                return ["pat", "lit", ["un", "-", e, t[2], t[3]], t[2], t[3]]
+        if t[0] == "kw" and t[1] in ("true", "false", "nil"):
+            self.next()
+            if t[1] == "true":
+                e = ["bool", True, t[2], t[3]]
+            elif t[1] == "false":
+                e = ["bool", False, t[2], t[3]]
+            else:
+                e = ["nil", t[2], t[3]]
+            return ["pat", "lit", e, t[2], t[3]]
+        if t[0] == "id":
+            if t[1] == "_":
+                self.next()
+                return ["pat", "wild", t[2], t[3]]
+            self.next()
+            if self.at("op", "."):
+                self.next()
+                vt = self.expect("id", None, "a variant name")
+                subs = []
+                if self.eat("op", "("):
+                    if not self.at("op", ")"):
+                        while True:
+                            subs.append(self.parse_pattern())
+                            if not self.eat("op", ","):
+                                break
+                            if self.at("op", ")"):
+                                break
+                    self.expect("op", ")", "`)`")
+                return ["pat", "variant", t[1], vt[1], subs, t[2], t[3]]
+            return ["pat", "bind", t[1], t[2], t[3]]
+        raise CompileError("expected a pattern, found %s" % describe(t), t[2], t[3])
+
+    def parse_match(self):
+        t = self.next()
+        subj = self.parse_expr()
+        self.expect("op", ":", "`:`")
+        if not self.eat("nl"):
+            nt = self.peek()
+            raise CompileError("expected a newline after the `match` subject",
+                               nt[2], nt[3])
+        if not self.at("indent"):
+            nt = self.peek()
+            raise CompileError("expected an indented `match` body, found %s"
+                               % describe(nt), nt[2], nt[3])
+        self.next()
+        cases = []
+        while True:
+            while self.at("nl"):
+                self.next()
+            if self.at("dedent"):
+                self.next()
+                break
+            if self.at("eof"):
+                nt = self.peek()
+                raise CompileError("unexpected end of file: unclosed `match`",
+                                   nt[2], nt[3])
+            ct = self.expect("kw", "case", "`case`")
+            pat = self.parse_pattern()
+            body = self.parse_block()
+            cases.append(["case", pat, body, ct[2], ct[3]])
+        return ["match", subj, cases, t[2], t[3]]
+
+    def parse_enum(self):
+        t = self.next()
+        name = self.expect("id", None, "an enum name")
+        self.expect("op", ":", "`:`")
+        if not self.eat("nl"):
+            nt = self.peek()
+            raise CompileError("expected a newline after the `enum` header",
+                               nt[2], nt[3])
+        if not self.at("indent"):
+            nt = self.peek()
+            raise CompileError("expected an indented `enum` body, found %s"
+                               % describe(nt), nt[2], nt[3])
+        self.next()
+        variants = []
+        while True:
+            while self.at("nl"):
+                self.next()
+            if self.at("dedent"):
+                self.next()
+                break
+            if self.at("eof"):
+                nt = self.peek()
+                raise CompileError("unexpected end of file: unclosed `enum`",
+                                   nt[2], nt[3])
+            vt = self.expect("id", None, "a variant name")
+            pairs = []
+            if self.eat("op", "("):
+                if not self.at("op", ")"):
+                    while True:
+                        pn = self.expect("id", None, "a payload name")
+                        self.expect("op", ":", "`:`")
+                        pt = self.parse_type()
+                        pairs.append([pn[1], pt, pn[2], pn[3]])
+                        if not self.eat("op", ","):
+                            break
+                        if self.at("op", ")"):
+                            break
+                self.expect("op", ")", "`)`")
+            variants.append(["evar", vt[1], pairs, vt[2], vt[3]])
+        return ["enum", name[1], variants, t[2], t[3]]
+
     def parse_stmt(self):
         if self.at("kw", "if"):
             node = self.parse_if()
@@ -533,6 +695,12 @@ class Parser:
             node = self.parse_for()
         elif self.at("kw", "unsafe"):
             node = self.parse_unsafe()
+        elif self.at("kw", "match"):
+            node = self.parse_match()
+        elif self.at("kw", "enum"):
+            t = self.peek()
+            raise CompileError("`enum` is only allowed at the top level of a module",
+                               t[2], t[3])
         else:
             if self.at("kw", "import") or self.at("kw", "from"):
                 t = self.peek()
@@ -1060,6 +1228,14 @@ def format_value(v, nested=False):
         return "[" + ", ".join(format_value(x, True) for x in v) + "]"
     if isinstance(v, tuple) and len(v) == 3 and isinstance(v[1], list):
         return "<fn>"
+    if isinstance(v, MStruct) and getattr(v.sd, "is_enum", False):
+        tag = v.vals["tag"]
+        vn = v.sd.variants[tag]
+        ar = v.sd.varieties[tag]
+        if ar == 0:
+            return "%s.%s" % (v.sd.name, vn)
+        return "%s.%s(%s)" % (v.sd.name, vn, ", ".join(
+            format_value(v.vals["p%d" % i], True) for i in range(ar)))
     if isinstance(v, MStruct):
         parts = ["%s: %s" % (f[0], format_value(v.vals[f[0]], True))
                  for f in v.sd.fields]
@@ -1635,6 +1811,7 @@ class Interp:
         self.genv = Env(None)
         self.argv = argv
         self.structs = {}
+        self.enums = {}
         self.modules = {}
         self.loading = []
         self.entry_dir = os.getcwd()
@@ -1712,6 +1889,8 @@ class Interp:
                 if item[0] == "struct":
                     self.decl_struct(item, menv)
             for item in ast[1]:
+                if item[0] == "enum":
+                    self.decl_enum(item, menv, mod)
                 if item[0] == "def":
                     fnval = (item[2], item[4], menv)
                     menv.vars[item[1]] = fnval
@@ -1720,7 +1899,7 @@ class Interp:
                 if item[0] in ("import", "from"):
                     self.exec_stmt(item, menv)
             for item in ast[1]:
-                if item[0] not in ("def", "struct", "import", "from"):
+                if item[0] not in ("def", "struct", "enum", "import", "from"):
                     self.exec_stmt(item, menv)
             for k, v in menv.vars.items():
                 if k not in mod.members:
@@ -1736,6 +1915,20 @@ class Interp:
         for m in item[3]:
             methods[m[1]] = (m[2], m[4], menv)
         self.structs[item[1]] = StructDef(item[1], item[2], methods)
+
+    def decl_enum(self, item, menv, mod=None):
+        name = item[1]
+        variants = [(v[1], [p[1] for p in v[2]]) for v in item[2]]
+        maxar = max((len(pts) for _, pts in variants), default=0)
+        fields = [("tag", "int")] + [("p%d" % i, "") for i in range(maxar)]
+        sd = EStructDef(name, fields, {})
+        sd.variants = [vn for vn, _ in variants]
+        sd.varieties = [len(pts) for _, pts in variants]
+        edef = EDef(name, variants, sd)
+        self.enums[name] = edef
+        menv.vars[name] = edef
+        if mod is not None:
+            mod.members[name] = edef
 
     def exec_block(self, stmts, env):
         for s in stmts:
@@ -1795,17 +1988,55 @@ class Interp:
                     mod.members[name] = sub
                     env.vars[alias or name] = sub
                     continue
+                if name in self.enums:
+                    env.vars[alias or name] = self.enums[name]
+                    continue
                 if name not in self.structs:
                     raise CompileError("cannot import name `%s` from module `%s`"
                                        % (name, node[1]), node[3], node[4])
                 if alias and alias != name:
                     self.structs[alias] = self.structs[name]
+        elif tag == "match":
+            subject = self.eval(node[1], env)
+            for c in node[2]:
+                binds = {}
+                if self.try_match(c[1], subject, binds, env):
+                    fenv = Env(env)
+                    fenv.vars.update(binds)
+                    self.exec_block(c[2], fenv)
+                    return
+            raise Panic("match: no arm matched the value")
         elif tag == "break":
             raise BreakEx()
         elif tag == "continue":
             raise ContinueEx()
         else:
             raise Panic("interpreter error: unknown statement '%s'" % tag)
+
+    def try_match(self, pat, value, binds, env):
+        kind = pat[1]
+        if kind == "wild":
+            return True
+        if kind == "bind":
+            binds[pat[2]] = value
+            return True
+        if kind == "lit":
+            return ml_eq(value, self.eval(pat[2], env))
+        ename, vname, subs = pat[2], pat[3], pat[4]
+        if not isinstance(value, MStruct) or not getattr(value.sd, "is_enum",
+                                                         False):
+            return False
+        if value.sd.name != ename:
+            return False
+        tag = value.vals["tag"]
+        if value.sd.variants[tag] != vname:
+            return False
+        for i, sp in enumerate(subs):
+            if i >= value.sd.varieties[tag]:
+                break
+            if not self.try_match(sp, value.vals["p%d" % i], binds, env):
+                return False
+        return True
 
     def exec_for(self, node, env):
         it = self.eval(node[2], env)
@@ -1988,6 +2219,14 @@ class Interp:
     def eval_field(self, node, env):
         base = self.eval(node[1], env)
         name = node[2]
+        if isinstance(base, EDef):
+            tag = base.tag_of(name)
+            if tag < 0:
+                raise Panic("no variant `%s` in enum `%s`" % (name, base.name))
+            if base.sd.varieties[tag] > 0:
+                raise Panic("constructor `%s.%s` takes %d argument(s)"
+                            % (base.name, name, base.sd.varieties[tag]))
+            return base.build(tag, [])
         if isinstance(base, MStruct):
             if name in base.vals:
                 return base.vals[name]
@@ -2058,6 +2297,11 @@ class Interp:
         base = self.eval(fnode[1], env)
         mname = fnode[2]
         args = [self.eval(a, env) for a in node[2]]
+        if isinstance(base, EDef):
+            tag = base.tag_of(mname)
+            if tag < 0:
+                raise Panic("no variant `%s` in enum `%s`" % (mname, base.name))
+            return base.build(tag, args)
         if isinstance(base, str):
             return call_str_method(base, mname, args)
         if isinstance(base, MndDict):

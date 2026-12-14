@@ -1,0 +1,6 @@
+def f() -> int:
+    enum Color:
+        red
+    return 1
+
+print(f())

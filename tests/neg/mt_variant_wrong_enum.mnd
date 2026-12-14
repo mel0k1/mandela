@@ -1,0 +1,13 @@
+enum Color:
+    red
+
+enum Shape:
+    circle(r: f64)
+
+let c = Color.red
+
+match c:
+    case Shape.circle(r):
+        print(r)
+    case _:
+        print(0)

@@ -1,0 +1,10 @@
+enum Shape:
+    circle(r: f64)
+    square(a: f64)
+
+def area(s: Shape) -> f64:
+    match s:
+        case Shape.circle(r):
+            return 3.14159 * r * r
+        case Shape.square(a):
+            return a * a

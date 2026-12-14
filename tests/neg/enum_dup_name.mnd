@@ -1,0 +1,7 @@
+struct Color:
+    v: int
+
+enum Color:
+    red
+
+print(1)

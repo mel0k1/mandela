@@ -1,0 +1,6 @@
+enum Shape:
+    circle(r: f64)
+
+let s = Shape.circle
+
+print(s)
