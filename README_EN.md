@@ -12,7 +12,7 @@ English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 [![Stage](https://img.shields.io/badge/stage-v0.7%20modules-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-106%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Tests](https://img.shields.io/badge/tests-120%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -269,8 +269,9 @@ generates machine code on its own (see the roadmap).
 ## v0.7 features
 
 - Modules and packages: `import`, `import ... as`, `from ... import ...`;
-  a module is a `.mnd` file, a package is a directory with `__init__.mnd`;
-  namespace isolation, module execution on first import, cycle detection
+  a module is a `.mnd` file, a package is a directory with or without
+  `__init__.mnd` (namespace package); namespace isolation, module execution
+  on first import, cycle detection
 - Static typing with inference: `let x = 5`, `let x = 2.5`, `list[int]`,
   `dict[str, int]`, `ptr[int]`, `ptr[Node]`
 - Floating point `f64` (IEEE 754): literals `2.5`, `1.5e-3`, panic-free
@@ -290,9 +291,10 @@ generates machine code on its own (see the roadmap).
 - `if/elif/else`, `while`, `for x in range(...)/list/string/dict`,
   `break`, `continue`
 - Functions with mandatory parameter annotations, recursion, function hoisting
-- Built-ins: `print len str int f64 chr ord push pop split substr read_file
-  write_file file_exists args fatal exit range alloc arena_new arena_alloc
-  arena_free ptr_len is_null abs sqrt floor ceil round pow`
+- Built-ins: `print eprint len str int f64 chr ord push pop split substr
+  read_file write_file file_exists dir_exists args fatal exit range alloc
+  arena_new arena_alloc arena_free ptr_len is_null abs sqrt floor ceil round
+  pow`
 - Code generation: native binaries via the system toolchain, `--emit c|asm|bin`
 - Strict type checker with `E0xxx` diagnostics, unused-variable and
   unused-import warnings
@@ -305,11 +307,16 @@ generates machine code on its own (see the roadmap).
 | v0.6 | Direct machine-code backend (x86-64/ARM64) without an intermediate representation |
 | v0.7 | Modules and packages: imports, namespace isolation, the compiler itself moved to modules |
 | v0.8 | Modules in code generation; self-compilation: the compiler emits machine code for itself |
+| v0.9 | Generics: generic functions and structs with substitutions checked at the call site |
+| v0.10 | First-class functions: function values, closures, functions passed as parameters |
+| v1.0 | Unicode strings: per-character indexing and length in the native runtime; collections: map, filter, sort |
+| v1.1 | Error handling: `Result[T, E]` and `?` for user code; panics stay for contract violations |
+| v1.2 | Release toolchain: native compiler binaries for x86-64/ARM64, bootstrap removed from the distribution |
 
 ## Development
 
 ```bash
-make test        # 106 tests: positive, negative, panic, modules and native-build parity
+make test        # 120 tests: positive, negative, panic, modules and native-build parity
 ```
 
 Every positive test runs twice: on the interpreter and compiled — the output

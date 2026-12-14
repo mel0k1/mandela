@@ -39,7 +39,9 @@ import  from  as
 
 ### 1.5 Literals
 
-- Integer: `[0-9]+`, signed 64-bit.
+- Integer: `[0-9]+`, signed 64-bit. A literal above 2^63−1 wraps in two's
+  complement, so `9223372036854775808` denotes `int64` min; the interpreter
+  and native builds agree on this.
 - Floating point: `[0-9]+.[0-9]+` with an optional exponent
   `([eE][+-]?[0-9]+)?`, IEEE 754 binary64. `2.` and `.5` are not floats —
   the dot requires digits on both sides. There are no suffixes and no
@@ -432,7 +434,8 @@ Fixed notation holds for magnitudes below `1e16`, scientific notation from
 
 | Function | Signature | Notes |
 | --- | --- | --- |
-| `print(x)` | any -> nil | One argument, newline-terminated. |
+| `print(x)` | any -> nil | One argument, newline-terminated, to stdout. |
+| `eprint(x)` | any -> nil | One argument, newline-terminated, to stderr. |
 | `len(x)` | str/list[T]/dict[K, V] -> int | |
 | `str(x)` | any -> str | Debug formatting. |
 | `int(x)` | str/int/f64 -> int | Strict parse; panics on invalid digits. `f64` truncates toward zero. |
@@ -445,6 +448,8 @@ Fixed notation holds for magnitudes below `1e16`, scientific notation from
 | `substr(s, start, len)` | str, int, int -> str | Offsets are clamped. |
 | `read_file(p)` | str -> str | Fatal error if unreadable. |
 | `write_file(p, s)` | str, str -> nil | Fatal error if unwritable. |
+| `file_exists(p)` | str -> bool | `true` when `p` is an existing regular file. |
+| `dir_exists(p)` | str -> bool | `true` when `p` is an existing directory. |
 | `args()` | -> list[str] | Arguments after `--`; program arguments in a native binary. |
 | `fatal(msg)` | str -> never | Prints `msg` to stderr, exit code 1. |
 | `exit(code)` | int -> never | Terminates with `code`. |
