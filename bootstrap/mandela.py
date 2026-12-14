@@ -1574,7 +1574,9 @@ class Interp:
                     continue
                 sub_file = os.path.join(mdir, name + ".mnd")
                 sub_pkg = os.path.join(mdir, name, "__init__.mnd")
-                if os.path.isfile(sub_file) or os.path.isfile(sub_pkg):
+                sub_dir = os.path.join(mdir, name)
+                if (os.path.isfile(sub_file) or os.path.isfile(sub_pkg)
+                        or os.path.isdir(sub_dir)):
                     sub = self.load_path(node[1] + "." + name,
                                          self.cur_dir[-1], node[3], node[4])[1]
                     mod.members[name] = sub

@@ -353,6 +353,10 @@ def ck_load_module(dotted: str, line: int, col: int) -> list[str]:
     let parts = split(dotted, ".")
     let cdir = ck_dir_of(err_cur_path())
     let edir = ck_dir_of(c_entry)
+    if cdir == "":
+        cdir = "."
+    if edir == "":
+        edir = "."
     let mut bases = [cdir]
     if edir != cdir:
         push(bases, edir)
@@ -388,7 +392,7 @@ def ck_load_module(dotted: str, line: int, col: int) -> list[str]:
             let pinit = pdir + "/__init__.mnd"
             if file_exists(pinit):
                 prec = ck_load_unit(pdotted, pinit, line, col)
-            elif file_exists(pdir):
+            elif file_exists(pdir) or dir_exists(pdir):
                 prec = [pdotted, pdir, [], [], [], []]
                 push(c_mods, prec)
             else:
@@ -443,7 +447,7 @@ def ck_do_from(node: list[str]):
             ck_bind_name(bind, v[1], "import", node[3], node[4])
             continue
         let mdir = ck_dir_of(rec[1])
-        if file_exists(mdir + "/" + name + ".mnd") or file_exists(mdir + "/" + name + "/__init__.mnd"):
+        if file_exists(mdir + "/" + name + ".mnd") or file_exists(mdir + "/" + name + "/__init__.mnd") or dir_exists(mdir + "/" + name):
             let sub = ck_load_module(dotted + "." + name, node[3], node[4])
             if sub != nil:
                 ck_bind_name(bind, dotted + "." + name, "module", node[3], node[4])
