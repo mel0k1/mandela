@@ -1,0 +1,5 @@
+struct Box[T]:
+    val: T
+    next: Box[T]
+
+let b: Box = Box[int]{val: 1, next: nil}

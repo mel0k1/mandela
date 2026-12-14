@@ -1851,7 +1851,7 @@ class CodeGen:
                 unit.structs.append(it[1])
                 self.struct_order.append(name)
                 self.struct_fields[name] = [f[0] for f in it[2]]
-                self.struct_methods[name] = it[3]
+                self.struct_methods[name] = [(m[1], name) for m in it[3]]
                 self.struct_display[name] = it[1]
                 for m in it[3]:
                     self.methods.append((unit, name, m))
@@ -2228,6 +2228,95 @@ class CodeGen:
         self.bodies.append("}")
         self.pop_scope()
 
+    # -- generics ---------------------------------------------------------------
+
+    def scan_instantiations(self, prog):
+        for u in prog.order:
+            for it in u.items:
+                if it[0] == "def":
+                    self.scan_stmts(u, it[4])
+                elif it[0] == "struct":
+                    for m in it[3]:
+                        self.scan_stmts(u, m[4])
+                elif it[0] == "let":
+                    self.scan_expr(u, it[3])
+
+    def scan_stmts(self, u, stmts):
+        for s in stmts:
+            t = s[0]
+            if t == "let":
+                self.scan_expr(u, s[3])
+            elif t == "assign":
+                self.scan_expr(u, s[2])
+            elif t == "expr":
+                self.scan_expr(u, s[1])
+            elif t == "return":
+                if s[1] is not None:
+                    self.scan_expr(u, s[1])
+            elif t == "if":
+                for cond, body in s[1]:
+                    self.scan_expr(u, cond)
+                    self.scan_stmts(u, body)
+                if s[2] is not None:
+                    self.scan_stmts(u, s[2])
+            elif t == "while":
+                self.scan_expr(u, s[1])
+                self.scan_stmts(u, s[2])
+            elif t == "for":
+                self.scan_expr(u, s[2])
+                self.scan_stmts(u, s[3])
+            elif t == "unsafe":
+                self.scan_stmts(u, s[1])
+
+    def scan_expr(self, u, e):
+        if e is None or not isinstance(e, list):
+            return
+        t = e[0]
+        if t == "slit":
+            nm = e[1]
+            if "[" in nm:
+                self.add_instantiation(u, nm)
+            for f in e[2]:
+                self.scan_expr(u, f[1])
+        elif t == "bin":
+            self.scan_expr(u, e[2])
+            self.scan_expr(u, e[3])
+        elif t == "un":
+            self.scan_expr(u, e[2])
+        elif t == "call":
+            self.scan_expr(u, e[1])
+            for a in e[2]:
+                self.scan_expr(u, a)
+        elif t == "index":
+            self.scan_expr(u, e[1])
+            self.scan_expr(u, e[2])
+        elif t == "field":
+            self.scan_expr(u, e[1])
+        elif t == "list":
+            for x in e[1]:
+                self.scan_expr(u, x)
+        elif t == "dict":
+            for kv in e[1]:
+                self.scan_expr(u, kv[0])
+                self.scan_expr(u, kv[1])
+
+    def add_instantiation(self, u, nm):
+        if nm in u.structmap:
+            return
+        bi = nm.index("[")
+        base = nm[:bi]
+        bsym = u.structmap.get(base)
+        if bsym is None:
+            return
+        sym = bsym + "_" + nm[bi + 1:-1].replace("[", "_").replace("]", "_").replace(",", "__")
+        if sym not in self.struct_fields:
+            self.struct_order.append(sym)
+            self.struct_fields[sym] = self.struct_fields[bsym]
+            self.struct_methods[sym] = [(mn, bsym)
+                                        for mn, own in self.struct_methods[bsym]]
+            self.struct_display[sym] = self.struct_display[bsym] + nm[bi:]
+        u.structmap[nm] = sym
+
     # -- top level --------------------------------------------------------------
 
     def generate(self, prog):
@@ -2235,6 +2324,7 @@ class CodeGen:
             self.collect(u)
         for u in prog.order:
             self.resolve_binds(u)
+        self.scan_instantiations(prog)
         for unit, sname, m in self.methods:
             self.protos.append(
                 "static MndValue mnd_m_%s_%s(MndValue, int64_t, const MndValue *);"
@@ -2250,8 +2340,8 @@ class CodeGen:
             fields = self.struct_fields[sname]
             methods = self.struct_methods[sname]
             farr = ", ".join(c_str(f)[0] for f in fields) or '""'
-            marr = ", ".join('{"%s", mnd_m_%s_%s}' % (m[1], sname, m[1])
-                             for m in methods) or '{0, 0}'
+            marr = ", ".join('{"%s", mnd_m_%s_%s}' % (mn, own, mn)
+                             for mn, own in methods) or '{0, 0}'
             self.tables.append("static const char *mnd_fld_%s[] = {%s};"
                                % (sname, farr))
             self.tables.append("static const MndMethodEntry mnd_mtab_%s[] = {%s};"

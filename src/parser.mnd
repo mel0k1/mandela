@@ -109,6 +109,7 @@ def p_from() -> Node:
 def p_struct() -> Node:
     let t = p_next()
     let name = p_expect("id", "", "a struct name")
+    let tps = p_tparams()
     p_expect("op", ":", "`:`")
     if p_eat("nl", "") == nil or not p_at("indent", ""):
         let tt = p_peek()
@@ -135,11 +136,23 @@ def p_struct() -> Node:
         let tt = p_peek()
         die_parse("unexpected end of file: unclosed struct body", tt.line, tt.col)
     p_next()
-    return mk_struct(name.val, fields, methods, t.line, t.col)
+    return mk_struct(name.val, tps, fields, methods, t.line, t.col)
+
+def p_tparams() -> list[str]:
+    let mut tps: list[str] = []
+    if p_eat("op", "[") != nil:
+        let t0 = p_expect("id", "", "a type parameter name")
+        push(tps, t0.val)
+        while p_eat("op", ",") != nil:
+            let tn = p_expect("id", "", "a type parameter name")
+            push(tps, tn.val)
+        p_expect("op", "]", "`]`")
+    return tps
 
 def p_def() -> Node:
     p_next()
     let name = p_expect("id", "", "a function name")
+    let tps = p_tparams()
     p_expect("op", "(", "`(`")
     let mut params: list[Pair] = []
     if not p_at("op", ")"):
@@ -161,7 +174,7 @@ def p_def() -> Node:
     if p_eat("op", "->") != nil:
         ret = p_type()
     let body = p_block()
-    return mk_def(name.val, params, ret, body, name.line, name.col)
+    return mk_def(name.val, tps, params, ret, body, name.line, name.col)
 
 def p_type() -> str:
     let t = p_expect("id", "", "a type name")
@@ -182,6 +195,13 @@ def p_type() -> str:
         let inner = p_type()
         p_expect("op", "]", "`]`")
         return "ptr[" + inner + "]"
+    if p_at("op", "["):
+        p_next()
+        let mut nm = t.val + "[" + p_type()
+        while p_eat("op", ",") != nil:
+            nm = nm + "," + p_type()
+        p_expect("op", "]", "`]`")
+        return nm + "]"
     return t.val
 
 def p_block() -> list[Node]:
@@ -380,6 +400,37 @@ def p_unary() -> Node:
         return mk_un("-", e, op.line, op.col)
     return p_postfix()
 
+def p_scan_targs(off: int, closer: str) -> bool:
+    let t0 = p_toks[p_i + off]
+    if t0.kind != "op" or t0.val != "[":
+        return false
+    let mut depth = 0
+    let mut any = false
+    let mut i = p_i + off + 1
+    while i < len(p_toks):
+        let t = p_toks[i]
+        if t.kind == "op" and t.val == "[":
+            depth = depth + 1
+        elif t.kind == "op" and t.val == "]":
+            if depth == 0:
+                let nt = p_toks[i + 1]
+                return any and nt.kind == "op" and nt.val == closer
+            depth = depth - 1
+        elif t.kind == "id":
+            any = true
+        elif t.kind != "op" or t.val != ",":
+            return false
+        i = i + 1
+    return false
+
+def p_targs() -> list[str]:
+    p_expect("op", "[", "`[`")
+    let mut tas: list[str] = [p_type()]
+    while p_eat("op", ",") != nil:
+        push(tas, p_type())
+    p_expect("op", "]", "`]`")
+    return tas
+
 def p_postfix() -> Node:
     let mut e = p_atom()
     while true:
@@ -394,7 +445,20 @@ def p_postfix() -> Node:
                     if p_at("op", ")"):
                         break
             p_expect("op", ")", "`)`")
-            e = mk_call(e, args, op.line, op.col)
+            e = mk_call(e, [], args, op.line, op.col)
+        elif p_at("op", "[") and p_scan_targs(0, "("):
+            let tas = p_targs()
+            let op = p_expect("op", "(", "`(`")
+            let mut args: list[Node] = []
+            if not p_at("op", ")"):
+                while true:
+                    push(args, p_expr())
+                    if p_eat("op", ",") == nil:
+                        break
+                    if p_at("op", ")"):
+                        break
+            p_expect("op", ")", "`)`")
+            e = mk_call(e, tas, args, op.line, op.col)
         elif p_at("op", "["):
             let op = p_next()
             let idx = p_expr()
@@ -429,6 +493,8 @@ def p_atom() -> Node:
         return mk_strn(t.val, t.line, t.col)
     if t.kind == "id":
         if p_at2(1, "op", "{"):
+            return p_slit()
+        if p_at2(1, "op", "[") and p_scan_targs(1, "{"):
             return p_slit()
         p_next()
         return mk_var(t.val, t.line, t.col)
@@ -480,6 +546,15 @@ def p_dictlit() -> Node:
 
 def p_slit() -> Node:
     let name = p_next()
+    let mut nm = name.val
+    if p_at("op", "["):
+        let tas = p_targs()
+        nm = name.val + "[" + tas[0]
+        let mut ti = 1
+        while ti < len(tas):
+            nm = nm + "," + tas[ti]
+            ti = ti + 1
+        nm = nm + "]"
     p_expect("op", "{", "`{`")
     let mut fields: list[Pair] = []
     if not p_at("op", "}"):
@@ -493,4 +568,4 @@ def p_slit() -> Node:
             if p_at("op", "}"):
                 break
     p_expect("op", "}", "`}`")
-    return mk_slit(name.val, fields, name.line, name.col)
+    return mk_slit(nm, fields, name.line, name.col)

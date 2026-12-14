@@ -1,0 +1,7 @@
+struct Box[T]:
+    val: T
+    next: Box[T]
+
+let a = Box[int]{val: 1, next: nil}
+let b = Box[str]{val: "1", next: nil}
+print(a == b)

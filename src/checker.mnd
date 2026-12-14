@@ -1,5 +1,5 @@
 from ast import Node, Pair, Binding, FnSig, StructDef, MethSig, FieldDef, LetSig, SubRef, ModRec, Saved, mk_fnsig, mk_structdef, mk_fielddef, mk_methsig, mk_binding, mk_letsig, mk_subref, mk_modrec, mk_saved
-from err import fmt_error, err_set_source, err_cur_path, err_cur_lines, arg_word
+from err import fmt_error, err_set_source, err_cur_path, err_cur_lines, arg_word, arg_tword
 import lexer
 import parser
 
@@ -18,6 +18,7 @@ let mut c_mods: list[ModRec] = []
 let mut c_loading: list[str] = []
 let mut c_entry = ""
 let mut c_declared: list[str] = []
+let mut c_tps: list[str] = []
 
 def ck_builtins() -> list[str]:
     return ["print", "eprint", "len", "str", "int", "f64", "chr", "ord",
@@ -66,13 +67,15 @@ def ck_err(code: str, msg: str, line: int, col: int):
     push(c_errs, fmt_error("error", code, msg, line, col))
 
 def ck_valid_type(t: str) -> bool:
+    if ck_in_list(c_tps, t):
+        return true
     if t == "int" or t == "f64" or t == "str" or t == "bool" or t == "nil" or t == "Arena":
         return true
     if ck_find_struct(t) != nil:
         let mut ie = ck_lookup(t)
         if ie != nil and ie.kind == "import":
             ie.uses = ie.uses + 1
-        return true
+        return len(ck_find_struct(t).tps) == 0
     if len(t) >= 7 and substr(t, 0, 5) == "list[" and substr(t, len(t) - 1, 1) == "]":
         return ck_valid_type(substr(t, 5, len(t) - 6))
     if len(t) >= 8 and substr(t, 0, 5) == "dict[" and substr(t, len(t) - 1, 1) == "]":
@@ -83,6 +86,17 @@ def ck_valid_type(t: str) -> bool:
         return ck_valid_type(substr(inner, 0, ci)) and ck_valid_type(substr(inner, ci + 1, len(inner) - ci - 1))
     if ck_is_ptr(t):
         return ck_valid_type(ck_ptr_elem(t))
+    let bi = ck_top_bracket(t)
+    if bi >= 0:
+        let gsd = ck_find_struct(substr(t, 0, bi))
+        if gsd != nil:
+            let args = ck_split_targs(substr(t, bi + 1, len(t) - bi - 2))
+            if len(args) != len(gsd.tps):
+                return false
+            for a in args:
+                if not ck_valid_type(a):
+                    return false
+            return true
     return false
 
 def ck_is_ptr(t: str) -> bool:
@@ -96,11 +110,103 @@ def ck_nil_or_wild_ptr(expected: str, actual: str) -> bool:
         return false
     return actual == "nil" or actual == "ptr[_]"
 
+def ck_top_bracket(t: str) -> int:
+    let mut i = 0
+    while i < len(t):
+        if t[i] == "[":
+            return i
+        i = i + 1
+    return -1
+
+def ck_split_targs(s: str) -> list[str]:
+    let mut out: list[str] = []
+    let mut depth = 0
+    let mut start = 0
+    let mut i = 0
+    while i < len(s):
+        let c = s[i]
+        if c == "[":
+            depth = depth + 1
+        elif c == "]":
+            depth = depth - 1
+        elif c == "," and depth == 0:
+            push(out, substr(s, start, i - start))
+            start = i + 1
+        i = i + 1
+    push(out, substr(s, start, len(s) - start))
+    return out
+
+def ck_join_targs(tas: list[str]) -> str:
+    let mut out = ""
+    let mut i = 0
+    while i < len(tas):
+        if i > 0:
+            out = out + ","
+        out = out + tas[i]
+        i = i + 1
+    return out
+
+def ck_subst(t: str, tps: list[str], tas: list[str]) -> str:
+    let mut i = 0
+    while i < len(tps):
+        if t == tps[i]:
+            return tas[i]
+        i = i + 1
+    if ck_is_ptr(t):
+        return "ptr[" + ck_subst(ck_ptr_elem(t), tps, tas) + "]"
+    if len(t) >= 7 and substr(t, 0, 5) == "list[" and substr(t, len(t) - 1, 1) == "]":
+        return "list[" + ck_subst(substr(t, 5, len(t) - 6), tps, tas) + "]"
+    if len(t) >= 8 and substr(t, 0, 5) == "dict[" and substr(t, len(t) - 1, 1) == "]":
+        let inner = substr(t, 5, len(t) - 6)
+        let ci = ck_comma_at(inner)
+        if ci >= 0:
+            return "dict[" + ck_subst(substr(inner, 0, ci), tps, tas) + "," + ck_subst(substr(inner, ci + 1, len(inner) - ci - 1), tps, tas) + "]"
+        return t
+    let bi = ck_top_bracket(t)
+    if bi >= 0:
+        let base = substr(t, 0, bi)
+        let args = ck_split_targs(substr(t, bi + 1, len(t) - bi - 2))
+        let mut out = base + "[" + ck_subst(args[0], tps, tas)
+        let mut j = 1
+        while j < len(args):
+            out = out + "," + ck_subst(args[j], tps, tas)
+            j = j + 1
+        return out + "]"
+    return t
+
+def ck_subst_all(ts: list[str], tps: list[str], tas: list[str]) -> list[str]:
+    let mut out: list[str] = []
+    for t in ts:
+        push(out, ck_subst(t, tps, tas))
+    return out
+
+def ck_bad_type(t: str, line: int, col: int):
+    let bi = ck_top_bracket(t)
+    if bi >= 0:
+        let sd = ck_find_struct(substr(t, 0, bi))
+        if sd != nil:
+            let nargs = len(ck_split_targs(substr(t, bi + 1, len(t) - bi - 2)))
+            if nargs != len(sd.tps):
+                ck_err("E0107", "struct `" + substr(t, 0, bi) + "` takes " + arg_tword(len(sd.tps)) + " but " + str(nargs) + " were supplied", line, col)
+                return
+    let sd2 = ck_find_struct(t)
+    if sd2 != nil and len(sd2.tps) > 0:
+        ck_err("E0107", "struct `" + t + "` takes " + arg_tword(len(sd2.tps)) + " but 0 were supplied", line, col)
+        return
+    ck_err("E0412", "cannot find type `" + t + "` in this scope", line, col)
+
 def ck_is_struct_name(t: str) -> bool:
+    let bi = ck_top_bracket(t)
+    if bi >= 0:
+        return ck_find_struct(substr(t, 0, bi)) != nil
     return ck_find_struct(t) != nil
 
 def ck_struct_used(name: str):
-    let mut ie = ck_lookup(name)
+    let bi = ck_top_bracket(name)
+    let mut base = name
+    if bi >= 0:
+        base = substr(name, 0, bi)
+    let mut ie = ck_lookup(base)
     if ie != nil and ie.kind == "import":
         ie.uses = ie.uses + 1
 
@@ -227,19 +333,33 @@ def ck_loading_has(path: str) -> bool:
             return true
     return false
 
-def ck_check_sig(f: FnSig, args: list[Node], pos: list[int]) -> str:
-    if len(args) != len(f.ptypes):
-        ck_arity(len(f.ptypes), len(args), pos)
+def ck_check_sig(f: FnSig, args: list[Node], tas: list[str], pos: list[int]) -> str:
+    let mut ptypes = f.ptypes
+    let mut ret = f.ret
+    if len(f.tps) > 0:
+        let mut tseff = tas
+        if len(tas) != len(f.tps):
+            ck_err("E0107", "this function takes " + arg_tword(len(f.tps)) + " but " + str(len(tas)) + " were supplied", pos[0], pos[1])
+            tseff = f.tps
+        for ta in tas:
+            if not ck_valid_type(ta):
+                ck_bad_type(ta, pos[0], pos[1])
+        ptypes = ck_subst_all(f.ptypes, f.tps, tseff)
+        ret = ck_subst(f.ret, f.tps, tseff)
+    elif len(tas) > 0:
+        ck_err("E0107", "this function takes " + arg_tword(0) + " but " + str(len(tas)) + " were supplied", pos[0], pos[1])
+    if len(args) != len(ptypes):
+        ck_arity(len(ptypes), len(args), pos)
     let mut i = 0
-    while i < len(args) and i < len(f.ptypes):
+    while i < len(args) and i < len(ptypes):
         let at = ck_expr(args[i])
-        if at != f.ptypes[i] and at != "list[_]" and not ck_nil_or_wild_ptr(f.ptypes[i], at) and not ck_nil_into(f.ptypes[i], at):
+        if at != ptypes[i] and at != "list[_]" and not ck_nil_or_wild_ptr(ptypes[i], at) and not ck_nil_into(ptypes[i], at):
             let apos = args[i]
-            ck_err("E0308", "mismatched types: expected `" + f.ptypes[i] + "`, found `" + at + "`", apos.line, apos.col)
+            ck_err("E0308", "mismatched types: expected `" + ptypes[i] + "`, found `" + at + "`", apos.line, apos.col)
         i = i + 1
-    if f.ret == "":
+    if ret == "":
         return "nil"
-    return f.ret
+    return ret
 
 def ck_mod_chain(node: Node) -> str:
     if node.tag == "var":
@@ -290,7 +410,7 @@ def ck_mod_call(dotted: str, name: str, node: Node) -> str:
         return "int"
     let f = ck_mod_fn(rec, name)
     if f != nil:
-        return ck_check_sig(f, args, pos)
+        return ck_check_sig(f, args, node.tas, pos)
     let st = ck_mod_struct(rec, name)
     if st != nil:
         ck_err("E0618", "cannot call struct `" + dotted + "." + name + "`; import it with `from` and use `" + name + "{...}`", pos[0], pos[1])
@@ -341,6 +461,7 @@ def ck_load_unit(dotted: str, path: str, line: int, col: int) -> ModRec:
     c_unsafe = 0
     c_ret = ""
     c_retc = 0
+    c_tps = []
     ck_check_items(ast.xs)
     let mut rec = mk_modrec(dotted, path)
     rec.fns = c_funcs
@@ -452,12 +573,12 @@ def ck_do_from(node: Node):
         let f = ck_mod_fn(rec, name)
         if f != nil:
             if ck_bind_name(bind, f.ret, "import", node.line, node.col):
-                push(c_funcs, mk_fnsig(bind, f.ptypes, f.ret))
+                push(c_funcs, mk_fnsig(bind, f.ptypes, f.ret, f.tps))
             continue
         let st = ck_mod_struct(rec, name)
         if st != nil:
             if ck_bind_name(bind, name, "import", node.line, node.col):
-                let mut alias_def = mk_structdef(bind)
+                let mut alias_def = mk_structdef(bind, st.tps)
                 alias_def.fields = st.fields
                 alias_def.methods = st.methods
                 push(c_structs, alias_def)
@@ -521,6 +642,7 @@ def check_program(ast: Node) -> int:
     c_mods = []
     c_loading = []
     c_declared = []
+    c_tps = []
     c_entry = err_cur_path()
     ck_check_items(ast.xs)
     for e in c_errs:
@@ -535,7 +657,7 @@ def ck_declare_struct(d: Node):
     if ck_find_struct(name) != nil or ck_find_fn(name) != nil or ck_is_builtin(name):
         ck_err("E0428", "the name `" + name + "` is defined multiple times", d.line, d.col)
         return
-    push(c_structs, mk_structdef(name))
+    push(c_structs, mk_structdef(name, d.tps))
     push(c_declared, name)
 
 def ck_collect_struct(d: Node):
@@ -543,31 +665,47 @@ def ck_collect_struct(d: Node):
     if not ck_in_list(c_declared, name):
         return
     let sd = ck_find_struct(name)
+    let mut seen: list[str] = []
+    for tp in d.tps:
+        if ck_in_list(seen, tp):
+            ck_err("E0403", "the name `" + tp + "` is already used for a type parameter of this struct", d.line, d.col)
+        else:
+            push(seen, tp)
+    c_tps = d.tps
     for f in d.ps:
         if not ck_valid_type(f.b):
-            ck_err("E0412", "cannot find type `" + f.b + "` in this scope", f.line, f.col)
+            ck_bad_type(f.b, f.line, f.col)
         if ck_find_field(sd, f.a) != "":
             ck_err("E0124", "field `" + f.a + "` is already declared", f.line, f.col)
         else:
             push(sd.fields, mk_fielddef(f.a, f.b))
     for m in d.xs:
         ck_collect_method(name, sd, m)
+    c_tps = []
 
 def ck_collect_fn(d: Node):
     let name = d.s1
     if ck_find_fn(name) != nil or ck_is_builtin(name) or ck_find_struct(name) != nil:
         ck_err("E0428", "the name `" + name + "` is defined multiple times", d.line, d.col)
         return
+    let mut seen: list[str] = []
+    for tp in d.tps:
+        if ck_in_list(seen, tp):
+            ck_err("E0403", "the name `" + tp + "` is already used for a type parameter of this function", d.line, d.col)
+        else:
+            push(seen, tp)
+    c_tps = d.tps
     if len(d.ps) > 0 and d.ps[0].a == "self":
         ck_err("E0424", "`self` parameter is only allowed in methods", d.ps[0].line, d.ps[0].col)
     let mut ptypes: list[str] = []
     for p in d.ps:
         if p.b != "" and not ck_valid_type(p.b):
-            ck_err("E0412", "cannot find type `" + p.b + "` in this scope", p.line, p.col)
+            ck_bad_type(p.b, p.line, p.col)
         push(ptypes, p.b)
     if d.s2 != "" and not ck_valid_type(d.s2):
-        ck_err("E0412", "cannot find type `" + d.s2 + "` in this scope", d.line, d.col)
-    push(c_funcs, mk_fnsig(name, ptypes, d.s2))
+        ck_bad_type(d.s2, d.line, d.col)
+    push(c_funcs, mk_fnsig(name, ptypes, d.s2, d.tps))
+    c_tps = []
 
 def ck_collect_method(sname: str, sd: StructDef, m: Node):
     let mname = m.s1
@@ -588,17 +726,18 @@ def ck_collect_method(sname: str, sd: StructDef, m: Node):
             if i == 0:
                 ck_err("E0424", "first parameter of a method must be `self`", p.line, p.col)
             if not ck_valid_type(p.b):
-                ck_err("E0412", "cannot find type `" + p.b + "` in this scope", p.line, p.col)
+                ck_bad_type(p.b, p.line, p.col)
             push(ptypes, p.b)
         i = i + 1
     if m.s2 != "" and not ck_valid_type(m.s2):
-        ck_err("E0412", "cannot find type `" + m.s2 + "` in this scope", m.line, m.col)
+        ck_bad_type(m.s2, m.line, m.col)
     push(sd.methods, mk_methsig(mname, ptypes, m.s2, self_mut, m))
 
 def ck_fn(d: Node):
     c_fn = true
     c_ret = d.s2
     c_retc = 0
+    c_tps = d.tps
     push(c_scopes, [])
     for p in d.ps:
         ck_declare(p.a, p.b, true, "parameter", p.line, p.col)
@@ -609,18 +748,24 @@ def ck_fn(d: Node):
     if c_ret != "" and c_ret != "nil" and c_retc == 0:
         push(c_warns, fmt_error("warning", "", "function `" + d.s1 + "` is declared to return `" + c_ret + "` but has no `return`", d.line, d.col))
     c_fn = false
+    c_tps = []
 
 def ck_method(sname: str, m: MethSig):
     let d = m.d
+    let sd = ck_find_struct(sname)
     c_fn = true
     c_ret = m.ret
     c_retc = 0
+    c_tps = sd.tps
     push(c_scopes, [])
     let mut pi = 0
     while pi < len(d.ps):
         let p = d.ps[pi]
         if pi == 0 and p.a == "self":
-            ck_declare(p.a, sname, m.self_mut, "parameter", p.line, p.col)
+            let mut selfty = sname
+            if len(sd.tps) > 0:
+                selfty = sname + "[" + ck_join_targs(sd.tps) + "]"
+            ck_declare(p.a, selfty, m.self_mut, "parameter", p.line, p.col)
         else:
             ck_declare(p.a, p.b, true, "parameter", p.line, p.col)
         pi = pi + 1
@@ -631,6 +776,7 @@ def ck_method(sname: str, m: MethSig):
     if c_ret != "" and c_ret != "nil" and c_retc == 0:
         push(c_warns, fmt_error("warning", "", "method `" + m.name + "` is declared to return `" + c_ret + "` but has no `return`", d.line, d.col))
     c_fn = false
+    c_tps = []
 
 def ck_stmt(node: Node):
     let tag = node.tag
@@ -690,7 +836,7 @@ def ck_let(node: Node):
     let ann = node.s2
     if ann != "":
         if not ck_valid_type(ann):
-            ck_err("E0412", "cannot find type `" + ann + "` in this scope", node.line, node.col)
+            ck_bad_type(ann, node.line, node.col)
         if t == "list[_]" or t == "dict[_,_]":
             t = ann
         elif t == "ptr[_]" and ck_is_ptr(ann):
@@ -758,16 +904,26 @@ def ck_assign_field(node: Node, target: Node):
         let e = ck_lookup(target.x.s1)
         if e != nil and not e.rw:
             ck_err("E0384", "cannot assign to `" + target.x.s1 + "." + target.s1 + "`, as `" + target.x.s1 + "` is not declared as mutable", target.line, target.col)
+    let mut base = bt
+    let mut stas: list[str] = []
+    let bi = ck_top_bracket(bt)
+    if bi >= 0:
+        base = substr(bt, 0, bi)
+        stas = ck_split_targs(substr(bt, bi + 1, len(bt) - bi - 2))
     let rt = ck_expr(node.y)
-    let sd = ck_find_struct(bt)
+    let sd = ck_find_struct(base)
     if sd == nil:
         ck_err("E0609", "no field `" + target.s1 + "` on type `" + bt + "`", target.line, target.col)
         return
-    ck_struct_used(bt)
-    let ft = ck_find_field(sd, target.s1)
-    if ft == "":
+    if len(sd.tps) > 0 and bi < 0:
+        ck_err("E0107", "struct `" + base + "` takes " + arg_tword(len(sd.tps)) + " but 0 were supplied", target.line, target.col)
+        return
+    ck_struct_used(base)
+    let ftraw = ck_find_field(sd, target.s1)
+    if ftraw == "":
         ck_err("E0609", "no field `" + target.s1 + "` on type `" + bt + "`", target.line, target.col)
         return
+    let ft = ck_subst(ftraw, sd.tps, stas)
     if rt != ft and rt != "list[_]" and not ck_nil_or_wild_ptr(ft, rt) and not ck_nil_into(ft, rt):
         ck_err("E0308", "mismatched types: expected `" + ft + "`, found `" + rt + "`", target.line, target.col)
 
@@ -847,18 +1003,28 @@ def ck_expr(node: Node) -> str:
             t = ck_mod_field(mdotted, node.s1, node.line, node.col)
         else:
             let bt = ck_expr(node.x)
-            let sd = ck_find_struct(bt)
+            let mut base = bt
+            let mut stas: list[str] = []
+            let bi = ck_top_bracket(bt)
+            if bi >= 0:
+                base = substr(bt, 0, bi)
+                stas = ck_split_targs(substr(bt, bi + 1, len(bt) - bi - 2))
+            let sd = ck_find_struct(base)
             if sd == nil:
                 ck_err("E0609", "no field `" + node.s1 + "` on type `" + bt + "`", node.line, node.col)
                 t = "int"
             else:
-                ck_struct_used(bt)
-                let ft = ck_find_field(sd, node.s1)
-                if ft == "":
-                    ck_err("E0609", "no field `" + node.s1 + "` on type `" + bt + "`", node.line, node.col)
+                if len(sd.tps) > 0 and bi < 0:
+                    ck_err("E0107", "struct `" + base + "` takes " + arg_tword(len(sd.tps)) + " but 0 were supplied", node.line, node.col)
                     t = "int"
                 else:
-                    t = ft
+                    ck_struct_used(base)
+                    let ftraw = ck_find_field(sd, node.s1)
+                    if ftraw == "":
+                        ck_err("E0609", "no field `" + node.s1 + "` on type `" + bt + "`", node.line, node.col)
+                        t = "int"
+                    else:
+                        t = ck_subst(ftraw, sd.tps, stas)
     elif tag == "slit":
         t = ck_slit(node)
     elif tag == "index":
@@ -974,19 +1140,30 @@ def ck_bool_arg(node: Node):
 
 def ck_slit(node: Node) -> str:
     let name = node.s1
-    let sd = ck_find_struct(name)
+    let mut base = name
+    let mut tas: list[str] = []
+    let bi = ck_top_bracket(name)
+    if bi >= 0:
+        base = substr(name, 0, bi)
+        tas = ck_split_targs(substr(name, bi + 1, len(name) - bi - 2))
+    let sd = ck_find_struct(base)
     if sd == nil:
         ck_err("E0412", "cannot find type `" + name + "` in this scope", node.line, node.col)
         for f in node.ps:
             ck_expr(f.v)
         return "int"
-    let mut ie = ck_lookup(name)
-    if ie != nil and ie.kind == "import":
-        ie.uses = ie.uses + 1
+    let mut tseff = tas
+    if len(sd.tps) != len(tas):
+        ck_err("E0107", "struct `" + base + "` takes " + arg_tword(len(sd.tps)) + " but " + str(len(tas)) + " were supplied", node.line, node.col)
+        tseff = sd.tps
+    for ta in tas:
+        if not ck_valid_type(ta):
+            ck_bad_type(ta, node.line, node.col)
+    ck_struct_used(base)
     let mut given: list[str] = []
     for f in node.ps:
-        let ft = ck_find_field(sd, f.a)
-        if ft == "":
+        let ftraw = ck_find_field(sd, f.a)
+        if ftraw == "":
             ck_err("E0560", "struct `" + name + "` has no field named `" + f.a + "`", f.line, f.col)
             ck_expr(f.v)
         elif ck_in_list(given, f.a):
@@ -994,6 +1171,7 @@ def ck_slit(node: Node) -> str:
             ck_expr(f.v)
         else:
             push(given, f.a)
+            let ft = ck_subst(ftraw, sd.tps, tseff)
             let rt = ck_expr(f.v)
             if rt != ft and rt != "list[_]" and not ck_nil_or_wild_ptr(ft, rt) and not ck_nil_into(ft, rt):
                 ck_err("E0308", "mismatched types: expected `" + ft + "`, found `" + rt + "`", f.line, f.col)
@@ -1020,12 +1198,23 @@ def ck_method_call(node: Node, fnode: Node) -> str:
         return ck_str_method(node, fnode)
     if substr(rt, 0, 5) == "dict[":
         return ck_dict_method(node, fnode, rt)
-    let sd = ck_find_struct(rt)
+    if len(node.tas) > 0:
+        ck_err("E0107", "this method takes " + arg_tword(0) + " but " + str(len(node.tas)) + " were supplied", pos[0], pos[1])
+    let mut base = rt
+    let mut tas: list[str] = []
+    let bi = ck_top_bracket(rt)
+    if bi >= 0:
+        base = substr(rt, 0, bi)
+        tas = ck_split_targs(substr(rt, bi + 1, len(rt) - bi - 2))
+    let sd = ck_find_struct(base)
     let mut m: MethSig = nil
     if sd == nil:
         ck_err("E0599", "no method named `" + fnode.s1 + "` found for type `" + rt + "`", fnode.line, fnode.col)
     else:
-        ck_struct_used(rt)
+        if len(sd.tps) > 0 and bi < 0:
+            ck_err("E0107", "struct `" + base + "` takes " + arg_tword(len(sd.tps)) + " but 0 were supplied", pos[0], pos[1])
+            tas = sd.tps
+        ck_struct_used(base)
         m = ck_find_method(sd, fnode.s1)
         if m == nil:
             ck_err("E0599", "no method named `" + fnode.s1 + "` found for struct `" + rt + "`", fnode.line, fnode.col)
@@ -1037,7 +1226,9 @@ def ck_method_call(node: Node, fnode: Node) -> str:
         let e = ck_lookup(fnode.x.s1)
         if e != nil and not e.rw:
             ck_err("E0596", "cannot call mutating method `" + fnode.s1 + "` on `" + fnode.x.s1 + "`, as it is not declared as mutable", fnode.line, fnode.col)
-    let want = len(m.ptypes) - 1
+    let ptypes = ck_subst_all(m.ptypes, sd.tps, tas)
+    let ret = ck_subst(m.ret, sd.tps, tas)
+    let want = len(ptypes) - 1
     let n = len(args)
     if n != want:
         ck_err("E0061", "this function takes " + arg_word(want) + " but " + str(n) + " arguments were supplied", pos[0], pos[1])
@@ -1045,13 +1236,13 @@ def ck_method_call(node: Node, fnode: Node) -> str:
     while i < n:
         let at = ck_expr(args[i])
         if i < want:
-            let pt = m.ptypes[i + 1]
+            let pt = ptypes[i + 1]
             if at != pt and at != "list[_]" and not ck_nil_or_wild_ptr(pt, at) and not ck_nil_into(pt, at):
                 ck_err("E0308", "mismatched types: expected `" + pt + "`, found `" + at + "`", args[i].line, args[i].col)
         i = i + 1
-    if m.ret == "":
+    if ret == "":
         return "nil"
-    return m.ret
+    return ret
 
 def ck_str_methods() -> list[list[str]]:
     return [["upper", "str"], ["lower", "str"], ["trim", "str"],
@@ -1308,7 +1499,7 @@ def ck_call(node: Node) -> str:
     let mut e = ck_lookup(name)
     if e != nil and e.kind == "import":
         e.uses = e.uses + 1
-    return ck_check_sig(f, args, pos)
+    return ck_check_sig(f, args, node.tas, pos)
 
 def ck_arity(want: int, got: int, pos: list[int]):
     if want != got:

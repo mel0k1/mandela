@@ -358,6 +358,7 @@ class Parser:
     def parse_struct(self):
         t = self.next()
         name = self.expect("id", None, "struct name")
+        tps = self.parse_tparams()
         self.expect("op", ":", "`:`")
         self.expect("nl", None, "end of line")
         if not self.at("indent"):
@@ -388,11 +389,54 @@ class Parser:
             raise CompileError("unexpected end of file: unclosed struct body",
                                tok[2], tok[3])
         self.next()
-        return ["struct", name[1], fields, methods, t[2], t[3]]
+        return ["struct", name[1], fields, methods, t[2], t[3], tps]
+
+    def parse_tparams(self):
+        tps = []
+        if self.eat("op", "["):
+            tps.append(self.expect("id", None, "a type parameter name")[1])
+            while self.eat("op", ","):
+                tps.append(self.expect("id", None, "a type parameter name")[1])
+            self.expect("op", "]", "`]`")
+        return tps
+
+    def scan_targs(self, off, closer):
+        t0 = self.toks[self.i + off]
+        if t0[0] != "op" or t0[1] != "[":
+            return False
+        depth = 0
+        any = False
+        i = self.i + off + 1
+        while i < len(self.toks):
+            t = self.toks[i]
+            if t[0] == "op" and t[1] == "[":
+                depth = depth + 1
+            elif t[0] == "op" and t[1] == "]":
+                if depth == 0:
+                    nt = self.toks[i + 1]
+                    return any and nt[0] == "op" and nt[1] == closer
+                depth = depth - 1
+            elif t[0] == "id":
+                any = True
+            elif t[0] == "op" and t[1] in (",", "[", "]"):
+                pass
+            else:
+                return False
+            i = i + 1
+        return False
+
+    def parse_targs(self):
+        self.expect("op", "[", "`[`")
+        tas = [self.parse_type()]
+        while self.eat("op", ","):
+            tas.append(self.parse_type())
+        self.expect("op", "]", "`]`")
+        return tas
 
     def parse_def(self):
         self.next()
         name = self.expect("id", None, "function name")
+        tps = self.parse_tparams()
         self.expect("op", "(", "`(`")
         params = []
         if not self.at("op", ")"):
@@ -412,7 +456,7 @@ class Parser:
         if self.eat("op", "->"):
             ret = self.parse_type()
         body = self.parse_block()
-        return ["def", name[1], params, ret, body, name[2], name[3]]
+        return ["def", name[1], params, ret, body, name[2], name[3], tps]
 
     def parse_type(self):
         t = self.expect("id", None, "a type name")
@@ -433,6 +477,13 @@ class Parser:
             inner = self.parse_type()
             self.expect("op", "]", "`]`")
             return "ptr[%s]" % inner
+        if self.at("op", "["):
+            self.next()
+            nm = t[1] + "[" + self.parse_type()
+            while self.eat("op", ","):
+                nm = nm + "," + self.parse_type()
+            self.expect("op", "]", "`]`")
+            return nm + "]"
         return t[1]
 
     def parse_block(self):
@@ -630,7 +681,20 @@ class Parser:
                         if self.at("op", ")"):
                             break
                 self.expect("op", ")", "`)`")
-                e = ["call", e, args, op[2], op[3]]
+                e = ["call", e, args, op[2], op[3], []]
+            elif self.at("op", "[") and self.scan_targs(0, "("):
+                tas = self.parse_targs()
+                op = self.expect("op", "(", "`(`")
+                args = []
+                if not self.at("op", ")"):
+                    while True:
+                        args.append(self.parse_expr())
+                        if not self.eat("op", ","):
+                            break
+                        if self.at("op", ")"):
+                            break
+                self.expect("op", ")", "`)`")
+                e = ["call", e, args, op[2], op[3], tas]
             elif self.at("op", "["):
                 op = self.next()
                 idx = self.parse_expr()
@@ -658,6 +722,8 @@ class Parser:
         if t[0] == "id":
             nxt = self.toks[self.i + 1]
             if nxt[0] == "op" and nxt[1] == "{":
+                return self.parse_slit()
+            if nxt[0] == "op" and nxt[1] == "[" and self.scan_targs(1, "{"):
                 return self.parse_slit()
             self.next()
             return ["var", t[1], t[2], t[3]]
@@ -710,6 +776,10 @@ class Parser:
 
     def parse_slit(self):
         name = self.next()
+        nm = name[1]
+        if self.at("op", "["):
+            tas = self.parse_targs()
+            nm = name[1] + "[" + ",".join(tas) + "]"
         self.next()
         fields = []
         if not self.at("op", "}"):
@@ -723,7 +793,7 @@ class Parser:
                 if self.at("op", "}"):
                     break
         self.expect("op", "}", "`}`")
-        return ["slit", name[1], fields, name[2], name[3]]
+        return ["slit", nm, fields, name[2], name[3]]
 
 
 class Env:
@@ -1734,6 +1804,12 @@ class Interp:
     def eval_slit(self, node, env):
         name = node[1]
         sd = self.structs.get(name)
+        if sd is None and "[" in name:
+            base = name[:name.index("[")]
+            gsd = self.structs.get(base)
+            if gsd is not None:
+                sd = StructDef(name, gsd.fields, gsd.methods)
+                self.structs[name] = sd
         if sd is None:
             raise Panic("undefined struct '%s'" % name)
         vals = {}

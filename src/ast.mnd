@@ -15,6 +15,8 @@ struct Node:
     y: Node
     xs: list[Node]
     ps: list[Pair]
+    tps: list[str]
+    tas: list[str]
     line: int
     col: int
     ty: str
@@ -47,6 +49,7 @@ struct FnSig:
     name: str
     ptypes: list[str]
     ret: str
+    tps: list[str]
 
 struct MethSig:
     name: str
@@ -57,6 +60,7 @@ struct MethSig:
 
 struct StructDef:
     name: str
+    tps: list[str]
     fields: list[FieldDef]
     methods: list[MethSig]
 
@@ -100,7 +104,8 @@ struct Saved:
 
 def mk_node(tag: str, line: int, col: int) -> Node:
     return Node{tag: tag, s1: "", s2: "", b1: false, i1: 0, f1: 0.0, x: nil,
-                y: nil, xs: [], ps: [], line: line, col: col, ty: ""}
+                y: nil, xs: [], ps: [], tps: [], tas: [], line: line, col: col,
+                ty: ""}
 
 def mk_pair(a: str, b: str, m: bool, line: int, col: int) -> Pair:
     return Pair{a: a, b: b, m: m, k: nil, v: nil, line: line, col: col}
@@ -128,19 +133,21 @@ def mk_from(path: str, names: list[Pair], line: int, col: int) -> Node:
     n.ps = names
     return n
 
-def mk_struct(name: str, fields: list[Pair], methods: list[Node],
-              line: int, col: int) -> Node:
+def mk_struct(name: str, tps: list[str], fields: list[Pair],
+              methods: list[Node], line: int, col: int) -> Node:
     let mut n = mk_node("struct", line, col)
     n.s1 = name
+    n.tps = tps
     n.ps = fields
     n.xs = methods
     return n
 
-def mk_def(name: str, params: list[Pair], ret: str, body: list[Node],
-           line: int, col: int) -> Node:
+def mk_def(name: str, tps: list[str], params: list[Pair], ret: str,
+           body: list[Node], line: int, col: int) -> Node:
     let mut n = mk_node("def", line, col)
     n.s1 = name
     n.s2 = ret
+    n.tps = tps
     n.ps = params
     n.xs = body
     return n
@@ -255,9 +262,11 @@ def mk_slit(name: str, fields: list[Pair], line: int, col: int) -> Node:
     n.ps = fields
     return n
 
-def mk_call(callee: Node, args: list[Node], line: int, col: int) -> Node:
+def mk_call(callee: Node, tas: list[str], args: list[Node],
+            line: int, col: int) -> Node:
     let mut n = mk_node("call", line, col)
     n.x = callee
+    n.tas = tas
     n.xs = args
     return n
 
@@ -286,11 +295,11 @@ def mk_un(op: str, e: Node, line: int, col: int) -> Node:
     n.x = e
     return n
 
-def mk_fnsig(name: str, ptypes: list[str], ret: str) -> FnSig:
-    return FnSig{name: name, ptypes: ptypes, ret: ret}
+def mk_fnsig(name: str, ptypes: list[str], ret: str, tps: list[str]) -> FnSig:
+    return FnSig{name: name, ptypes: ptypes, ret: ret, tps: tps}
 
-def mk_structdef(name: str) -> StructDef:
-    return StructDef{name: name, fields: [], methods: []}
+def mk_structdef(name: str, tps: list[str]) -> StructDef:
+    return StructDef{name: name, tps: tps, fields: [], methods: []}
 
 def mk_fielddef(name: str, ty: str) -> FieldDef:
     return FieldDef{name: name, ty: ty}

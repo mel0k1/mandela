@@ -1,0 +1,31 @@
+def swap[T](a: T, b: T) -> list[T]:
+    return [b, a]
+
+struct Box[T]:
+    val: T
+    next: Box[T]
+
+    def get(self) -> T:
+        return self.val
+
+    def chain_len(self) -> int:
+        let mut n = 0
+        let mut cur = self
+        while cur != nil:
+            cur = cur.next
+            n = n + 1
+        return n
+
+def push_box[T](b: Box[T], v: T) -> Box[T]:
+    return Box[T]{val: v, next: b}
+
+let b = push_box[int](push_box[int](Box[int]{val: 1, next: nil}, 2), 3)
+print(b.get())
+print(b.chain_len())
+let bs = push_box[str](Box[str]{val: "a", next: nil}, "b")
+print(bs.get())
+print(bs.chain_len())
+print(swap[int](1, 2))
+print(swap[str]("x", "y"))
+let same = Box[int]{val: 5, next: nil} == Box[int]{val: 5, next: nil}
+print(same)

@@ -1,0 +1,7 @@
+from boxes import Box, push_box
+
+let b = push_box[int](Box[int]{val: 1, next: nil}, 9)
+print(b.get())
+let s = push_box[str](Box[str]{val: "m", next: nil}, "n")
+print(s.chain_len())
+print(b.next.val)

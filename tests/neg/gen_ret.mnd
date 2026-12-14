@@ -1,0 +1,4 @@
+def f[T]() -> T:
+    return 1
+
+print(f[int]())

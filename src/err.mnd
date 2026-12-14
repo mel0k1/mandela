@@ -43,3 +43,8 @@ def arg_word(n: int) -> str:
     if n == 1:
         return "1 argument"
     return str(n) + " arguments"
+
+def arg_tword(n: int) -> str:
+    if n == 1:
+        return "1 type argument"
+    return str(n) + " type arguments"

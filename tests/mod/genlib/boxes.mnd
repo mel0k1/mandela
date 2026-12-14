@@ -1,0 +1,17 @@
+struct Box[T]:
+    val: T
+    next: Box[T]
+
+    def get(self) -> T:
+        return self.val
+
+    def chain_len(self) -> int:
+        let mut n = 0
+        let mut cur = self
+        while cur != nil:
+            cur = cur.next
+            n = n + 1
+        return n
+
+def push_box[T](b: Box[T], v: T) -> Box[T]:
+    return Box[T]{val: v, next: b}
