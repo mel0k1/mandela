@@ -1,4 +1,4 @@
-# The Mandela Language Specification — v0.8.0
+# The Mandela Language Specification — v0.9.0
 
 Status: draft, implemented by the compiler in `src/` and the code
 generator in `bootstrap/codegen.py`.
@@ -57,7 +57,7 @@ import  from  as
 | `f64` | IEEE 754 double-precision float; see §12. |
 | `str` | Immutable string. Indexing yields a one-character string. In native builds strings are byte sequences, so string offsets and lengths are reliable for ASCII input in v0.5. |
 | `bool` | `true` or `false`. Conditions must be `bool`; there is no truthiness coercion. |
-| `nil` | The unit-ish value `nil`, returned by functions without `->`. |
+| `nil` | The unit-ish value `nil`, returned by functions without `->`; the empty value of `ptr[T]` (§9) and struct types (§5). |
 | `list[T]` | Growable array of `T`. Empty literals require an annotation: `let a: list[int] = []`. |
 | `dict[K, V]` | Insertion-ordered map from `K` keys to `V` values; see §7. |
 | `ptr[T]` | Raw pointer to `T` slots; see §9. `nil` is the null pointer. |
@@ -124,6 +124,11 @@ struct Point:
 - Field access is `value.field` (`E0609` if there is no such field).
 - Field assignment `value.field = e` requires the binding to be `let mut`,
   otherwise `E0384`.
+
+A struct-typed destination accepts `nil`: a field, a variable, a parameter
+or a return value whose type is a struct may hold `nil`, and `value == nil` /
+`value != nil` compare a struct value with the empty one. Reading a field or
+calling a method on `nil` traps at runtime. Lists and dicts never hold `nil`.
 
 ### 5.1 Methods
 
@@ -570,12 +575,17 @@ once, its top-level names are placed under a module prefix (`err.die_parse`
 becomes `mnd_fn_err__die_parse`), and module top-level statements run in an
 init function in import order, the same order the interpreter uses. The
 direct machine-code backend (`--backend native`) still compiles a single file
-and rejects programs with imports with a clear error.
+and rejects programs with imports with a clear error. Since v0.9 the
+compiler's own sources under `src/` are written against this backend: they
+pass the strict check and `mandela build src/main.mnd` compiles the compiler
+itself into a native executable.
 
 Memory model in v0.5: runtime objects (strings, lists, dicts, structs) are
 allocated from a process-wide arena and live for the duration of the process.
 Bulk buffers are explicit: `alloc`/`arena_alloc` hand out pointer views over
 arena slots, and `arena_free` releases a whole region at once. Individual
 objects cannot be freed one by one; there is no garbage collector.
-`bootstrap/mandela.py` (the bootstrap engine) remains only as a temporary
-host until the toolchain compiles itself.
+`bootstrap/mandela.py` (the bootstrap engine) hosts `run`; since v0.9 the
+compiler itself passes the same strict check and is built by
+`mandela build src/main.mnd`, shipping as a native binary with the v1.2
+release toolchain.

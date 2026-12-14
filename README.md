@@ -9,8 +9,8 @@
 [English](README_EN.md) | Русский
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v0.8%20codegen-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-132%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v0.9%20selfbuild-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-136%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -246,10 +246,10 @@ error[E0061]: this function takes 2 arguments but 1 arguments were supplied
  старт и отладка
 ```
 
-`bootstrap/mandela.py` - временные «строительные леса»: минимальный
-интерпретатор, существующий только чтобы запустить компилятор.
-Он будет убран, когда Mandela начнёт генерировать машинный код сама
-(см. roadmap).
+`bootstrap/mandela.py` - минимальный интерпретатор-хост: на нём компилятор
+запускается до своей собственной сборки. `mandela build src/main.mnd` проверяет
+и собирает компилятор его же бэкендом в нативный бинарь; из поставки хост уйдёт
+вместе с релизным тулчейном (см. roadmap).
 
 ## CLI
 
@@ -263,7 +263,7 @@ error[E0061]: this function takes 2 arguments but 1 arguments were supplied
 ./bin/mandela ast file.mnd              # дамп AST в s-выражениях (отладка)
 ```
 
-## Возможности v0.8
+## Возможности v0.9
 
 - Модули и пакеты: `import`, `import ... as`, `from ... import ...`;
   модуль это файл `.mnd`, пакет это каталог с `__init__.mnd` или без него
@@ -305,7 +305,7 @@ error[E0061]: this function takes 2 arguments but 1 arguments were supplied
 | v0.6 | Прямой бэкенд в машинный код (x86-64/ARM64) без промежуточного представления |
 | v0.7 | Модули и пакеты: импорты, изоляция имён, компилятор сам переведён на модули |
 | v0.8 | Модули в кодогенерации: нативная сборка программ с импортами, самосборка через `--emit c` |
-| v0.9 | Самосборка под строгим чекером: токены и AST переводятся на структуры, компилятор проверяет сам себя |
+| v0.9 | Самосборка: токены и AST на структурах, компилятор проверяет себя строгим чекером и собирает себя в нативный бинарь |
 | v0.10 | Дженерики: обобщённые функции и структуры с проверкой подстановок в точке вызова |
 | v0.11 | Функции первого класса: значения-функции, замыкания, передача функций в параметры |
 | v1.0 | Юникод-строки: посимвольные индексы и длина в нативном рантайме; коллекции: map, filter, sort |
@@ -315,7 +315,7 @@ error[E0061]: this function takes 2 arguments but 1 arguments were supplied
 ## Разработка
 
 ```bash
-make test        # 132 теста: позитивные, негативные, паники, модули, паритет нативной сборки и самосборка
+make test        # 136 тестов: позитивные, негативные, паники, модули, паритет нативной сборки и самосборка компилятора
 ```
 
 Каждый позитивный тест прогоняется дважды: интерпретатором и в скомпилированном
@@ -330,8 +330,8 @@ bin/mandela          CLI
 bootstrap/mandela.py бутстрап-движок (интерпретатор + загрузчик модулей)
 bootstrap/codegen.py бэкенд кодогенерации
 bootstrap/native.py  прямой бэкенд машинного кода (x86-64/ARM64)
-src/*.mnd            компилятор Mandela (модули: err lexer parser checker)
-spec/SPEC.md         спецификация языка v0.8
+src/*.mnd            компилятор Mandela (модули: err ast lexer parser checker main)
+spec/SPEC.md         спецификация языка v0.9
 examples/            примеры программ
 tests/               тесты (позитивные, негативные, паники, модули, нативные)
 ```

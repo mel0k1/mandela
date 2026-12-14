@@ -9,8 +9,8 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v0.8%20codegen-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-132%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v0.9%20selfbuild-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-136%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -248,9 +248,10 @@ goes through the same checks as any other Mandela code:
  and debugging
 ```
 
-`bootstrap/mandela.py` is temporary scaffolding: a minimal interpreter that
-exists only to launch the compiler. It will be retired once Mandela
-generates machine code on its own (see the roadmap).
+`bootstrap/mandela.py` is the minimal interpreter host the compiler runs on
+until it builds itself. `mandela build src/main.mnd` checks and compiles the
+compiler into a native binary with its own backend; the host leaves the
+distribution together with the release toolchain (see the roadmap).
 
 ## CLI
 
@@ -264,7 +265,7 @@ generates machine code on its own (see the roadmap).
 ./bin/mandela ast file.mnd              # AST dump as s-expressions (debug)
 ```
 
-## v0.8 features
+## v0.9 features
 
 - Modules and packages: `import`, `import ... as`, `from ... import ...`;
   a module is a `.mnd` file, a package is a directory with or without
@@ -306,7 +307,7 @@ generates machine code on its own (see the roadmap).
 | v0.6 | Direct machine-code backend (x86-64/ARM64) without an intermediate representation |
 | v0.7 | Modules and packages: imports, namespace isolation, the compiler itself moved to modules |
 | v0.8 | Modules in code generation: native builds of programs with imports, self-build via `--emit c` |
-| v0.9 | Self-build under the strict checker: tokens and the AST move to structs, the compiler type-checks itself |
+| v0.9 | Self-build: tokens and the AST moved to structs, the compiler type-checks itself with the strict checker and builds itself into a native binary |
 | v0.10 | Generics: generic functions and structs with substitutions checked at the call site |
 | v0.11 | First-class functions: function values, closures, functions passed as parameters |
 | v1.0 | Unicode strings: per-character indexing and length in the native runtime; collections: map, filter, sort |
@@ -316,7 +317,7 @@ generates machine code on its own (see the roadmap).
 ## Development
 
 ```bash
-make test        # 132 tests: positive, negative, panic, modules, native-build parity and self-build
+make test        # 136 tests: positive, negative, panic, modules, native-build parity and compiler self-build
 ```
 
 Every positive test runs twice: on the interpreter and compiled — the output
@@ -330,8 +331,8 @@ bin/mandela          CLI
 bootstrap/mandela.py bootstrap engine (interpreter + module loader)
 bootstrap/codegen.py code generation backend
 bootstrap/native.py  direct machine-code backend (x86-64/ARM64)
-src/*.mnd            the Mandela compiler (modules: err lexer parser checker)
-spec/SPEC.md         language specification v0.8
+src/*.mnd            the Mandela compiler (modules: err ast lexer parser checker main)
+spec/SPEC.md         language specification v0.9
 examples/            example programs
 tests/               positive, negative, panic, module and native tests
 ```
