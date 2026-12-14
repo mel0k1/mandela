@@ -20,8 +20,9 @@ let mut c_entry = ""
 def ck_builtins() -> list[str]:
     return ["print", "eprint", "len", "str", "int", "f64", "chr", "ord",
             "push", "pop", "split", "substr", "read_file", "write_file",
-            "file_exists", "dir_exists", "args", "fatal", "exit", "abs",
-            "sqrt", "floor", "ceil", "round", "pow"]
+            "file_exists", "dir_exists", "args", "fatal", "exit", "range",
+            "alloc", "arena_new", "arena_alloc", "arena_free", "ptr_len",
+            "is_null", "abs", "sqrt", "floor", "ceil", "round", "pow"]
 
 def ck_is_builtin(name: str) -> bool:
     for b in ck_builtins():
