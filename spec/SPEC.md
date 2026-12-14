@@ -1,4 +1,4 @@
-# The Mandela Language Specification — v0.7.0
+# The Mandela Language Specification — v0.8.0
 
 Status: draft, implemented by the compiler in `src/` and the code
 generator in `bootstrap/codegen.py`.
@@ -171,7 +171,7 @@ is reached as `a.b`. An alias (`as`) binds the imported module itself.
 `from a.b import name` binds `name` directly; functions keep their signatures,
 `let` values are imported read-only, and structs are imported by name — a
 struct literal `Point{...}` requires the struct to be imported this way, since
-qualified type names (`a.b.Point`) are not supported in v0.7. Importing under
+qualified type names (`a.b.Point`) are not supported. Importing under
 an alias binds the alias: `from geom import Point as P` allows `P{...}`.
 
 Modules are namespaces, not values: a module name cannot be assigned, passed
@@ -565,10 +565,12 @@ writes the assembly listing, `--emit bin` (default) writes the executable.
 `mandela run` executes programs on the bootstrap interpreter after the same
 check; the two backends are kept output-identical by the test suite.
 
-Modules in v0.7 are a front-end and interpreter feature: `mandela run` and
-`mandela check` resolve and verify the full import graph, while the C and
-native backends still compile a single file and reject programs with imports
-with a clear error. Multi-unit code generation is planned for v0.8.
+In v0.8 the C backend compiles the whole import graph: each module is lowered
+once, its top-level names are placed under a module prefix (`err.die_parse`
+becomes `mnd_fn_err__die_parse`), and module top-level statements run in an
+init function in import order, the same order the interpreter uses. The
+direct machine-code backend (`--backend native`) still compiles a single file
+and rejects programs with imports with a clear error.
 
 Memory model in v0.5: runtime objects (strings, lists, dicts, structs) are
 allocated from a process-wide arena and live for the duration of the process.

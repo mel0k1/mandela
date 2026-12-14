@@ -9,8 +9,8 @@
 [English](README_EN.md) | Русский
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v0.7%20modules-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-120%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v0.8%20codegen-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-132%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -263,7 +263,7 @@ error[E0061]: this function takes 2 arguments but 1 arguments were supplied
 ./bin/mandela ast file.mnd              # дамп AST в s-выражениях (отладка)
 ```
 
-## Возможности v0.7
+## Возможности v0.8
 
 - Модули и пакеты: `import`, `import ... as`, `from ... import ...`;
   модуль это файл `.mnd`, пакет это каталог с `__init__.mnd` или без него
@@ -292,7 +292,8 @@ error[E0061]: this function takes 2 arguments but 1 arguments were supplied
   read_file write_file file_exists dir_exists args fatal exit range alloc
   arena_new arena_alloc arena_free ptr_len is_null abs sqrt floor ceil round
   pow`
-- Кодогенерация: нативные бинари через системный тулчейн, `--emit c|asm|bin`
+- Кодогенерация: нативные бинари для программ с модулями через системный
+  тулчейн, `--emit c|asm|bin`
 - Строгий тайп-чекер с диагностиками `E0xxx`, предупреждения о неиспользуемых
   переменных и импортах
 
@@ -303,9 +304,10 @@ error[E0061]: this function takes 2 arguments but 1 arguments were supplied
 | v0.5 | Числа с плавающей точкой |
 | v0.6 | Прямой бэкенд в машинный код (x86-64/ARM64) без промежуточного представления |
 | v0.7 | Модули и пакеты: импорты, изоляция имён, компилятор сам переведён на модули |
-| v0.8 | Модули в кодогенерации; самосборка: компилятор генерирует машинный код для самого себя |
-| v0.9 | Дженерики: обобщённые функции и структуры с проверкой подстановок в точке вызова |
-| v0.10 | Функции первого класса: значения-функции, замыкания, передача функций в параметры |
+| v0.8 | Модули в кодогенерации: нативная сборка программ с импортами, самосборка через `--emit c` |
+| v0.9 | Самосборка под строгим чекером: токены и AST переводятся на структуры, компилятор проверяет сам себя |
+| v0.10 | Дженерики: обобщённые функции и структуры с проверкой подстановок в точке вызова |
+| v0.11 | Функции первого класса: значения-функции, замыкания, передача функций в параметры |
 | v1.0 | Юникод-строки: посимвольные индексы и длина в нативном рантайме; коллекции: map, filter, sort |
 | v1.1 | Обработка ошибок: `Result[T, E]` и `?` для пользовательского кода; паники остаются для контрактов |
 | v1.2 | Релизный тулчейн: нативные бинарники компилятора для x86-64/ARM64, bootstrap удаляется из поставки |
@@ -313,7 +315,7 @@ error[E0061]: this function takes 2 arguments but 1 arguments were supplied
 ## Разработка
 
 ```bash
-make test        # 120 тестов: позитивные, негативные, паники, модули и паритет нативной сборки
+make test        # 132 теста: позитивные, негативные, паники, модули, паритет нативной сборки и самосборка
 ```
 
 Каждый позитивный тест прогоняется дважды: интерпретатором и в скомпилированном
@@ -329,7 +331,7 @@ bootstrap/mandela.py бутстрап-движок (интерпретатор +
 bootstrap/codegen.py бэкенд кодогенерации
 bootstrap/native.py  прямой бэкенд машинного кода (x86-64/ARM64)
 src/*.mnd            компилятор Mandela (модули: err lexer parser checker)
-spec/SPEC.md         спецификация языка v0.7
+spec/SPEC.md         спецификация языка v0.8
 examples/            примеры программ
 tests/               тесты (позитивные, негативные, паники, модули, нативные)
 ```
