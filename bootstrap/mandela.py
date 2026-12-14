@@ -1652,7 +1652,9 @@ class Interp:
 
     def eval(self, node, env):
         tag = node[0]
-        if tag == "num" or tag == "fnum" or tag == "str" or tag == "bool":
+        if tag == "num":
+            return node[1] if node[1] < (1 << 63) else wrap64(node[1])
+        if tag == "fnum" or tag == "str" or tag == "bool":
             return node[1]
         if tag == "nil":
             return None
