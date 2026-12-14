@@ -1,10 +1,13 @@
-let mut p_toks = []
+from ast import Token, Node, Pair, mk_program, mk_import, mk_from, mk_struct, mk_def, mk_unsafe, mk_break, mk_continue, mk_let, mk_return, mk_assign, mk_expr, mk_branch, mk_block, mk_if, mk_while, mk_for, mk_num, mk_fnum, mk_strn, mk_bool, mk_nilnode, mk_var, mk_list, mk_dict, mk_slit, mk_call, mk_index, mk_field, mk_bin, mk_un, mk_pair, mk_kv, mk_pairv
+from err import die_parse
+
+let mut p_toks: list[Token] = []
 let mut p_i = 0
 
-def p_peek() -> list[str]:
+def p_peek() -> Token:
     return p_toks[p_i]
 
-def p_next() -> list[str]:
+def p_next() -> Token:
     let t = p_toks[p_i]
     p_i = p_i + 1
     return t
@@ -12,51 +15,49 @@ def p_next() -> list[str]:
 def p_at(kind: str, val: str) -> bool:
     let t = p_toks[p_i]
     if val == "":
-        return t[0] == kind
-    return t[0] == kind and t[1] == val
+        return t.kind == kind
+    return t.kind == kind and t.val == val
 
-def p_eat(kind: str, val: str) -> list[str]:
+def p_eat(kind: str, val: str) -> Token:
     if p_at(kind, val):
         return p_next()
     return nil
 
-def p_desc(t: list[str]) -> str:
-    if t[0] == "op" or t[0] == "kw":
-        return "`" + t[1] + "`"
-    if t[0] == "id":
-        return "identifier `" + t[1] + "`"
-    if t[0] == "int":
-        return "integer `" + str(t[1]) + "`"
-    if t[0] == "fnum":
-        return "floating-point `" + str(t[1]) + "`"
-    if t[0] == "str":
+def p_desc(t: Token) -> str:
+    if t.kind == "op" or t.kind == "kw":
+        return "`" + t.val + "`"
+    if t.kind == "id":
+        return "identifier `" + t.val + "`"
+    if t.kind == "int":
+        return "integer `" + t.val + "`"
+    if t.kind == "fnum":
+        return "floating-point `" + t.val + "`"
+    if t.kind == "str":
         return "string literal"
-    if t[0] == "nl":
+    if t.kind == "nl":
         return "end of line"
-    if t[0] == "indent":
+    if t.kind == "indent":
         return "an indented block"
-    if t[0] == "dedent":
+    if t.kind == "dedent":
         return "end of block"
     return "end of file"
 
-def p_expect(kind: str, val: str, what: str) -> list[str]:
+def p_expect(kind: str, val: str, what: str) -> Token:
     if p_at(kind, val):
         return p_next()
     let t = p_peek()
-    die_parse("expected " + what + ", found " + p_desc(t), t[2], t[3])
+    die_parse("expected " + what + ", found " + p_desc(t), t.line, t.col)
 
 def p_at2(off: int, kind: str, val: str) -> bool:
     let t = p_toks[p_i + off]
     if val == "":
-        return t[0] == kind
-    return t[0] == kind and t[1] == val
+        return t.kind == kind
+    return t.kind == kind and t.val == val
 
-from err import die_parse
-
-def parse(toks: list[str]) -> list[str]:
+def parse(toks: list[Token]) -> Node:
     p_toks = toks
     p_i = 0
-    let mut items = []
+    let mut items: list[Node] = []
     while true:
         while p_at("nl", ""):
             p_next()
@@ -72,49 +73,49 @@ def parse(toks: list[str]) -> list[str]:
             push(items, p_from())
         else:
             push(items, p_stmt())
-    return ["program", items, 1, 1]
+    return mk_program(items)
 
 def p_dotted() -> str:
     let t = p_expect("id", "", "a module path")
-    let mut path = t[1]
+    let mut path = t.val
     while p_eat("op", ".") != nil:
         let c = p_expect("id", "", "a module path component")
-        path = path + "." + c[1]
+        path = path + "." + c.val
     return path
 
-def p_import() -> list[str]:
+def p_import() -> Node:
     let t = p_next()
     let path = p_dotted()
     let mut alias = ""
     if p_eat("kw", "as") != nil:
-        alias = p_expect("id", "", "an alias")[1]
-    return ["import", path, alias, t[2], t[3]]
+        alias = p_expect("id", "", "an alias").val
+    return mk_import(path, alias, t.line, t.col)
 
-def p_from() -> list[str]:
+def p_from() -> Node:
     let t = p_next()
     let path = p_dotted()
     p_expect("kw", "import", "`import`")
-    let mut names = []
+    let mut names: list[Pair] = []
     while true:
         let n = p_expect("id", "", "an imported name")
         let mut alias = ""
         if p_eat("kw", "as") != nil:
-            alias = p_expect("id", "", "an alias")[1]
-        push(names, [n[1], alias])
+            alias = p_expect("id", "", "an alias").val
+        push(names, mk_pair(n.val, alias, false, n.line, n.col))
         if p_eat("op", ",") == nil:
             break
-    return ["from", path, names, t[2], t[3]]
+    return mk_from(path, names, t.line, t.col)
 
-def p_struct() -> list[str]:
+def p_struct() -> Node:
     let t = p_next()
     let name = p_expect("id", "", "a struct name")
     p_expect("op", ":", "`:`")
     if p_eat("nl", "") == nil or not p_at("indent", ""):
         let tt = p_peek()
-        die_parse("expected an indented struct body, found " + p_desc(tt), tt[2], tt[3])
+        die_parse("expected an indented struct body, found " + p_desc(tt), tt.line, tt.col)
     p_next()
-    let mut fields = []
-    let mut methods = []
+    let mut fields: list[Pair] = []
+    let mut methods: list[Node] = []
     while not p_at("dedent", "") and not p_at("eof", ""):
         while p_at("nl", ""):
             p_next()
@@ -126,21 +127,21 @@ def p_struct() -> list[str]:
             let fn = p_expect("id", "", "a field name")
             p_expect("op", ":", "`:`")
             let ft = p_type()
-            push(fields, [fn[1], ft, fn[2], fn[3]])
+            push(fields, mk_pair(fn.val, ft, false, fn.line, fn.col))
             if not p_at("nl", "") and not p_at("dedent", "") and not p_at("eof", ""):
                 let tt = p_peek()
-                die_parse("expected end of line, found " + p_desc(tt), tt[2], tt[3])
+                die_parse("expected end of line, found " + p_desc(tt), tt.line, tt.col)
     if not p_at("dedent", ""):
         let tt = p_peek()
-        die_parse("unexpected end of file: unclosed struct body", tt[2], tt[3])
+        die_parse("unexpected end of file: unclosed struct body", tt.line, tt.col)
     p_next()
-    return ["struct", name[1], fields, methods, t[2], t[3]]
+    return mk_struct(name.val, fields, methods, t.line, t.col)
 
-def p_def() -> list[str]:
+def p_def() -> Node:
     p_next()
     let name = p_expect("id", "", "a function name")
     p_expect("op", "(", "`(`")
-    let mut params = []
+    let mut params: list[Pair] = []
     if not p_at("op", ")"):
         while true:
             let mut is_mut = false
@@ -148,11 +149,11 @@ def p_def() -> list[str]:
                 p_next()
                 is_mut = true
             let pn = p_expect("id", "", "a parameter name")
-            let pt = ""
-            if pn[1] != "self" or p_at("op", ":"):
+            let mut pt = ""
+            if pn.val != "self" or p_at("op", ":"):
                 p_expect("op", ":", "`:`")
                 pt = p_type()
-            push(params, [pn[1], pt, pn[2], pn[3], is_mut])
+            push(params, mk_pair(pn.val, pt, is_mut, pn.line, pn.col))
             if p_eat("op", ",") == nil:
                 break
     p_expect("op", ")", "`)`")
@@ -160,37 +161,37 @@ def p_def() -> list[str]:
     if p_eat("op", "->") != nil:
         ret = p_type()
     let body = p_block()
-    return ["def", name[1], params, ret, body, name[2], name[3]]
+    return mk_def(name.val, params, ret, body, name.line, name.col)
 
 def p_type() -> str:
     let t = p_expect("id", "", "a type name")
-    if t[1] == "list":
+    if t.val == "list":
         p_expect("op", "[", "`[` after `list`")
         let inner = p_type()
         p_expect("op", "]", "`]`")
         return "list[" + inner + "]"
-    if t[1] == "dict":
+    if t.val == "dict":
         p_expect("op", "[", "`[` after `dict`")
         let k = p_type()
         p_expect("op", ",", "`,`")
         let v = p_type()
         p_expect("op", "]", "`]`")
         return "dict[" + k + "," + v + "]"
-    if t[1] == "ptr":
+    if t.val == "ptr":
         p_expect("op", "[", "`[` after `ptr`")
         let inner = p_type()
         p_expect("op", "]", "`]`")
         return "ptr[" + inner + "]"
-    return t[1]
+    return t.val
 
-def p_block() -> list[str]:
+def p_block() -> list[Node]:
     p_expect("op", ":", "`:`")
     if p_eat("nl", "") != nil:
         if not p_at("indent", ""):
             let t = p_peek()
-            die_parse("expected an indented block, found " + p_desc(t), t[2], t[3])
+            die_parse("expected an indented block, found " + p_desc(t), t.line, t.col)
         p_next()
-        let mut body = []
+        let mut body: list[Node] = []
         while not p_at("dedent", "") and not p_at("eof", ""):
             while p_at("nl", ""):
                 p_next()
@@ -199,15 +200,15 @@ def p_block() -> list[str]:
             push(body, p_stmt())
         if not p_at("dedent", ""):
             let t = p_peek()
-            die_parse("unexpected end of file: unclosed block", t[2], t[3])
+            die_parse("unexpected end of file: unclosed block", t.line, t.col)
         p_next()
         return body
     return [p_simple()]
 
-def p_stmt() -> list[str]:
+def p_stmt() -> Node:
     if p_at("kw", "import") or p_at("kw", "from"):
         let t = p_peek()
-        die_parse("`import` is only allowed at the top level of a module", t[2], t[3])
+        die_parse("`import` is only allowed at the top level of a module", t.line, t.col)
     if p_at("kw", "if"):
         return p_if()
     if p_at("kw", "while"):
@@ -218,33 +219,33 @@ def p_stmt() -> list[str]:
         return p_unsafe()
     return p_simple()
 
-def p_unsafe() -> list[str]:
+def p_unsafe() -> Node:
     let t = p_next()
     let body = p_block()
-    return ["unsafe", body, t[2], t[3]]
+    return mk_unsafe(body, t.line, t.col)
 
-def p_simple() -> list[str]:
-    let mut node = nil
+def p_simple() -> Node:
+    let mut node = mk_nilnode(p_peek().line, p_peek().col)
     if p_at("kw", "let"):
         node = p_let()
     elif p_at("kw", "return"):
         node = p_return()
     elif p_at("kw", "break"):
         let t = p_next()
-        node = ["break", t[2], t[3]]
+        node = mk_break(t.line, t.col)
     elif p_at("kw", "continue"):
         let t = p_next()
-        node = ["continue", t[2], t[3]]
+        node = mk_continue(t.line, t.col)
     else:
         node = p_assign_or_expr()
     if p_at("nl", ""):
         p_next()
     elif not p_at("eof", "") and not p_at("dedent", ""):
         let t = p_peek()
-        die_parse("expected end of line, found " + p_desc(t), t[2], t[3])
+        die_parse("expected end of line, found " + p_desc(t), t.line, t.col)
     return node
 
-def p_let() -> list[str]:
+def p_let() -> Node:
     p_next()
     let mut m = false
     if p_at("kw", "mut"):
@@ -256,32 +257,32 @@ def p_let() -> list[str]:
         ty = p_type()
     p_expect("op", "=", "`=`")
     let val = p_expr()
-    return ["let", name[1], ty, val, m, name[2], name[3]]
+    return mk_let(name.val, ty, val, m, name.line, name.col)
 
-def p_return() -> list[str]:
+def p_return() -> Node:
     let t = p_next()
-    let mut val = nil
+    let mut val: Node = nil
     if not p_at("nl", "") and not p_at("eof", "") and not p_at("dedent", ""):
         val = p_expr()
-    return ["return", val, t[2], t[3]]
+    return mk_return(val, t.line, t.col)
 
-def p_assign_or_expr() -> list[str]:
+def p_assign_or_expr() -> Node:
     let e = p_expr()
     if p_at("op", "="):
         let op = p_next()
-        if e[0] != "var" and e[0] != "index" and e[0] != "field":
-            die_parse("invalid assignment target", e[len(e) - 2], e[len(e) - 1])
+        if e.tag != "var" and e.tag != "index" and e.tag != "field":
+            die_parse("invalid assignment target", e.line, e.col)
         let rhs = p_expr()
-        return ["assign", e, rhs, op[2], op[3]]
-    return ["expr", e, e[len(e) - 2], e[len(e) - 1]]
+        return mk_assign(e, rhs, op.line, op.col)
+    return mk_expr(e, e.line, e.col)
 
-def p_if() -> list[str]:
+def p_if() -> Node:
     let t = p_next()
-    let mut branches = []
+    let mut branches: list[Node] = []
     let cond = p_expr()
     let body = p_block()
-    push(branches, [cond, body])
-    let mut els = nil
+    push(branches, mk_branch(cond, body))
+    let mut els: Node = nil
     while true:
         while p_at("nl", ""):
             p_next()
@@ -289,102 +290,102 @@ def p_if() -> list[str]:
             p_next()
             let c2 = p_expr()
             let b2 = p_block()
-            push(branches, [c2, b2])
+            push(branches, mk_branch(c2, b2))
         elif p_at("kw", "else"):
             p_next()
-            els = p_block()
+            els = mk_block(p_block())
             break
         else:
             break
-    return ["if", branches, els, t[2], t[3]]
+    return mk_if(branches, els, t.line, t.col)
 
-def p_while() -> list[str]:
+def p_while() -> Node:
     let t = p_next()
     let cond = p_expr()
     let body = p_block()
-    return ["while", cond, body, t[2], t[3]]
+    return mk_while(cond, body, t.line, t.col)
 
-def p_for() -> list[str]:
+def p_for() -> Node:
     let t = p_next()
     let name = p_expect("id", "", "a loop variable name")
     p_expect("kw", "in", "`in`")
     let iter = p_expr()
     let body = p_block()
-    return ["for", name[1], iter, body, t[2], t[3]]
+    return mk_for(name.val, iter, body, t.line, t.col)
 
-def p_expr() -> list[str]:
+def p_expr() -> Node:
     return p_or()
 
-def p_or() -> list[str]:
-    let e = p_and()
+def p_or() -> Node:
+    let mut e = p_and()
     while p_at("kw", "or"):
         let op = p_next()
         let r = p_and()
-        e = ["bin", "or", e, r, op[2], op[3]]
+        e = mk_bin("or", e, r, op.line, op.col)
     return e
 
-def p_and() -> list[str]:
-    let e = p_not()
+def p_and() -> Node:
+    let mut e = p_not()
     while p_at("kw", "and"):
         let op = p_next()
         let r = p_not()
-        e = ["bin", "and", e, r, op[2], op[3]]
+        e = mk_bin("and", e, r, op.line, op.col)
     return e
 
-def p_not() -> list[str]:
+def p_not() -> Node:
     if p_at("kw", "not"):
         let op = p_next()
         let e = p_not()
-        return ["un", "not", e, op[2], op[3]]
+        return mk_un("not", e, op.line, op.col)
     return p_cmp()
 
-def p_cmp() -> list[str]:
+def p_cmp() -> Node:
     let e = p_add()
     let t = p_peek()
-    if t[0] == "op":
-        if t[1] == "==" or t[1] == "!=" or t[1] == "<" or t[1] == "<=" or t[1] == ">" or t[1] == ">=":
+    if t.kind == "op":
+        if t.val == "==" or t.val == "!=" or t.val == "<" or t.val == "<=" or t.val == ">" or t.val == ">=":
             p_next()
             let r = p_add()
-            return ["bin", t[1], e, r, t[2], t[3]]
+            return mk_bin(t.val, e, r, t.line, t.col)
     return e
 
-def p_add() -> list[str]:
-    let e = p_mul()
+def p_add() -> Node:
+    let mut e = p_mul()
     while true:
         let t = p_peek()
-        if t[0] == "op" and (t[1] == "+" or t[1] == "-"):
+        if t.kind == "op" and (t.val == "+" or t.val == "-"):
             p_next()
             let r = p_mul()
-            e = ["bin", t[1], e, r, t[2], t[3]]
+            e = mk_bin(t.val, e, r, t.line, t.col)
         else:
             break
     return e
 
-def p_mul() -> list[str]:
-    let e = p_unary()
+def p_mul() -> Node:
+    let mut e = p_unary()
     while true:
         let t = p_peek()
-        if t[0] == "op" and (t[1] == "*" or t[1] == "/" or t[1] == "%"):
+        if t.kind == "op" and (t.val == "*" or t.val == "/" or t.val == "%"):
             p_next()
             let r = p_unary()
-            e = ["bin", t[1], e, r, t[2], t[3]]
+            e = mk_bin(t.val, e, r, t.line, t.col)
         else:
             break
     return e
 
-def p_unary() -> list[str]:
+def p_unary() -> Node:
     if p_at("op", "-"):
         let op = p_next()
         let e = p_unary()
-        return ["un", "-", e, op[2], op[3]]
+        return mk_un("-", e, op.line, op.col)
     return p_postfix()
 
-def p_postfix() -> list[str]:
-    let e = p_atom()
+def p_postfix() -> Node:
+    let mut e = p_atom()
     while true:
         if p_at("op", "("):
             let op = p_next()
-            let mut args = []
+            let mut args: list[Node] = []
             if not p_at("op", ")"):
                 while true:
                     push(args, p_expr())
@@ -393,55 +394,63 @@ def p_postfix() -> list[str]:
                     if p_at("op", ")"):
                         break
             p_expect("op", ")", "`)`")
-            e = ["call", e, args, op[2], op[3]]
+            e = mk_call(e, args, op.line, op.col)
         elif p_at("op", "["):
             let op = p_next()
             let idx = p_expr()
             p_expect("op", "]", "`]`")
-            e = ["index", e, idx, op[2], op[3]]
+            e = mk_index(e, idx, op.line, op.col)
         elif p_at("op", "."):
             p_next()
             let nm = p_expect("id", "", "a field or method name")
-            e = ["field", e, nm[1], nm[2], nm[3]]
+            e = mk_field(e, nm.val, nm.line, nm.col)
         else:
             break
     return e
 
-def p_atom() -> list[str]:
+def p_intval(s: str) -> int:
+    let mut v = 0
+    let mut i = 0
+    while i < len(s):
+        v = v * 10 + ord(s[i]) - 48
+        i = i + 1
+    return v
+
+def p_atom() -> Node:
     let t = p_peek()
-    if t[0] == "int":
+    if t.kind == "int":
         p_next()
-        return ["num", t[1], t[2], t[3]]
-    if t[0] == "fnum":
+        return mk_num(p_intval(t.val), t.line, t.col)
+    if t.kind == "fnum":
         p_next()
-        return ["fnum", t[1], t[2], t[3]]
-    if t[0] == "str":
+        return mk_fnum(f64(t.val), t.line, t.col)
+    if t.kind == "str":
         p_next()
-        return ["str", t[1], t[2], t[3]]
-    if t[0] == "id":
+        return mk_strn(t.val, t.line, t.col)
+    if t.kind == "id":
         if p_at2(1, "op", "{"):
             return p_slit()
         p_next()
-        return ["var", t[1], t[2], t[3]]
-    if t[0] == "kw" and t[1] == "true":
+        return mk_var(t.val, t.line, t.col)
+    if t.kind == "kw" and t.val == "true":
         p_next()
-        return ["bool", true, t[2], t[3]]
-    if t[0] == "kw" and t[1] == "false":
+        return mk_bool(true, t.line, t.col)
+    if t.kind == "kw" and t.val == "false":
         p_next()
-        return ["bool", false, t[2], t[3]]
-    if t[0] == "kw" and t[1] == "nil":
+        return mk_bool(false, t.line, t.col)
+    if t.kind == "kw" and t.val == "nil":
         p_next()
-        return ["nil", t[2], t[3]]
-    if t[0] == "op" and t[1] == "(":
+        return mk_nilnode(t.line, t.col)
+    if t.kind == "op" and t.val == "(":
         p_next()
         let e = p_expr()
         p_expect("op", ")", "`)`")
         return e
-    if t[0] == "op" and t[1] == "{":
+    if t.kind == "op" and t.val == "{":
         return p_dictlit()
-    if t[0] == "op" and t[1] == "[":
+    if t.kind == "op" and t.val == "[":
         p_next()
-        let mut items = []
+        let mut items: list[Node] = []
         if not p_at("op", "]"):
             while true:
                 push(items, p_expr())
@@ -450,38 +459,38 @@ def p_atom() -> list[str]:
                 if p_at("op", "]"):
                     break
         p_expect("op", "]", "`]`")
-        return ["list", items, t[2], t[3]]
-    die_parse("expected an expression, found " + p_desc(t), t[2], t[3])
+        return mk_list(items, t.line, t.col)
+    die_parse("expected an expression, found " + p_desc(t), t.line, t.col)
 
-def p_dictlit() -> list[str]:
+def p_dictlit() -> Node:
     let t = p_next()
-    let mut pairs = []
+    let mut pairs: list[Pair] = []
     if not p_at("op", "}"):
         while true:
             let k = p_expr()
             p_expect("op", ":", "`:`")
             let v = p_expr()
-            push(pairs, [k, v, k[len(k) - 2], k[len(k) - 1]])
+            push(pairs, mk_kv(k, v, k.line, k.col))
             if p_eat("op", ",") == nil:
                 break
             if p_at("op", "}"):
                 break
     p_expect("op", "}", "`}`")
-    return ["dict", pairs, t[2], t[3]]
+    return mk_dict(pairs, t.line, t.col)
 
-def p_slit() -> list[str]:
+def p_slit() -> Node:
     let name = p_next()
     p_expect("op", "{", "`{`")
-    let mut fields = []
+    let mut fields: list[Pair] = []
     if not p_at("op", "}"):
         while true:
             let fn = p_expect("id", "", "a field name")
             p_expect("op", ":", "`:`")
             let v = p_expr()
-            push(fields, [fn[1], v, fn[2], fn[3]])
+            push(fields, mk_pairv(fn.val, v, fn.line, fn.col))
             if p_eat("op", ",") == nil:
                 break
             if p_at("op", "}"):
                 break
     p_expect("op", "}", "`}`")
-    return ["slit", name[1], fields, name[2], name[3]]
+    return mk_slit(name.val, fields, name.line, name.col)

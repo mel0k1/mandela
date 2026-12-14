@@ -1,0 +1,324 @@
+struct Token:
+    kind: str
+    val: str
+    line: int
+    col: int
+
+struct Node:
+    tag: str
+    s1: str
+    s2: str
+    b1: bool
+    i1: int
+    f1: f64
+    x: Node
+    y: Node
+    xs: list[Node]
+    ps: list[Pair]
+    line: int
+    col: int
+    ty: str
+
+struct Pair:
+    a: str
+    b: str
+    m: bool
+    k: Node
+    v: Node
+    line: int
+    col: int
+
+struct LexState:
+    toks: list[Token]
+    indents: list[int]
+    depth: int
+    line: int
+
+struct Indent:
+    rest: str
+    cut: int
+    width: int
+
+struct FieldDef:
+    name: str
+    ty: str
+
+struct FnSig:
+    name: str
+    ptypes: list[str]
+    ret: str
+
+struct MethSig:
+    name: str
+    ptypes: list[str]
+    ret: str
+    self_mut: bool
+    d: Node
+
+struct StructDef:
+    name: str
+    fields: list[FieldDef]
+    methods: list[MethSig]
+
+struct Binding:
+    name: str
+    ty: str
+    rw: bool
+    uses: int
+    kind: str
+    line: int
+    col: int
+
+struct LetSig:
+    name: str
+    ty: str
+
+struct SubRef:
+    name: str
+    dotted: str
+
+struct ModRec:
+    dotted: str
+    path: str
+    fns: list[FnSig]
+    structs: list[StructDef]
+    lets: list[LetSig]
+    submods: list[SubRef]
+
+struct Saved:
+    fns: list[FnSig]
+    structs: list[StructDef]
+    scopes: list[list[Binding]]
+    loop: int
+    fn: bool
+    infor: bool
+    unsc: int
+    ret: str
+    retc: int
+    path: str
+    lines: list[str]
+
+def mk_node(tag: str, line: int, col: int) -> Node:
+    return Node{tag: tag, s1: "", s2: "", b1: false, i1: 0, f1: 0.0, x: nil,
+                y: nil, xs: [], ps: [], line: line, col: col, ty: ""}
+
+def mk_pair(a: str, b: str, m: bool, line: int, col: int) -> Pair:
+    return Pair{a: a, b: b, m: m, k: nil, v: nil, line: line, col: col}
+
+def mk_kv(k: Node, v: Node, line: int, col: int) -> Pair:
+    return Pair{a: "", b: "", m: false, k: k, v: v, line: line, col: col}
+
+def mk_pairv(a: str, v: Node, line: int, col: int) -> Pair:
+    return Pair{a: a, b: "", m: false, k: nil, v: v, line: line, col: col}
+
+def mk_program(items: list[Node]) -> Node:
+    let mut n = mk_node("program", 1, 1)
+    n.xs = items
+    return n
+
+def mk_import(path: str, alias: str, line: int, col: int) -> Node:
+    let mut n = mk_node("import", line, col)
+    n.s1 = path
+    n.s2 = alias
+    return n
+
+def mk_from(path: str, names: list[Pair], line: int, col: int) -> Node:
+    let mut n = mk_node("from", line, col)
+    n.s1 = path
+    n.ps = names
+    return n
+
+def mk_struct(name: str, fields: list[Pair], methods: list[Node],
+              line: int, col: int) -> Node:
+    let mut n = mk_node("struct", line, col)
+    n.s1 = name
+    n.ps = fields
+    n.xs = methods
+    return n
+
+def mk_def(name: str, params: list[Pair], ret: str, body: list[Node],
+           line: int, col: int) -> Node:
+    let mut n = mk_node("def", line, col)
+    n.s1 = name
+    n.s2 = ret
+    n.ps = params
+    n.xs = body
+    return n
+
+def mk_unsafe(body: list[Node], line: int, col: int) -> Node:
+    let mut n = mk_node("unsafe", line, col)
+    n.xs = body
+    return n
+
+def mk_break(line: int, col: int) -> Node:
+    return mk_node("break", line, col)
+
+def mk_continue(line: int, col: int) -> Node:
+    return mk_node("continue", line, col)
+
+def mk_let(name: str, ty: str, val: Node, m: bool, line: int, col: int) -> Node:
+    let mut n = mk_node("let", line, col)
+    n.s1 = name
+    n.s2 = ty
+    n.b1 = m
+    n.x = val
+    return n
+
+def mk_return(val: Node, line: int, col: int) -> Node:
+    let mut n = mk_node("return", line, col)
+    n.x = val
+    return n
+
+def mk_assign(target: Node, rhs: Node, line: int, col: int) -> Node:
+    let mut n = mk_node("assign", line, col)
+    n.x = target
+    n.y = rhs
+    return n
+
+def mk_expr(e: Node, line: int, col: int) -> Node:
+    let mut n = mk_node("expr", line, col)
+    n.x = e
+    return n
+
+def mk_branch(cond: Node, body: list[Node]) -> Node:
+    let mut n = mk_node("branch", cond.line, cond.col)
+    n.x = cond
+    n.xs = body
+    return n
+
+def mk_block(stmts: list[Node]) -> Node:
+    let mut n = mk_node("block", 1, 1)
+    n.xs = stmts
+    return n
+
+def mk_if(branches: list[Node], els: Node, line: int, col: int) -> Node:
+    let mut n = mk_node("if", line, col)
+    n.xs = branches
+    n.y = els
+    return n
+
+def mk_while(cond: Node, body: list[Node], line: int, col: int) -> Node:
+    let mut n = mk_node("while", line, col)
+    n.x = cond
+    n.xs = body
+    return n
+
+def mk_for(name: str, iter: Node, body: list[Node], line: int,
+           col: int) -> Node:
+    let mut n = mk_node("for", line, col)
+    n.s1 = name
+    n.x = iter
+    n.xs = body
+    return n
+
+def mk_num(v: int, line: int, col: int) -> Node:
+    let mut n = mk_node("num", line, col)
+    n.i1 = v
+    return n
+
+def mk_fnum(v: f64, line: int, col: int) -> Node:
+    let mut n = mk_node("fnum", line, col)
+    n.f1 = v
+    return n
+
+def mk_strn(v: str, line: int, col: int) -> Node:
+    let mut n = mk_node("str", line, col)
+    n.s1 = v
+    return n
+
+def mk_bool(v: bool, line: int, col: int) -> Node:
+    let mut n = mk_node("bool", line, col)
+    n.b1 = v
+    return n
+
+def mk_nilnode(line: int, col: int) -> Node:
+    return mk_node("nil", line, col)
+
+def mk_var(name: str, line: int, col: int) -> Node:
+    let mut n = mk_node("var", line, col)
+    n.s1 = name
+    return n
+
+def mk_list(items: list[Node], line: int, col: int) -> Node:
+    let mut n = mk_node("list", line, col)
+    n.xs = items
+    return n
+
+def mk_dict(pairs: list[Pair], line: int, col: int) -> Node:
+    let mut n = mk_node("dict", line, col)
+    n.ps = pairs
+    return n
+
+def mk_slit(name: str, fields: list[Pair], line: int, col: int) -> Node:
+    let mut n = mk_node("slit", line, col)
+    n.s1 = name
+    n.ps = fields
+    return n
+
+def mk_call(callee: Node, args: list[Node], line: int, col: int) -> Node:
+    let mut n = mk_node("call", line, col)
+    n.x = callee
+    n.xs = args
+    return n
+
+def mk_index(base: Node, idx: Node, line: int, col: int) -> Node:
+    let mut n = mk_node("index", line, col)
+    n.x = base
+    n.y = idx
+    return n
+
+def mk_field(base: Node, name: str, line: int, col: int) -> Node:
+    let mut n = mk_node("field", line, col)
+    n.x = base
+    n.s1 = name
+    return n
+
+def mk_bin(op: str, l: Node, r: Node, line: int, col: int) -> Node:
+    let mut n = mk_node("bin", line, col)
+    n.s1 = op
+    n.x = l
+    n.y = r
+    return n
+
+def mk_un(op: str, e: Node, line: int, col: int) -> Node:
+    let mut n = mk_node("un", line, col)
+    n.s1 = op
+    n.x = e
+    return n
+
+def mk_fnsig(name: str, ptypes: list[str], ret: str) -> FnSig:
+    return FnSig{name: name, ptypes: ptypes, ret: ret}
+
+def mk_structdef(name: str) -> StructDef:
+    return StructDef{name: name, fields: [], methods: []}
+
+def mk_fielddef(name: str, ty: str) -> FieldDef:
+    return FieldDef{name: name, ty: ty}
+
+def mk_methsig(name: str, ptypes: list[str], ret: str, self_mut: bool,
+               d: Node) -> MethSig:
+    return MethSig{name: name, ptypes: ptypes, ret: ret, self_mut: self_mut,
+                   d: d}
+
+def mk_binding(name: str, ty: str, rw: bool, kind: str, line: int,
+               col: int) -> Binding:
+    return Binding{name: name, ty: ty, rw: rw, uses: 0, kind: kind,
+                   line: line, col: col}
+
+def mk_letsig(name: str, ty: str) -> LetSig:
+    return LetSig{name: name, ty: ty}
+
+def mk_subref(name: str, dotted: str) -> SubRef:
+    return SubRef{name: name, dotted: dotted}
+
+def mk_modrec(dotted: str, path: str) -> ModRec:
+    return ModRec{dotted: dotted, path: path, fns: [], structs: [], lets: [],
+                  submods: []}
+
+def mk_saved(fns: list[FnSig], structs: list[StructDef],
+             scopes: list[list[Binding]], loop: int, fn: bool, infor: bool,
+             unsc: int, ret: str, retc: int, path: str,
+             lines: list[str]) -> Saved:
+    return Saved{fns: fns, structs: structs, scopes: scopes, loop: loop,
+                 fn: fn, infor: infor, unsc: unsc, ret: ret, retc: retc,
+                 path: path, lines: lines}

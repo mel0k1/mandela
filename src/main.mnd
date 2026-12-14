@@ -2,6 +2,7 @@ import err
 import lexer
 import parser
 import checker
+from ast import Node, Token, Pair
 
 def dbg_pad(s: str, w: int) -> str:
     let mut out = s
@@ -9,123 +10,134 @@ def dbg_pad(s: str, w: int) -> str:
         out = out + " "
     return out
 
-def dbg_tokens(toks: list[str]):
+def dbg_tokens(toks: list[Token]):
     for t in toks:
-        print(dbg_pad(str(t[2]), 5) + dbg_pad(t[0], 8) + str(t[1]))
+        let mut v = t.val
+        if t.kind == "int":
+            v = str(parser.p_intval(t.val))
+        elif t.kind == "fnum":
+            v = str(f64(t.val))
+        print(dbg_pad(str(t.line), 5) + dbg_pad(t.kind, 8) + v)
 
-def dbg_block(stmts: list[str]) -> str:
+def dbg_block(stmts: list[Node]) -> str:
     let mut s = "(block"
     for st in stmts:
         s = s + " " + dbg_sexpr(st)
     return s + ")"
 
-def dbg_sexpr(n: list[str]) -> str:
-    let tag = n[0]
+def dbg_dict_pair(p: Pair) -> str:
+    return dbg_sexpr(p.k) + ": " + dbg_sexpr(p.v)
+
+def dbg_slit_pair(f: Pair) -> str:
+    return "(" + f.a + " " + dbg_sexpr(f.v) + ")"
+
+def dbg_sexpr(n: Node) -> str:
+    let tag = n.tag
     if tag == "program":
         let mut s = "(program"
-        for it in n[1]:
+        for it in n.xs:
             s = s + " " + dbg_sexpr(it)
         return s + ")"
     if tag == "def":
-        let mut s = "(def " + n[1] + " (params"
-        for p in n[2]:
-            s = s + " (" + p[0] + " " + p[1] + ")"
+        let mut s = "(def " + n.s1 + " (params"
+        for p in n.ps:
+            s = s + " (" + p.a + " " + p.b + ")"
         s = s + ")"
-        if n[3] != "":
-            s = s + " -> " + n[3]
-        for st in n[4]:
+        if n.s2 != "":
+            s = s + " -> " + n.s2
+        for st in n.xs:
             s = s + " " + dbg_sexpr(st)
         return s + ")"
     if tag == "struct":
-        let mut s = "(struct " + n[1] + " (fields"
-        for f in n[2]:
-            s = s + " (" + f[0] + " " + f[1] + ")"
+        let mut s = "(struct " + n.s1 + " (fields"
+        for f in n.ps:
+            s = s + " (" + f.a + " " + f.b + ")"
         s = s + ")"
-        for m in n[3]:
+        for m in n.xs:
             s = s + " " + dbg_sexpr(m)
         return s + ")"
     if tag == "let":
-        let mut s = "(let " + n[1]
-        if n[4]:
+        let mut s = "(let " + n.s1
+        if n.b1:
             s = s + " mut"
-        if n[2] != "":
-            s = s + ": " + n[2]
-        return s + " " + dbg_sexpr(n[3]) + ")"
+        if n.s2 != "":
+            s = s + ": " + n.s2
+        return s + " " + dbg_sexpr(n.x) + ")"
     if tag == "assign":
-        return "(assign " + dbg_sexpr(n[1]) + " " + dbg_sexpr(n[2]) + ")"
+        return "(assign " + dbg_sexpr(n.x) + " " + dbg_sexpr(n.y) + ")"
     if tag == "if":
         let mut s = "(if"
-        for br in n[1]:
-            s = s + " " + dbg_sexpr(br[0]) + " " + dbg_block(br[1])
-        if n[2] != nil:
-            s = s + " " + dbg_block(n[2])
+        for br in n.xs:
+            s = s + " " + dbg_sexpr(br.x) + " " + dbg_block(br.xs)
+        if n.y != nil:
+            s = s + " " + dbg_block(n.y.xs)
         return s + ")"
     if tag == "while":
-        return "(while " + dbg_sexpr(n[1]) + " " + dbg_block(n[2]) + ")"
+        return "(while " + dbg_sexpr(n.x) + " " + dbg_block(n.xs) + ")"
     if tag == "for":
-        return "(for " + n[1] + " in " + dbg_sexpr(n[2]) + " " + dbg_block(n[3]) + ")"
+        return "(for " + n.s1 + " in " + dbg_sexpr(n.x) + " " + dbg_block(n.xs) + ")"
     if tag == "unsafe":
-        return "(unsafe " + dbg_block(n[1]) + ")"
+        return "(unsafe " + dbg_block(n.xs) + ")"
     if tag == "return":
-        if n[1] == nil:
+        if n.x == nil:
             return "(return)"
-        return "(return " + dbg_sexpr(n[1]) + ")"
+        return "(return " + dbg_sexpr(n.x) + ")"
     if tag == "break":
         return "(break)"
     if tag == "continue":
         return "(continue)"
     if tag == "expr":
-        return dbg_sexpr(n[1])
+        return dbg_sexpr(n.x)
     if tag == "num":
-        return str(n[1])
+        return str(n.i1)
     if tag == "fnum":
-        return str(n[1])
+        return str(n.f1)
     if tag == "str":
-        return "\"" + n[1] + "\""
+        return "\"" + n.s1 + "\""
     if tag == "bool":
-        if n[1]:
+        if n.b1:
             return "true"
         return "false"
     if tag == "nil":
         return "nil"
     if tag == "var":
-        return n[1]
+        return n.s1
     if tag == "list":
         let mut s = "["
         let mut i = 0
-        while i < len(n[1]):
+        while i < len(n.xs):
             if i > 0:
                 s = s + " "
-            s = s + dbg_sexpr(n[1][i])
+            s = s + dbg_sexpr(n.xs[i])
             i = i + 1
         return s + "]"
     if tag == "dict":
         let mut s = "{"
         let mut i = 0
-        while i < len(n[1]):
+        while i < len(n.ps):
             if i > 0:
                 s = s + " "
-            s = s + dbg_sexpr(n[1][i][0]) + ": " + dbg_sexpr(n[1][i][1])
+            s = s + dbg_dict_pair(n.ps[i])
             i = i + 1
         return s + "}"
     if tag == "call":
-        let mut s = "(" + dbg_sexpr(n[1])
-        for a in n[2]:
+        let mut s = "(" + dbg_sexpr(n.x)
+        for a in n.xs:
             s = s + " " + dbg_sexpr(a)
         return s + ")"
     if tag == "index":
-        return "(" + dbg_sexpr(n[1]) + "[" + dbg_sexpr(n[2]) + "])"
+        return "(" + dbg_sexpr(n.x) + "[" + dbg_sexpr(n.y) + "])"
     if tag == "field":
-        return "(. " + dbg_sexpr(n[1]) + " " + n[2] + ")"
+        return "(. " + dbg_sexpr(n.x) + " " + n.s1 + ")"
     if tag == "slit":
-        let mut s = "(#" + n[1]
-        for f in n[2]:
-            s = s + " (" + f[0] + " " + dbg_sexpr(f[1]) + ")"
+        let mut s = "(#" + n.s1
+        for f in n.ps:
+            s = s + " " + dbg_slit_pair(f)
         return s + ")"
     if tag == "bin":
-        return "(" + n[1] + " " + dbg_sexpr(n[2]) + " " + dbg_sexpr(n[3]) + ")"
+        return "(" + n.s1 + " " + dbg_sexpr(n.x) + " " + dbg_sexpr(n.y) + ")"
     if tag == "un":
-        return "(" + n[1] + " " + dbg_sexpr(n[2]) + ")"
+        return "(" + n.s1 + " " + dbg_sexpr(n.x) + ")"
     return "(" + tag + ")"
 
 def main_cli():

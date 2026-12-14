@@ -193,13 +193,12 @@ else
     echo "note: no C compiler found, skipping native build tests"
 fi
 
-# self-build: the code generator must emit compilable C for the compiler's own
-# source, and the native compiler must produce the same diagnostics as the
-# bootstrap one on every negative test
+# self-build: the strict build path (check + codegen) must compile the
+# compiler's own source into a native binary, and that binary must produce the
+# same diagnostics as the bootstrap one on every negative test
 if command -v "${CC:-cc}" >/dev/null 2>&1; then
     sbdir="$(mktemp -d /tmp/mandela_sb.XXXXXX)"
-    if python3 "$ROOT/bootstrap/codegen.py" "$ROOT/src/main.mnd" -o "$sbdir/main" --emit c \
-        && "${CC:-cc}" -O2 -o "$sbdir/compiler" "$sbdir/main.c" -lm; then
+    if "$ROOT/bin/mandela" build "$ROOT/src/main.mnd" -o "$sbdir/compiler" >/dev/null 2>&1; then
         smismatch=0
         for f in "$ROOT"/tests/neg/*.mnd; do
             a="$("$ROOT/bin/mandela" check "$f" 2>&1)"

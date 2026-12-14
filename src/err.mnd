@@ -1,5 +1,5 @@
 let mut src_path = ""
-let mut src_lines = []
+let mut src_lines: list[str] = []
 
 def err_set_source(path: str, lines: list[str]):
     src_path = path
@@ -23,7 +23,7 @@ def err_span(line: int, col: int) -> str:
         pad = pad + " "
     let mut s = "  --> " + src_path + ":" + ln + ":" + str(col) + "\n"
     s = s + pad + " |\n"
-    let text = ""
+    let mut text = ""
     if line >= 1 and line <= len(src_lines):
         text = src_lines[line - 1]
     s = s + ln + " | " + text + "\n"

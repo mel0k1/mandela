@@ -1,0 +1,2 @@
+let xs: list[int] = nil
+print(xs)
