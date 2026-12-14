@@ -1,0 +1,8 @@
+import pkg
+from pkg import vals
+from pkg.vals import scale
+
+print(pkg.tag_of("x"))
+print(vals.base)
+print(scale(3))
+print(pkg.vals.scale(2))

@@ -1,0 +1,4 @@
+let tag = "pkg"
+
+def tag_of(s: str) -> str:
+    return "[" + tag + "] " + s

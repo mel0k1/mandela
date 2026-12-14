@@ -1,0 +1,4 @@
+let base = 7
+
+def scale(n: int) -> int:
+    return n * base

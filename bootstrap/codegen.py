@@ -20,6 +20,156 @@ import tempfile
 import mandela
 
 
+class Unit:
+    def __init__(self, dotted, path, items):
+        self.dotted = dotted
+        self.path = path
+        self.items = items
+        self.prefix = dotted.replace(".", "__") + "__" if dotted else ""
+        self.submods = {}
+        self.binds = {}
+        self.pending = []
+        self.import_seq = []
+        self.fns = []
+        self.lets = []
+        self.structs = []
+        self.structmap = {}
+        self.namemap = {}
+
+    def export(self, name):
+        if name in self.submods:
+            return ("module", self.submods[name])
+        if name in self.fns:
+            return ("fn", "mnd_fn_" + self.prefix + name)
+        if name in self.lets:
+            return ("global", "g_" + self.prefix + name)
+        if name in self.structs:
+            return ("struct", self.prefix + name)
+        b = self.binds.get(name)
+        if b is not None:
+            return b
+        return None
+
+
+class ModLoader:
+    def __init__(self, entry_path):
+        self.entry_dir = os.path.dirname(os.path.abspath(entry_path))
+        self.units = {}
+        self.order = []
+        self.loading = []
+
+    def bases(self, importer_dir):
+        out = []
+        for b in (importer_dir, self.entry_dir):
+            if b and b not in out:
+                out.append(b)
+        return out
+
+    def load_path(self, dotted, importer_dir, line, col):
+        rel = dotted.replace(".", "/")
+        parts = dotted.split(".")
+        for base in self.bases(importer_dir):
+            leaf_file = os.path.join(base, rel + ".mnd")
+            leaf_pkg = os.path.join(base, rel, "__init__.mnd")
+            if os.path.isfile(leaf_file):
+                lp = leaf_file
+            elif os.path.isfile(leaf_pkg):
+                lp = leaf_pkg
+            else:
+                continue
+            leaf = self.load(dotted, lp, line, col)
+            seq = [leaf]
+            chain = [leaf]
+            for i in range(len(parts) - 1, 0, -1):
+                prefix = ".".join(parts[:i])
+                pdir = os.path.join(base, "/".join(parts[:i]))
+                pinit = os.path.join(pdir, "__init__.mnd")
+                if os.path.isfile(pinit):
+                    pkg = self.load(prefix, pinit, line, col)
+                elif os.path.isdir(pdir):
+                    key = os.path.realpath(pdir) + "/"
+                    pkg = self.units.get(key)
+                    if pkg is None:
+                        pkg = Unit(prefix, None, [])
+                        self.units[key] = pkg
+                        self.order.append(pkg)
+                else:
+                    raise mandela.CompileError("cannot find package `%s`" % prefix,
+                                               line, col)
+                chain.append(pkg)
+                seq.append(pkg)
+            for k in range(len(chain) - 1):
+                chain[k + 1].submods[parts[len(parts) - k - 1]] = chain[k]
+            return chain[-1], leaf, seq
+        tried = ", ".join("`%s`" % os.path.join(b, rel + ".mnd")
+                          for b in self.bases(importer_dir))
+        raise mandela.CompileError("cannot find module `%s` (tried %s)"
+                                   % (dotted, tried), line, col)
+
+    def load(self, dotted, path, line, col):
+        key = os.path.realpath(path)
+        if key in self.loading:
+            names = [os.path.basename(p)
+                     for p in self.loading[self.loading.index(key):]]
+            names.append(os.path.basename(path))
+            raise mandela.CompileError("circular import: %s" % " -> ".join(names),
+                                       line, col)
+        if key in self.units:
+            return self.units[key]
+        try:
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read()
+        except (OSError, UnicodeDecodeError):
+            raise mandela.CompileError("cannot read module file `%s`" % path,
+                                       line, col)
+        try:
+            toks = mandela.tokenize(text)
+            items = mandela.Parser(toks).parse()[1]
+        except mandela.CompileError as e:
+            fail("error: %s\n  --> %s:%d:%d" % (e.msg, path, e.line, e.col))
+        prev = mandela.CUR_FILE
+        mandela.CUR_FILE = path
+        unit = Unit(dotted, path, items)
+        self.units[key] = unit
+        self.loading.append(key)
+        try:
+            mydir = os.path.dirname(os.path.abspath(path))
+            for it in items:
+                if it[0] == "import":
+                    top, leaf, seq = self.load_path(it[1], mydir, it[3], it[4])
+                    unit.import_seq.extend(seq)
+                    if it[2]:
+                        unit.binds[it[2]] = ("module", leaf)
+                    else:
+                        unit.binds[it[1].split(".")[0]] = ("module", top)
+                elif it[0] == "from":
+                    top, leaf, seq = self.load_path(it[1], mydir, it[3], it[4])
+                    unit.import_seq.extend(seq)
+                    mdir = os.path.dirname(os.path.abspath(leaf.path))
+                    for pair in it[2]:
+                        name, alias = pair[0], pair[1]
+                        sf = os.path.join(mdir, name + ".mnd")
+                        sp = os.path.join(mdir, name, "__init__.mnd")
+                        sd = os.path.join(mdir, name)
+                        if (os.path.isfile(sf) or os.path.isfile(sp)
+                                or os.path.isdir(sd)):
+                            sub = self.load_path(it[1] + "." + name, mydir,
+                                                 it[3], it[4])[1]
+                            unit.binds[alias or name] = ("module", sub)
+                            continue
+                        unit.pending.append((leaf, name, alias, it[3], it[4]))
+        finally:
+            self.loading.pop()
+            mandela.CUR_FILE = prev
+        self.order.append(unit)
+        return unit
+
+    def load_entry(self, path):
+        u = self.load("", path, 1, 1)
+        self.entry = u
+        return self
+
+
 def c_str(s):
     """Renders a Mandela string as a C string literal plus its byte length."""
     raw = s.encode("utf-8")
@@ -1628,11 +1778,13 @@ class CodeGen:
         self.tmpn = 0
         self.scopes = [{}]
         self.globals = {}
+        self.structmap = {}
         self.struct_order = []
         self.struct_fields = {}
         self.struct_methods = {}
-        self.fns = []
-        self.methods = []   # (struct name, def node)
+        self.struct_display = {}
+        self.fns = []       # (unit, def node)
+        self.methods = []   # (unit, prefixed struct name, def node)
 
     # -- naming ------------------------------------------------------
 
@@ -1691,17 +1843,24 @@ class CodeGen:
 
     # -- collection ------------------------------------------------------
 
-    def collect(self, items):
-        for it in items:
+    def collect(self, unit):
+        for it in unit.items:
             if it[0] == "struct":
-                name = it[1]
+                name = unit.prefix + it[1]
+                unit.structmap[it[1]] = name
+                unit.structs.append(it[1])
                 self.struct_order.append(name)
                 self.struct_fields[name] = [f[0] for f in it[2]]
                 self.struct_methods[name] = it[3]
+                self.struct_display[name] = it[1]
                 for m in it[3]:
-                    self.methods.append((name, m))
+                    self.methods.append((unit, name, m))
             elif it[0] == "def":
-                self.fns.append(it)
+                self.fns.append((unit, it))
+                unit.fns.append(it[1])
+            elif it[0] == "let" and it[1] not in unit.lets:
+                unit.lets.append(it[1])
+                self.gdecls.append("static MndValue g_%s;" % (unit.prefix + it[1]))
 
     # -- statements --------------------------------------------------------
 
@@ -1757,6 +1916,8 @@ class CodeGen:
             if cname is None:
                 out.append('(void)mnd_undef_var("%s");' % target[1])
                 return
+            if isinstance(cname, tuple):
+                fail("error: cannot assign to `%s` here" % target[1])
             out.append("%s = %s;" % (cname, self.expr(node[2])))
         elif target[0] == "field":
             base = self.expr(target[1])
@@ -1839,6 +2000,41 @@ class CodeGen:
 
     # -- expressions -------------------------------------------------------
 
+    def module_ref(self, node):
+        if node[0] == "var":
+            for sc in self.scopes:
+                if node[1] in sc:
+                    return None
+            b = self.globals.get(node[1])
+            if isinstance(b, tuple) and b[0] == "module":
+                return b[1]
+            return None
+        if node[0] == "field":
+            base = self.module_ref(node[1])
+            if base is None:
+                return None
+            r = base.export(node[2])
+            if r is not None and r[0] == "module":
+                return r[1]
+        return None
+
+    def module_value(self, node):
+        m = self.module_ref(node[1])
+        if m is None:
+            return None
+        r = m.export(node[2])
+        if r is None:
+            fail("error: module `%s` has no member `%s`" % (m.dotted, node[2]))
+        if r[0] == "global":
+            return r[1]
+        if r[0] == "fn":
+            fail("error: `%s.%s` is a function; functions are not values yet "
+                 "(see the roadmap)" % (m.dotted, node[2]))
+        if r[0] == "struct":
+            fail("error: `%s.%s` is a struct; import it with `from` and use "
+                 "`%s{...}`" % (m.dotted, node[2], node[2]))
+        fail("error: cannot use module `%s` as a value" % m.dotted)
+
     def expr(self, node):
         tag = node[0]
         if tag == "num":
@@ -1864,6 +2060,10 @@ class CodeGen:
             cname = self.lookup(node[1])
             if cname is None:
                 return 'mnd_undef_var("%s")' % node[1]
+            if isinstance(cname, tuple):
+                if cname[0] == "global":
+                    return cname[1]
+                fail("error: `%s` cannot be used as a value here" % node[1])
             return cname
         if tag == "list":
             return self.call_arr("mnd_list_lit", [self.expr(x) for x in node[1]])
@@ -1885,8 +2085,11 @@ class CodeGen:
                 arr = "NULL"
                 narr = "NULL"
             return "({ %s mnd_struct_lit(&mnd_def_%s, %d, %s, %s); })" % (
-                pre, node[1], len(es), narr, arr)
+                pre, self.structmap.get(node[1], node[1]), len(es), narr, arr)
         if tag == "field":
+            mv = self.module_value(node)
+            if mv is not None:
+                return mv
             name_lit, _ = c_str(node[2])
             return "mnd_struct_get(%s, %s)" % (self.expr(node[1]), name_lit)
         if tag == "index":
@@ -1930,6 +2133,17 @@ class CodeGen:
     def gen_call(self, node):
         fnode = node[1]
         if fnode[0] == "field":
+            m = self.module_ref(fnode[1])
+            if m is not None:
+                r = m.export(fnode[2])
+                if r is None:
+                    fail("error: module `%s` has no member `%s`"
+                         % (m.dotted, fnode[2]))
+                if r[0] != "fn":
+                    fail("error: `%s.%s` is not callable"
+                         % (m.dotted, fnode[2]))
+                es = [self.expr(a) for a in node[2]]
+                return self.calln(r[1], es)
             recv = self.expr(fnode[1])
             mname = fnode[2]
             pre_r, nr = self.temps([recv])
@@ -1947,6 +2161,13 @@ class CodeGen:
             return "mnd_call_err()"
         name = fnode[1]
         es = [self.expr(a) for a in node[2]]
+        b = self.globals.get(name)
+        if isinstance(b, tuple):
+            if b[0] == "fn":
+                return self.calln(b[1], es)
+            fail("error: `%s` is not callable here" % name)
+        if isinstance(b, str) and b.startswith("g_"):
+            fail("error: cannot call variable `%s`" % name)
         builtins = {
             "print": "mnd_bi_print", "eprint": "mnd_bi_eprint", "len": "mnd_bi_len",
             "str": "mnd_bi_str", "int": "mnd_bi_int", "f64": "mnd_bi_f64",
@@ -1966,12 +2187,16 @@ class CodeGen:
         }
         if name in builtins:
             return self.calln(builtins[name], es)
+        if isinstance(b, str):
+            return self.calln(b, es)
         return self.calln("mnd_fn_" + name, es)
 
     # -- functions ------------------------------------------------------------
 
-    def gen_fn(self, f, sname=None):
+    def gen_fn(self, unit, f, sname=None):
         name, params, body = f[1], f[2], f[4]
+        self.globals = unit.namemap
+        self.structmap = unit.structmap
         self.push_scope()
         decls = []
         arith = ""
@@ -1990,7 +2215,8 @@ class CodeGen:
             for p in params:
                 pc = self.declare(p[0])
                 psigs.append("MndValue %s" % pc)
-            sig = "static MndValue mnd_fn_%s(%s)" % (name, ", ".join(psigs) or "void")
+            sig = "static MndValue mnd_fn_%s%s(%s)" % (
+                unit.prefix, name, ", ".join(psigs) or "void")
         self.bodies.append(sig + " {")
         if arith:
             self.bodies.append("    " + arith)
@@ -2004,23 +2230,22 @@ class CodeGen:
 
     # -- top level --------------------------------------------------------------
 
-    def generate(self, items):
-        for it in items:
-            if it[0] in ("import", "from"):
-                fail("error: module imports are not supported by the C backend "
-                     "yet (line %d)" % (it[-2] if len(it) > 3 else 0))
-        self.collect(items)
-        for it in items:
-            if it[0] == "let" and it[1] not in self.globals:
-                self.globals[it[1]] = "g_" + it[1]
-                self.gdecls.append("static MndValue %s;" % self.globals[it[1]])
-        for sname, m in self.methods:
+    def generate(self, prog):
+        for u in prog.order:
+            self.collect(u)
+        for u in prog.order:
+            self.resolve_binds(u)
+        for unit, sname, m in self.methods:
             self.protos.append(
                 "static MndValue mnd_m_%s_%s(MndValue, int64_t, const MndValue *);"
                 % (sname, m[1]))
-        for f in self.fns:
-            self.protos.append("static MndValue mnd_fn_%s(%s);" % (
-                f[1], ", ".join(["MndValue"] * len(f[2])) or "void"))
+        for unit, f in self.fns:
+            self.protos.append("static MndValue mnd_fn_%s%s(%s);" % (
+                unit.prefix, f[1], ", ".join(["MndValue"] * len(f[2])) or "void"))
+        for u in prog.order:
+            if u.path is not None and u.dotted != "":
+                self.protos.append("static void mnd_init_%s(void);" % u.prefix)
+                self.gdecls.append("static int mnd_inited_%s = 0;" % u.prefix)
         for sname in self.struct_order:
             fields = self.struct_fields[sname]
             methods = self.struct_methods[sname]
@@ -2033,15 +2258,14 @@ class CodeGen:
                                % (sname, marr))
             self.tables.append(
                 'static const MndStructDef mnd_def_%s = {"%s", %d, mnd_fld_%s, %d, mnd_mtab_%s};'
-                % (sname, sname, len(fields), sname, len(methods), sname))
-        for sname, m in self.methods:
-            self.gen_fn(m, sname=sname)
-        for f in self.fns:
-            self.gen_fn(f)
-        for it in items:
-            if it[0] in ("def", "struct"):
-                continue
-            self.stmt(it)
+                % (sname, self.struct_display[sname], len(fields), sname,
+                   len(methods), sname))
+        for unit, sname, m in self.methods:
+            self.gen_fn(unit, m, sname=sname)
+        for unit, f in self.fns:
+            self.gen_fn(unit, f)
+        for u in prog.order:
+            self.gen_init(u)
         parts = [RUNTIME_C, ""]
         parts.append("/* ---- generated program ---- */")
         parts.extend(self.protos)
@@ -2057,6 +2281,48 @@ class CodeGen:
         parts.append("    return 0;")
         parts.append("}")
         return "\n".join(parts) + "\n"
+
+    def resolve_binds(self, unit):
+        for src, name, alias, line, col in unit.pending:
+            r = src.export(name)
+            if r is None:
+                raise mandela.CompileError(
+                    "cannot import name `%s` from module `%s`"
+                    % (name, src.dotted), line, col)
+            unit.binds[alias or name] = r
+            if r[0] == "struct":
+                unit.structmap[alias or name] = r[1]
+        nm = {}
+        for n in unit.fns:
+            nm[n] = "mnd_fn_" + unit.prefix + n
+        for n in unit.lets:
+            nm[n] = "g_" + unit.prefix + n
+        for bname, b in unit.binds.items():
+            nm[bname] = b
+        unit.namemap = nm
+
+    def gen_init(self, unit):
+        if unit.path is None:
+            return
+        self.globals = unit.namemap
+        self.structmap = unit.structmap
+        stmts = [it for it in unit.items
+                 if it[0] not in ("import", "from", "def", "struct")]
+        deps = [d for d in unit.import_seq if d.path is not None]
+        if unit.dotted == "":
+            for d in deps:
+                self.main.append("mnd_init_%s();" % d.prefix)
+            for it in stmts:
+                self.stmt(it)
+            return
+        self.bodies.append("static void mnd_init_%s(void) {" % unit.prefix)
+        self.bodies.append("    if (mnd_inited_%s) { return; }" % unit.prefix)
+        self.bodies.append("    mnd_inited_%s = 1;" % unit.prefix)
+        for d in deps:
+            self.bodies.append("    mnd_init_%s();" % d.prefix)
+        for it in stmts:
+            self.stmt(it, self.bodies)
+        self.bodies.append("}")
 
 
 def fail(msg, code=1):
@@ -2121,7 +2387,10 @@ def main():
         fail("error: %s\n  --> %s:%d:%d" % (e.msg, src, e.line, e.col))
     cg = CodeGen()
     try:
-        csource = cg.generate(ast[1])
+        prog = ModLoader(src).load_entry(src)
+        csource = cg.generate(prog)
+    except mandela.CompileError as e:
+        fail("error: %s\n  --> %s:%d:%d" % (e.msg, e.file, e.line, e.col))
     except mandela.Panic as e:
         fail("error: %s" % e.msg)
 

@@ -1,0 +1,11 @@
+import counter
+from counter import next_id
+
+print("main begin")
+print(next_id())
+print(next_id())
+print(counter.peek())
+let mut s = 0
+for i in range(0, 4):
+    s = s + next_id()
+print(s)

@@ -67,6 +67,33 @@ for d in tests/mod/*/; do
     fi
 done
 
+# native codegen for modules: every positive module test must build into a
+# native executable and print the same output as the interpreter
+if command -v "${CC:-cc}" >/dev/null 2>&1; then
+    for d in tests/mod/*/; do
+        [ -e "${d}main.mnd" ] && [ -e "${d}out" ] || continue
+        if grep -q '^warning:' "${d}out"; then continue; fi
+        bin="$(mktemp /tmp/mandela_modn.XXXXXX)"
+        if build_out="$("$ROOT/bin/mandela" build "${d}main.mnd" -o "$bin" 2>&1)"; then
+            if nat_out="$("$bin" 2>&1)" && [ "$nat_out" = "$(cat "${d}out")" ]; then
+                pass=$((pass + 1))
+            else
+                fail=$((fail + 1))
+                echo "FAIL mod native: $d"
+                echo "--- expected ---"
+                cat "${d}out"
+                echo "--- got ---"
+                printf '%s\n' "$nat_out"
+            fi
+        else
+            fail=$((fail + 1))
+            echo "FAIL mod native build: $d"
+            printf '%s\n' "$build_out"
+        fi
+        rm -f "$bin"
+    done
+fi
+
 # panic tests: valid programs that trap at runtime; both the interpreter and
 # the native binary must exit 101 with the same deterministic message
 for f in "$ROOT"/tests/panic/*.mnd; do
@@ -164,6 +191,35 @@ if command -v "$CC_BIN" >/dev/null 2>&1; then
     done
 else
     echo "note: no C compiler found, skipping native build tests"
+fi
+
+# self-build: the code generator must emit compilable C for the compiler's own
+# source, and the native compiler must produce the same diagnostics as the
+# bootstrap one on every negative test
+if command -v "${CC:-cc}" >/dev/null 2>&1; then
+    sbdir="$(mktemp -d /tmp/mandela_sb.XXXXXX)"
+    if python3 "$ROOT/bootstrap/codegen.py" "$ROOT/src/main.mnd" -o "$sbdir/main" --emit c \
+        && "${CC:-cc}" -O2 -o "$sbdir/compiler" "$sbdir/main.c" -lm; then
+        smismatch=0
+        for f in "$ROOT"/tests/neg/*.mnd; do
+            a="$("$ROOT/bin/mandela" check "$f" 2>&1)"
+            b="$("$sbdir/compiler" check "$f" 2>&1)"
+            if [ "$a" != "$b" ]; then
+                smismatch=$((smismatch + 1))
+                echo "FAIL selfbuild diagnostics: $f"
+                diff <(printf '%s\n' "$a") <(printf '%s\n' "$b") | head -10
+            fi
+        done
+        if [ "$smismatch" -eq 0 ]; then
+            pass=$((pass + 1))
+        else
+            fail=$((fail + 1))
+        fi
+    else
+        fail=$((fail + 1))
+        echo "FAIL selfbuild: cannot build the compiler from its own source"
+    fi
+    rm -rf "$sbdir"
 fi
 
 echo "passed: $pass, failed: $fail"
