@@ -69,6 +69,9 @@ def ck_valid_type(t: str) -> bool:
     if t == "int" or t == "f64" or t == "str" or t == "bool" or t == "nil" or t == "Arena":
         return true
     if ck_find_struct(t) != nil:
+        let ie = ck_lookup(t)
+        if ie != nil and ie[4] == "import":
+            ie[3] = ie[3] + 1
         return true
     if len(t) >= 7 and substr(t, 0, 5) == "list[" and substr(t, len(t) - 1, 1) == "]":
         return ck_valid_type(substr(t, 5, len(t) - 6))
@@ -91,6 +94,12 @@ def ck_nil_or_wild_ptr(expected: str, actual: str) -> bool:
     if not ck_is_ptr(expected):
         return false
     return actual == "nil" or actual == "ptr[_]"
+
+def ck_is_struct_name(t: str) -> bool:
+    return ck_find_struct(t) != nil
+
+def ck_nil_into(expected: str, actual: str) -> bool:
+    return actual == "nil" and ck_is_struct_name(expected)
 
 def ck_split_kv(s: str) -> list[str]:
     let mut depth = 0
@@ -463,16 +472,16 @@ def ck_unused_imports():
 
 def ck_check_items(items: list[str]):
     for it in items:
+        if it[0] == "import":
+            ck_do_import(it)
+        elif it[0] == "from":
+            ck_do_from(it)
+    for it in items:
         if it[0] == "struct":
             ck_collect_struct(it)
     for it in items:
         if it[0] == "def":
             ck_collect_fn(it)
-    for it in items:
-        if it[0] == "import":
-            ck_do_import(it)
-        elif it[0] == "from":
-            ck_do_from(it)
     for it in items:
         if it[0] == "struct":
             for m in ck_find_struct(it[1])[2]:
@@ -669,7 +678,7 @@ def ck_let(node: list[str]):
             t = ann
         elif t == "ptr[_]" and ck_is_ptr(ann):
             t = ann
-        elif t == "nil" and ck_is_ptr(ann):
+        elif t == "nil" and (ck_is_ptr(ann) or ck_is_struct_name(ann)):
             t = ann
         elif t != ann:
             ck_err("E0308", "mismatched types: expected `" + ann + "`, found `" + t + "`", node[5], node[6])
@@ -695,7 +704,7 @@ def ck_assign(node: list[str]):
         elif rt == "dict[_,_]":
             let lit = node[2]
             lit[len(lit) - 1] = e[1]
-        elif rt != e[1] and not ck_nil_or_wild_ptr(e[1], rt):
+        elif rt != e[1] and not ck_nil_or_wild_ptr(e[1], rt) and not ck_nil_into(e[1], rt):
             ck_err("E0308", "mismatched types: expected `" + e[1] + "`, found `" + rt + "`", target[2], target[3])
     elif target[0] == "field":
         ck_assign_field(node, target)
@@ -759,7 +768,7 @@ def ck_assign_field(node: list[str], target: list[str]):
     if rt == "list[_]":
         let lit = node[2]
         lit[len(lit) - 1] = ft
-    elif rt != ft and not ck_nil_or_wild_ptr(ft, rt):
+    elif rt != ft and not ck_nil_or_wild_ptr(ft, rt) and not ck_nil_into(ft, rt):
         ck_err("E0308", "mismatched types: expected `" + ft + "`, found `" + rt + "`", target[3], target[4])
 
 def ck_return(node: list[str]):
@@ -779,7 +788,7 @@ def ck_return(node: list[str]):
     elif t == "list[_]" or t == "dict[_,_]":
         let lit = node[1]
         lit[len(lit) - 1] = c_ret
-    elif t != c_ret and not ck_nil_or_wild_ptr(c_ret, t):
+    elif t != c_ret and not ck_nil_or_wild_ptr(c_ret, t) and not ck_nil_into(c_ret, t):
         ck_err("E0308", "mismatched types: expected `" + c_ret + "`, found `" + t + "`", node[2], node[3])
 
 def ck_for(node: list[str]):
@@ -938,7 +947,7 @@ def ck_bin(node: list[str]) -> str:
     let lt = ck_expr(node[2])
     let rt = ck_expr(node[3])
     if op == "==" or op == "!=":
-        if lt != rt and lt != "list[_]" and rt != "list[_]" and not (ck_is_ptr(lt) and rt == "nil") and not (lt == "nil" and ck_is_ptr(rt)):
+        if lt != rt and lt != "list[_]" and rt != "list[_]" and not (ck_is_ptr(lt) and rt == "nil") and not (lt == "nil" and ck_is_ptr(rt)) and not ck_nil_into(lt, rt) and not ck_nil_into(rt, lt):
             ck_err("E0308", "mismatched types: cannot compare `" + lt + "` with `" + rt + "`", node[4], node[5])
         return "bool"
     if op == "<" or op == "<=" or op == ">" or op == ">=":
@@ -997,7 +1006,7 @@ def ck_slit(node: list[str]) -> str:
             if rt == "list[_]":
                 let lit = f[1]
                 lit[len(lit) - 1] = ft
-            elif rt != ft and not ck_nil_or_wild_ptr(ft, rt):
+            elif rt != ft and not ck_nil_or_wild_ptr(ft, rt) and not ck_nil_into(ft, rt):
                 ck_err("E0308", "mismatched types: expected `" + ft + "`, found `" + rt + "`", f[2], f[3])
     let mut miss = []
     for sf in sd[1]:

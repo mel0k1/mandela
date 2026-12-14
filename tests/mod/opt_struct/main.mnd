@@ -1,0 +1,15 @@
+from tree import Tree, leaf
+
+def depth(t: Tree) -> int:
+    let mut d = 0
+    let mut cur = t
+    while cur.up != nil:
+        cur = cur.up
+        d = d + 1
+    return d
+
+let a = leaf("a")
+let b = Tree{tag: "b", up: a, kids: []}
+print(depth(a))
+print(depth(b))
+print(a.walk())

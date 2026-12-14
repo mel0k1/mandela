@@ -1,0 +1,12 @@
+struct Tree:
+    tag: str
+    up: Tree
+    kids: list[Tree]
+
+    def walk(self) -> str:
+        if self.up == nil:
+            return "root:" + self.tag
+        return self.up.walk() + "/" + self.tag
+
+def leaf(tag: str) -> Tree:
+    return Tree{tag: tag, up: nil, kids: []}
