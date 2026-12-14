@@ -1,0 +1,42 @@
+let ns = [5, 3, 8, 1, 4]
+print(map(ns, fn(x: int) -> int:
+    return x * x
+))
+print(filter(ns, fn(x: int) -> bool:
+    return x > 3
+))
+print(sort(ns))
+
+let words = ["груша", "apple", "ёж"]
+print(sort(words))
+print(sort(words)[1])
+
+let f64s = [2.5, 1.5, 0.5]
+print(sort(f64s))
+
+let names = ["Анна", "Борис", "Вера"]
+print(map(names, fn(w: str) -> str:
+    return w + "!"
+))
+print(filter(names, fn(w: str) -> bool:
+    return len(w) == 5
+))
+
+let factor = 10
+print(map(ns, fn(x: int) -> int:
+    return x * factor
+))
+
+def square(x: int) -> int:
+    return x * x
+
+print(map(ns, square))
+
+let doubled = map(filter(ns, fn(x: int) -> bool: return x > 2), fn(x: int) -> int: return x * 2)
+print(doubled)
+
+let empty: list[int] = []
+print(map(empty, fn(x: int) -> int: return x))
+print(sort(empty))
+print(len(map("мир".chars(), fn(c: str) -> str: return c + c)))
+print(map("мир".chars(), fn(c: str) -> str: return c + c))

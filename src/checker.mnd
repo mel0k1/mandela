@@ -27,7 +27,8 @@ def ck_builtins() -> list[str]:
             "push", "pop", "split", "substr", "read_file", "write_file",
             "file_exists", "dir_exists", "args", "fatal", "exit", "range",
             "alloc", "arena_new", "arena_alloc", "arena_free", "ptr_len",
-            "is_null", "abs", "sqrt", "floor", "ceil", "round", "pow"]
+            "is_null", "abs", "sqrt", "floor", "ceil", "round", "pow",
+            "map", "filter", "sort"]
 
 def ck_is_builtin(name: str) -> bool:
     for b in ck_builtins():
@@ -1692,6 +1693,48 @@ def ck_call(node: Node) -> str:
         ck_typed_arg(args[0], "f64")
         ck_typed_arg(args[1], "f64")
         return "f64"
+    if name == "map" or name == "filter":
+        ck_arity(2, n, pos)
+        let t = ck_expr(args[0])
+        if substr(t, 0, 5) != "list[":
+            ck_err("E0308", name + "() expects a `list` as its first argument, found `" + t + "`", pos[0], pos[1])
+            for a in args:
+                ck_expr(a)
+            return "int"
+        let elem = substr(t, 5, len(t) - 6)
+        let ft = ck_expr(args[1])
+        if not ck_is_fn(ft):
+            ck_err("E0308", name + "() expects a function as its second argument, found `" + ft + "`", args[1].line, args[1].col)
+            return "int"
+        let ps = ck_fn_params(ft)
+        let ret = ck_fn_ret(ft)
+        if len(ps) != 1:
+            ck_err("E0308", name + "() expects a `fn(" + elem + ") -> ...` with exactly one parameter, found `" + ft + "`", args[1].line, args[1].col)
+            return "int"
+        if elem != "_" and ps[0] != elem:
+            ck_err("E0308", "mismatched types: `" + name + "` expects `fn(" + elem + ") -> ...`, found `" + ft + "`", args[1].line, args[1].col)
+            return "int"
+        if name == "filter" and ret != "bool":
+            ck_err("E0308", "filter() expects a predicate of type `fn(" + elem + ") -> bool`, found `" + ft + "`", args[1].line, args[1].col)
+            return "int"
+        if name == "map":
+            return "list[" + ret + "]"
+        return t
+    if name == "sort":
+        ck_arity(1, n, pos)
+        let t = ck_expr(args[0])
+        if substr(t, 0, 5) != "list[":
+            ck_err("E0308", "sort() expects a `list`, found `" + t + "`", pos[0], pos[1])
+            return "int"
+        let elem = substr(t, 5, len(t) - 6)
+        let mut base = elem
+        let bi = ck_top_bracket(elem)
+        if bi > 0:
+            base = substr(elem, 0, bi)
+        if base != "int" and base != "f64" and base != "str":
+            ck_err("E0308", "sort() expects a list of `int`, `f64` or `str`, found a list of `" + elem + "`", pos[0], pos[1])
+            return "int"
+        return t
     if name == "chr":
         ck_arity(1, n, pos)
         let t = ck_expr(args[0])

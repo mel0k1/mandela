@@ -1004,8 +1004,40 @@ static int64_t mnd_require_index(MndValue v) {
     return v.u.i;
 }
 
-static MndValue mnd_str_char(MndStr *s, int64_t i) {
-    return mnd_ptr_v(MND_STR, mnd_str_new(s->data + i, 1));
+static int64_t mnd_utf8_seq(unsigned char c) {
+    if (c < 0x80) return 1;
+    if ((c & 0xE0) == 0xC0) return 2;
+    if ((c & 0xF0) == 0xE0) return 3;
+    if ((c & 0xF8) == 0xF0) return 4;
+    return 1;   /* stray continuation or invalid byte: its own char */
+}
+
+static int64_t mnd_str_clen(MndStr *s) {
+    int64_t n = 0;
+    int64_t i = 0;
+    while (i < s->len) {
+        i += mnd_utf8_seq((unsigned char)s->data[i]);
+        n++;
+    }
+    return n;
+}
+
+static int64_t mnd_str_coff(MndStr *s, int64_t k) {
+    int64_t i = 0;
+    int64_t ci = 0;
+    while (i < s->len && ci < k) {
+        i += mnd_utf8_seq((unsigned char)s->data[i]);
+        ci++;
+    }
+    return i;
+}
+
+static MndValue mnd_str_char(MndStr *s, int64_t k) {
+    int64_t off = mnd_str_coff(s, k);
+    if (off >= s->len) mnd_panic_index(mnd_str_clen(s), k);
+    int64_t n = mnd_utf8_seq((unsigned char)s->data[off]);
+    if (off + n > s->len) n = s->len - off;
+    return mnd_ptr_v(MND_STR, mnd_str_new(s->data + off, n));
 }
 
 static MndValue mnd_index_get(MndValue base, MndValue key) {
@@ -1028,7 +1060,8 @@ static MndValue mnd_index_get(MndValue base, MndValue key) {
     }
     if (base.tag == MND_NIL) mnd_panic("null pointer access");
     if (base.tag == MND_STR) {
-        if (i < 0 || i >= base.u.s->len) mnd_panic_index(base.u.s->len, i);
+        int64_t cl = mnd_str_clen(base.u.s);
+        if (i < 0 || i >= cl) mnd_panic_index(cl, i);
         return mnd_str_char(base.u.s, i);
     }
     if (base.tag == MND_LIST) {
@@ -1083,7 +1116,7 @@ static MndValue mnd_iter_view(MndValue v) {
 }
 
 static int64_t mnd_iter_len(MndValue v) {
-    if (v.tag == MND_STR) return v.u.s->len;
+    if (v.tag == MND_STR) return mnd_str_clen(v.u.s);
     if (v.tag == MND_LIST) return v.u.l->len;
     char msg[192];
     snprintf(msg, sizeof(msg), "expected a `list`, found `%s`", mnd_type_name(v));
@@ -1136,7 +1169,9 @@ static MndValue mnd_sm_trim(MndValue recv, int64_t n, const MndValue *args) {
 static int64_t mnd_str_find(MndStr *s, MndStr *sub) {
     if (sub->len > s->len) return -1;
     for (int64_t i = 0; i + sub->len <= s->len; i++) {
-        if (memcmp(s->data + i, sub->data, (size_t)sub->len) == 0) return i;
+        if (memcmp(s->data + i, sub->data, (size_t)sub->len) == 0) {
+            return mnd_str_clen(&(MndStr){i, s->data});
+        }
     }
     return -1;
 }
@@ -1250,9 +1285,12 @@ static MndValue mnd_sm_substr(MndValue recv, int64_t n, const MndValue *args) {
     int64_t ln = args[1].u.i;
     if (start < 0) start = 0;
     if (ln < 0) ln = 0;
-    if (start > s->len) return mnd_str_lit("", 0);
-    if (ln > s->len - start) ln = s->len - start;
-    return mnd_ptr_v(MND_STR, mnd_str_new(s->data + start, ln));
+    int64_t cl = mnd_str_clen(s);
+    if (start > cl) return mnd_str_lit("", 0);
+    if (ln > cl - start) ln = cl - start;
+    int64_t boff = mnd_str_coff(s, start);
+    int64_t bend = mnd_str_coff(s, start + ln);
+    return mnd_ptr_v(MND_STR, mnd_str_new(s->data + boff, bend - boff));
 }
 
 static MndValue mnd_sm_repeat(MndValue recv, int64_t n, const MndValue *args) {
@@ -1274,8 +1312,9 @@ static MndValue mnd_sm_repeat(MndValue recv, int64_t n, const MndValue *args) {
 static MndValue mnd_sm_chars(MndValue recv, int64_t n, const MndValue *args) {
     (void)n; (void)args;
     MndStr *s = recv.u.s;
-    MndValue out = mnd_list_lit(s->len, NULL);
-    for (int64_t i = 0; i < s->len; i++) out.u.l->items[i] = mnd_str_char(s, i);
+    int64_t cl = mnd_str_clen(s);
+    MndValue out = mnd_list_lit(cl, NULL);
+    for (int64_t i = 0; i < cl; i++) out.u.l->items[i] = mnd_str_char(s, i);
     return out;
 }
 
@@ -1511,7 +1550,7 @@ static MndValue mnd_bi_eprint(MndValue v) {
 }
 
 static MndValue mnd_bi_len(MndValue v) {
-    if (v.tag == MND_STR) return mnd_int_v(v.u.s->len);
+    if (v.tag == MND_STR) return mnd_int_v(mnd_str_clen(v.u.s));
     if (v.tag == MND_LIST) return mnd_int_v(v.u.l->len);
     if (v.tag == MND_DICT) return mnd_int_v(v.u.d->len);
     char msg[192];
@@ -1694,6 +1733,84 @@ static MndValue mnd_bi_ceil(MndValue v) {
 static MndValue mnd_bi_round(MndValue v) {
     double d = mnd_f64_arg(v, "round()");
     return mnd_f64_v(round(d));
+}
+
+static void mnd_list_add(MndValue *out, MndValue v) {
+    MndList *l = out->u.l;
+    if (l->len >= l->cap) {
+        int64_t nc = l->cap ? l->cap * 2 : 8;
+        MndValue *ni = mnd_alloc(sizeof(MndValue) * (size_t)nc);
+        for (int64_t k = 0; k < l->len; k++) ni[k] = l->items[k];
+        l->items = ni;
+        l->cap = nc;
+    }
+    l->items[l->len++] = v;
+}
+
+static MndValue mnd_bi_map(MndValue lst, MndValue f) {
+    if (lst.tag != MND_LIST)
+        mnd_panic("map() expects a `list` as its first argument");
+    MndValue out = mnd_list_lit(0, NULL);
+    for (int64_t i = 0; i < lst.u.l->len; i++) {
+        MndValue r = mnd_call_value(f, "map", 1, &lst.u.l->items[i]);
+        mnd_list_add(&out, r);
+    }
+    return out;
+}
+
+static MndValue mnd_bi_filter(MndValue lst, MndValue f) {
+    if (lst.tag != MND_LIST)
+        mnd_panic("filter() expects a `list` as its first argument");
+    MndValue out = mnd_list_lit(0, NULL);
+    for (int64_t i = 0; i < lst.u.l->len; i++) {
+        MndValue r = mnd_call_value(f, "filter", 1, &lst.u.l->items[i]);
+        if (r.tag != MND_BOOL) mnd_panic("filter() predicate must return `bool`");
+        if (r.u.b) mnd_list_add(&out, lst.u.l->items[i]);
+    }
+    return out;
+}
+
+static int mnd_sort_lt(MndValue a, MndValue b) {
+    if (a.tag == MND_INT && b.tag == MND_INT) return a.u.i < b.u.i;
+    if ((a.tag == MND_INT || a.tag == MND_FLOAT) &&
+        (b.tag == MND_INT || b.tag == MND_FLOAT)) {
+        double x = a.tag == MND_FLOAT ? a.u.f : (double)a.u.i;
+        double y = b.tag == MND_FLOAT ? b.u.f : (double)b.u.i;
+        return x < y;
+    }
+    if (a.tag == MND_STR && b.tag == MND_STR)
+        return mnd_str_cmp(a.u.s, b.u.s);
+    mnd_panic("sort() cannot order these values");
+    return 0;
+}
+
+static void mnd_msort(MndValue *a, MndValue *tmp, int64_t lo, int64_t hi) {
+    if (hi - lo <= 1) return;
+    int64_t mid = lo + (hi - lo) / 2;
+    mnd_msort(a, tmp, lo, mid);
+    mnd_msort(a, tmp, mid, hi);
+    int64_t i = lo;
+    int64_t j = mid;
+    int64_t k = lo;
+    while (i < mid && j < hi) {
+        if (mnd_sort_lt(a[j], a[i])) tmp[k++] = a[j++];
+        else tmp[k++] = a[i++];
+    }
+    while (i < mid) tmp[k++] = a[i++];
+    while (j < hi) tmp[k++] = a[j++];
+    for (k = lo; k < hi; k++) a[k] = tmp[k];
+}
+
+static MndValue mnd_bi_sort(MndValue lst) {
+    if (lst.tag != MND_LIST) mnd_panic("sort() expects a `list`");
+    int64_t n = lst.u.l->len;
+    MndValue out = mnd_list_lit(n, NULL);
+    for (int64_t i = 0; i < n; i++) out.u.l->items[i] = lst.u.l->items[i];
+    if (n > 1) {
+        MndValue *tmp = mnd_alloc(sizeof(MndValue) * (size_t)n);
+        mnd_msort(out.u.l->items, tmp, 0, n);
+    }
+    return out;
 }
 
 static MndValue mnd_bi_pow(MndValue a, MndValue b) {
@@ -2335,6 +2452,7 @@ class CodeGen:
             "alloc": "mnd_bi_alloc", "arena_new": "mnd_bi_arena_new",
             "arena_alloc": "mnd_bi_arena_alloc", "arena_free": "mnd_bi_arena_free",
             "ptr_len": "mnd_bi_ptr_len", "is_null": "mnd_bi_is_null",
+            "map": "mnd_bi_map", "filter": "mnd_bi_filter", "sort": "mnd_bi_sort",
             "abs": "mnd_bi_abs", "sqrt": "mnd_bi_sqrt", "floor": "mnd_bi_floor",
             "ceil": "mnd_bi_ceil", "round": "mnd_bi_round", "pow": "mnd_bi_pow",
         }

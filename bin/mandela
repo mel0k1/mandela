@@ -7,7 +7,7 @@ CODEGEN="$ROOT/bootstrap/codegen.py"
 ENTRY="$ROOT/src/main.mnd"
 
 usage() {
-    echo "Mandela v0.12"
+    echo "Mandela v1.0"
     echo "usage: mandela <run|check|build|lex|ast> <file.mnd> [args...]"
     echo "       mandela build <file.mnd> [-o out] [--emit c|asm|bin]"
     echo "       mandela build --backend native <file.mnd> [-o out] [--arch x86-64|arm64]"

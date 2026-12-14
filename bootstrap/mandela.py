@@ -1438,6 +1438,53 @@ def bi_split(args, ip):
     return s.split(sep)
 
 
+def bi_map(args, ip):
+    if len(args) != 2:
+        raise Panic("map() takes exactly 2 arguments but %d were given" % len(args))
+    lst, f = args
+    if not isinstance(lst, list):
+        raise Panic("map() expects a `list` as its first argument, found `%s`"
+                    % type_name(lst))
+    if not (isinstance(f, tuple) and len(f) == 3):
+        raise Panic("map() expects a function as its second argument, found `%s`"
+                    % type_name(f))
+    out = []
+    for item in lst:
+        out.append(ip.call_fn(f, None, [item], "map"))
+    return out
+
+
+def bi_filter(args, ip):
+    if len(args) != 2:
+        raise Panic("filter() takes exactly 2 arguments but %d were given" % len(args))
+    lst, f = args
+    if not isinstance(lst, list):
+        raise Panic("filter() expects a `list` as its first argument, found `%s`"
+                    % type_name(lst))
+    if not (isinstance(f, tuple) and len(f) == 3):
+        raise Panic("filter() expects a function as its second argument, found `%s`"
+                    % type_name(f))
+    out = []
+    for item in lst:
+        r = ip.call_fn(f, None, [item], "filter")
+        if not isinstance(r, bool):
+            raise Panic("filter() predicate must return `bool`, found `%s`"
+                        % type_name(r))
+        if r:
+            out.append(item)
+    return out
+
+
+def bi_sort(args, ip):
+    v = one_arg(args, "sort()")
+    if not isinstance(v, list):
+        raise Panic("sort() expects a `list`, found `%s`" % type_name(v))
+    for x in v:
+        if isinstance(x, list) or isinstance(x, MndDict):
+            raise Panic("sort() cannot order `%s` values" % type_name(x))
+    return sorted(v, key=lambda x: (x is False, x is True, x))
+
+
 def bi_substr(args, ip):
     if len(args) != 3:
         raise Panic("substr() takes exactly 3 arguments but %d were given" % len(args))
@@ -1803,6 +1850,7 @@ BUILTINS = {
     "arena_free": bi_arena_free, "ptr_len": bi_ptr_len, "is_null": bi_is_null,
     "abs": bi_abs, "sqrt": bi_sqrt, "floor": bi_floor, "ceil": bi_ceil,
     "round": bi_round, "pow": bi_pow,
+    "map": bi_map, "filter": bi_filter, "sort": bi_sort,
 }
 
 

@@ -1,0 +1,5 @@
+def apply2(xs: list[int], f: fn(int) -> int) -> list[int]:
+    return map(xs, f)
+
+def positives(xs: list[int]) -> list[int]:
+    return filter(xs, fn(x: int) -> bool: return x > 0)

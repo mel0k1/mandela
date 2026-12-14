@@ -9,8 +9,8 @@
 [English](README_EN.md) | Русский
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v0.12%20match%2Fenum-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-183%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v1.0%20unicode%2Fcollections-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-199%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -263,7 +263,7 @@ error[E0061]: this function takes 2 arguments but 1 arguments were supplied
 ./bin/mandela ast file.mnd              # дамп AST в s-выражениях (отладка)
 ```
 
-## Возможности v0.12
+## Возможности v1.0
 
 - Модули и пакеты: `import`, `import ... as`, `from ... import ...`;
   модуль это файл `.mnd`, пакет это каталог с `__init__.mnd` или без него
@@ -281,6 +281,11 @@ error[E0061]: this function takes 2 arguments but 1 arguments were supplied
 - Сопоставление с образцом (v0.12): enum с вариантами-конструкторами
   (`Shape.circle(r: f64)`), `match` с литеральными, вариантными, связывающими
   и wildcard-образцами, статическая проверка исчерпываемости (`E0004`)
+- Юникод-строки (v1.0): посимвольные `len`, индексация, `substr`, `find`,
+  `chars` и итерация в нативном рантайме (`"привет"[0] == "п"`,
+  `len("🌍") == 1`)
+- Коллекции (v1.0): `map`, `filter` и `sort` принимают лямбды, замыкания
+  и именованные функции; стабильная сортировка int/f64/str
 - Числа с плавающей точкой `f64` (IEEE 754): литералы `2.5`, `1.5e-3`,
   арифметика без паник (`inf`/`nan`), кратчайший round-trip вывод,
   математика `abs sqrt floor ceil round pow`, явные конверсии `f64()`/`int()`
@@ -326,7 +331,7 @@ error[E0061]: this function takes 2 arguments but 1 arguments were supplied
 ## Разработка
 
 ```bash
-make test        # 183 теста: позитивные, негативные, паники, модули, дженерики, функции первого класса, enum и match, паритет нативной сборки и самосборка компилятора
+make test        # 199 тестов: позитивные, негативные, паники, модули, дженерики, функции первого класса, enum и match, юникод и коллекции, паритет нативной сборки и самосборка компилятора
 ```
 
 Каждый позитивный тест прогоняется дважды: интерпретатором и в скомпилированном
@@ -342,7 +347,7 @@ bootstrap/mandela.py бутстрап-движок (интерпретатор +
 bootstrap/codegen.py бэкенд кодогенерации
 bootstrap/native.py  прямой бэкенд машинного кода (x86-64/ARM64)
 src/*.mnd            компилятор Mandela (модули: err ast lexer parser checker main)
-spec/SPEC.md         спецификация языка v0.12
+spec/SPEC.md         спецификация языка v1.0
 examples/            примеры программ
 tests/               тесты (позитивные, негативные, паники, модули, нативные)
 ```

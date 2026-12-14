@@ -9,8 +9,8 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v0.12%20match%2Fenum-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-183%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v1.0%20unicode%2Fcollections-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-199%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -265,7 +265,7 @@ distribution together with the release toolchain (see the roadmap).
 ./bin/mandela ast file.mnd              # AST dump as s-expressions (debug)
 ```
 
-## v0.12 features
+## v1.0 features
 
 - Modules and packages: `import`, `import ... as`, `from ... import ...`;
   a module is a `.mnd` file, a package is a directory with or without
@@ -284,6 +284,11 @@ distribution together with the release toolchain (see the roadmap).
 - Pattern matching (v0.12): enums with constructor variants
   (`Shape.circle(r: f64)`), `match` with literal, variant, binding and
   wildcard patterns, static exhaustiveness checking (`E0004`)
+- Unicode strings (v1.0): per-character `len`, indexing, `substr`, `find`,
+  `chars` and iteration in the native runtime (`"привет"[0] == "п"`,
+  `len("🌍") == 1`)
+- Collections (v1.0): `map`, `filter` and `sort` over function values —
+  lambdas, closures and named functions; stable sort for int/f64/str
 - Floating point `f64` (IEEE 754): literals `2.5`, `1.5e-3`, panic-free
   arithmetic (`inf`/`nan`), shortest round-trip printing, math built-ins
   `abs sqrt floor ceil round pow`, explicit `f64()`/`int()` conversions
@@ -329,7 +334,7 @@ distribution together with the release toolchain (see the roadmap).
 ## Development
 
 ```bash
-make test        # 183 tests: positive, negative, panic, modules, generics, first-class functions, enums and match, native-build parity and compiler self-build
+make test        # 199 tests: positive, negative, panic, modules, generics, first-class functions, enums and match, unicode and collections, native-build parity and compiler self-build
 ```
 
 Every positive test runs twice: on the interpreter and compiled — the output
@@ -344,7 +349,7 @@ bootstrap/mandela.py bootstrap engine (interpreter + module loader)
 bootstrap/codegen.py code generation backend
 bootstrap/native.py  direct machine-code backend (x86-64/ARM64)
 src/*.mnd            the Mandela compiler (modules: err ast lexer parser checker main)
-spec/SPEC.md         language specification v0.12
+spec/SPEC.md         language specification v1.0
 examples/            example programs
 tests/               positive, negative, panic, module and native tests
 ```

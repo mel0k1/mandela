@@ -1,0 +1,6 @@
+from utils import apply2, positives
+
+print(apply2([1, 2, 3], fn(x: int) -> int: return x + 1))
+print(positives([-2, 5, 0, 7]))
+let step = 100
+print(apply2([1, 2], fn(x: int) -> int: return x * step))

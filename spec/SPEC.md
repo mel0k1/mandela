@@ -1,4 +1,4 @@
-# The Mandela Language Specification — v0.12.0
+# The Mandela Language Specification — v1.0.0
 
 Status: draft, implemented by the compiler in `src/` and the code
 generator in `bootstrap/codegen.py`.
@@ -393,14 +393,66 @@ String values have built-in methods:
 | `s.contains(sub)` | str -> bool | |
 | `s.starts_with(p)` / `s.ends_with(p)` | str -> bool | |
 | `s.replace(old, new)` | str, str -> str | Empty `old` panics. |
-| `s.find(sub)` | str -> int | First index or `-1`. |
-| `s.substr(start, len)` | int, int -> str | Offsets are clamped. |
+| `s.find(sub)` | str -> int | First character index or `-1`. |
+| `s.substr(start, len)` | int, int -> str | Character offsets, clamped. |
 | `s.repeat(n)` | int -> str | `n <= 0` yields an empty string. |
-| `s.chars()` | -> list[str] | One-character strings. |
+| `s.chars()` | -> list[str] | One-character strings per code point. |
 
 Wrong argument types are `E0308`, wrong arity is `E0061`. The standalone
 `split(s, sep)` and `substr(s, start, len)` built-ins remain and behave
 identically.
+
+### 8.1 Unicode strings
+
+Strings are byte sequences holding UTF-8, and all character addressing is in
+Unicode code points, both in the interpreter and in the native runtime:
+
+```text
+let s = "привет"
+print(len(s))          # 6 characters, not 12 bytes
+print(s[0])            # п
+print(substr(s, 3, 3)) # вет
+print(s.find("ив"))    # 2
+for c in s:            # iterates code points: п р и в е т
+    print(c)
+print(s.chars()[2])    # и
+```
+
+- `len`, indexing, `substr`, `find` and `chars` count and address code
+  points; `for c in s` yields one-character strings per code point. An out
+  of range index panics with the character count.
+- `chr` encodes a code point to UTF-8 and `ord` decodes the first code
+  point; `"🌍"[0]` is the full emoji, `len("🌍")` is 1.
+- Concatenation, `==`, `<`, `split`, `replace`, `contains`, `starts_with`
+  and `ends_with` work on bytes, which for valid UTF-8 matches code point
+  semantics: byte order equals code point order, and a byte pattern cannot
+  match inside a multi-byte character.
+- `upper`, `lower` and `trim` fold and strip ASCII only; case mapping of
+  non-ASCII text is not part of v1.0.
+- The direct machine-code backend keeps byte semantics and rejects
+  `map`/`filter`/`sort`; `mandela build` is the supported native path.
+
+### 8.2 map, filter and sort
+
+```text
+let ns = [5, 3, 8]
+print(map(ns, fn(x: int) -> int: return x * 2))       # [10, 6, 16]
+print(filter(ns, fn(x: int) -> bool: return x > 3))   # [5, 8]
+print(sort(ns))                                        # [3, 5, 8]
+```
+
+- `map(lst, f)` returns a new list of `f` applied to each element; the
+  result element type is the return type of `f`.
+- `filter(lst, pred)` returns a new list of the elements for which `pred`
+  returns `true`; the predicate must have return type `bool`.
+- `sort(lst)` returns a new list ordered ascending; elements must be
+  `int`, `f64` or `str` (`E0308` otherwise). The order is stable, ties keep
+  their original order; strings compare by code point.
+- The function argument is any `fn` value: a lambda, a closure capturing
+  locals by value, or a named function reference. Wrong element types,
+  arities or return types are `E0308`.
+- All three work on any list, including empty lists and lists of enums or
+  structs (for `map`/`filter`).
 
 ## 9. Pointers, arenas and `unsafe`
 
@@ -409,7 +461,7 @@ region-based allocation: pointers are carved out of arenas and released
 together with the arena they came from. All pointer operations are checked at
 runtime — there is no undefined behaviour in v0.5.
 
-### 8.1 Allocation
+### 9.1 Allocation
 
 | Function | Signature | Notes |
 | --- | --- | --- |
@@ -424,7 +476,7 @@ runtime — there is no undefined behaviour in v0.5.
 itself. A negative length panics; `alloc(4, nil)` needs the target type to be
 known (`E0282` otherwise).
 
-### 8.2 Operations
+### 9.2 Operations
 
 ```text
 let p: ptr[int] = alloc(4, 0)   # four zero slots
@@ -445,7 +497,7 @@ let r = q - 1                   # views share the allocation
 - Pointers nest (`ptr[ptr[int]]`) and compose with lists, dicts and structs
   (`list[ptr[Node]]`, a `next: ptr[Node]` field for linked structures).
 
-### 8.3 `unsafe`
+### 9.3 `unsafe`
 
 Operations that read or write memory manually must sit inside an `unsafe`
 block:
@@ -612,6 +664,9 @@ Fixed notation holds for magnitudes below `1e16`, scientific notation from
 | `fatal(msg)` | str -> never | Prints `msg` to stderr, exit code 1. |
 | `exit(code)` | int -> never | Terminates with `code`. |
 | `abs(x)` | int -> int, f64 -> f64 | Absolute value. |
+| `map(l, f)` | list[T], fn(T) -> U -> list[U] | New list of transformed elements. |
+| `filter(l, p)` | list[T], fn(T) -> bool -> list[T] | New list of matching elements. |
+| `sort(l)` | list[int/f64/str] -> same | Stable ascending order, new list. |
 | `sqrt(x)` | f64 -> f64 | `sqrt` of a negative is `nan`. |
 | `floor(x)` / `ceil(x)` | f64 -> f64 | |
 | `round(x)` | f64 -> f64 | Half away from zero. |

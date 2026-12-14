@@ -537,6 +537,9 @@ class Lowering:
         args = n[2]
         ln = n[-1] if isinstance(n[-1], int) else 0
 
+        if name in ("map", "filter", "sort"):
+            raise NativeError("native backend: `%s()` is not supported yet; "
+                              "use the C backend (`mandela build`)" % name, ln)
         if name in ("print", "eprint"):
             if len(args) != 1:
                 raise NativeError("%s() takes exactly 1 argument" % name, ln)

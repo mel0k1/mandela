@@ -1,0 +1,24 @@
+let s = "привет"
+print(len(s))
+print(s[0])
+print(s[5])
+print(substr(s, 3, 3))
+print(s.find("ив"))
+for c in s:
+    print(c)
+let cs = s.chars()
+print(len(cs))
+print(cs[2])
+let mut acc = ""
+for c in "мир":
+    acc = acc + c + "-"
+print(acc)
+print("мир" + " и " + "труд")
+print("привет" == "привет")
+print("Я" < "б")
+print(len("🌍🌍"))
+print("🌍"[0])
+print(ord("ф"))
+print(chr(1092))
+print(substr("мир труд", 4, 4))
+print("привет, мир".find("мир"))
