@@ -1,0 +1,70 @@
+def parse_code(s: str) -> Result[int, str]:
+    if s == "green":
+        return Ok(1)
+    if s == "yellow":
+        return Ok(2)
+    return Err("unknown code: " + s)
+
+def scale(r: Result[int, str], k: int) -> Result[int, str]:
+    let v = parse_code("green")?
+    let w = r?
+    return Ok((v + w) * k)
+
+match scale(Ok(3), 10):
+    case Ok(v):
+        print("ok " + str(v))
+    case Err(e):
+        print("err " + e)
+match scale(Err("boom"), 10):
+    case Ok(v):
+        print("ok " + str(v))
+    case Err(e):
+        print("err " + e)
+match parse_code("red"):
+    case Result.Ok(v):
+        print("dotted " + str(v))
+    case Err(e):
+        print("bare " + e)
+    case _:
+        print("never")
+
+let cache: list[Result[int, str]] = [Ok(4), Err("skip"), Ok(6)]
+
+def keep_ok(r: Result[int, str]) -> bool:
+    let mut keep = false
+    match r:
+        case Ok(_):
+            keep = true
+        case Err(_):
+            keep = false
+    return keep
+
+def label(r: Result[int, str]) -> str:
+    let mut out = ""
+    match r:
+        case Ok(v):
+            out = "v" + str(v)
+        case Err(e):
+            out = "e:" + e
+    return out
+
+let goods = filter(cache, keep_ok)
+print(len(goods))
+print(map(cache, label))
+
+let a = Ok(5)
+let b = Ok(5)
+let c = Err("x")
+print(a == b)
+print(a == c)
+print(a)
+print(c)
+
+let mut acc = 0
+for r in cache:
+    match r:
+        case Ok(v):
+            acc = acc + v
+        case Err(_):
+            acc = acc - 1
+print(acc)

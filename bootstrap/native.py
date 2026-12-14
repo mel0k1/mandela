@@ -328,6 +328,10 @@ class Lowering:
 
     def gen_expr(self, n):
         tag = n[0]
+        if tag == "question":
+            raise NativeError("native backend: `?` is not supported yet; "
+                              "use the C backend (`mandela build`)",
+                              n[-1] if isinstance(n[-1], int) else 0)
         if tag == "num":
             v = n[1]
             if v > (1 << 63) - 1:
@@ -537,6 +541,9 @@ class Lowering:
         args = n[2]
         ln = n[-1] if isinstance(n[-1], int) else 0
 
+        if name in ("Ok", "Err"):
+            raise NativeError("native backend: `Result` is not supported yet; "
+                              "use the C backend (`mandela build`)", ln)
         if name in ("map", "filter", "sort"):
             raise NativeError("native backend: `%s()` is not supported yet; "
                               "use the C backend (`mandela build`)" % name, ln)

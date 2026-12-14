@@ -1,0 +1,10 @@
+ok 40
+err boom
+bare unknown code: red
+2
+["v4", "e:skip", "v6"]
+true
+false
+Result.Ok(5)
+Result.Err("x")
+9

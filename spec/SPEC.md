@@ -1,4 +1,4 @@
-# The Mandela Language Specification — v1.0.0
+# The Mandela Language Specification — v1.1.0
 
 Status: draft, implemented by the compiler in `src/` and the code
 generator in `bootstrap/codegen.py`.
@@ -664,6 +664,8 @@ Fixed notation holds for magnitudes below `1e16`, scientific notation from
 | `fatal(msg)` | str -> never | Prints `msg` to stderr, exit code 1. |
 | `exit(code)` | int -> never | Terminates with `code`. |
 | `abs(x)` | int -> int, f64 -> f64 | Absolute value. |
+| `Ok(v)` | T -> Result[T, E] | Success constructor; see §14. |
+| `Err(e)` | E -> Result[T, E] | Failure constructor; see §14. |
 | `map(l, f)` | list[T], fn(T) -> U -> list[U] | New list of transformed elements. |
 | `filter(l, p)` | list[T], fn(T) -> bool -> list[T] | New list of matching elements. |
 | `sort(l)` | list[int/f64/str] -> same | Stable ascending order, new list. |
@@ -694,7 +696,50 @@ Point { x: 1, y: 2 }
 <arena>
 ```
 
-## 14. Panics
+## 14. Error handling: `Result` and `?`
+
+User code that can fail returns the built-in generic enum
+`Result[T, E]`: `Ok(value)` on success, `Err(error)` on failure. `T` and
+`E` are inferred from context; a bare `Ok(3)` in an annotated context
+becomes `Result[int, _]` and unifies with whatever the context expects.
+
+```text
+def parse_port(s: str) -> Result[int, str]:
+    if len(s) == 4:
+        return Ok(8080)
+    return Err("bad port: " + s)
+
+def first_open_port(ports: list[str]) -> Result[int, str]:
+    for p in ports:
+        let v = parse_port(p)?    # early-returns Err from this function
+        return Ok(v)
+    return Err("none open")
+
+match first_open_port(["x", "8080"]):
+    case Ok(port):
+        print("port " + str(port))
+    case Err(e):
+        print("err " + e)
+```
+
+- `expr?` requires `expr` to be a `Result[T, E]` and the enclosing
+  function to return `Result[_, E]`; the result of `?` is `T`. If the
+  operand is `Err(e)`, `e` is returned from the enclosing function
+  immediately, so `?` composes into propagation chains.
+- `?` works in plain functions, methods, lambdas and closures; inside a
+  lambda it returns from the lambda itself, not the outer function.
+- `Ok` and `Err` are constructors: `Ok(x)` takes one payload, `Err(e)`
+  takes one payload. They cannot be redeclared, and neither can the name
+  `Result`.
+- `match` handles `Result` like any enum, with bare (`case Ok(v)`) or
+  dotted (`case Result.Err(e)`) patterns; exhaustiveness checks cover both
+  variants. Values print as `Result.Ok(5)` and `Result.Err("x")` and
+  compare with `==`.
+- Panics are unchanged: out-of-bounds indexes, failed `int()` parses,
+  arity violations and the like abort the process (§15). `Result` is for
+  recoverable, user-level failures; panics stay for contract violations.
+
+## 15. Panics
 
 Runtime contract violations abort the process with exit code `101` and a
 message on stderr:
@@ -710,7 +755,7 @@ panic: no key `x` in dict
 panic: method `bump` takes 1 argument(s) but 2 were given
 ```
 
-## 15. The strict compiler
+## 16. The strict compiler
 
 `mandela check` performs full static checking and reports every error in one
 pass — error code, file, line, column and a caret under the offending token —
@@ -759,7 +804,7 @@ error: expected `(`, found identifier `x`
   |         ^
 ```
 
-## 16. The toolchain and code generation
+## 17. The toolchain and code generation
 
 `mandela build program.mnd` produces a native executable:
 

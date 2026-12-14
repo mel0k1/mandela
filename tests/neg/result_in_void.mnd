@@ -1,0 +1,3 @@
+def f(x: int) -> int:
+    let v = Ok(x)?
+    return v

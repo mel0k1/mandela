@@ -1975,6 +1975,7 @@ class CodeGen:
         self.fn_arity = {}
         self.enums = []
         self.enummap = {}
+        self.enummap["Result"] = ("mnd_def_Result", ["Ok", "Err"], [1, 1])
         self.struct_fields = {}
         self.struct_methods = {}
         self.struct_display = {}
@@ -2326,6 +2327,11 @@ class CodeGen:
                 narr = "NULL"
             return "({ %s mnd_struct_lit(&mnd_def_%s, %d, %s, %s); })" % (
                 pre, self.structmap.get(node[1], node[1]), len(es), narr, arr)
+        if tag == "question":
+            tmp = self.newtmp()
+            return ("({ MndValue %s = %s; if (%s.u.st->fields[0].u.i == 1) "
+                    "{ return %s; } %s.u.st->fields[1]; })"
+                    % (tmp, self.expr(node[1]), tmp, tmp, tmp))
         if tag == "fnexpr":
             return self.gen_fnexpr(node)
         if tag == "field":
@@ -2437,6 +2443,15 @@ class CodeGen:
             es = [self.expr(a) for a in node[2]]
             return self.value_call(ct, "<expr>", es)
         name = fnode[1]
+        if name in ("Ok", "Err"):
+            if len(node[2]) != 1:
+                fail("error: constructor `Result.%s` takes 1 argument but %d "
+                     "were given" % (name, len(node[2])))
+            es = [self.expr(a) for a in node[2]]
+            pre, na = self.temps(es)
+            tag = 0 if name == "Ok" else 1
+            return ("({ %s mnd_enum_lit(&mnd_def_Result, %d, 1, "
+                    "(const MndValue[]){%s}); })" % (pre, tag, na[0]))
         es = [self.expr(a) for a in node[2]]
         builtins = {
             "print": "mnd_bi_print", "eprint": "mnd_bi_eprint", "len": "mnd_bi_len",
@@ -2605,7 +2620,12 @@ class CodeGen:
         if kind == "lit":
             return "mnd_eq(%s, %s)" % (acc, self.expr(pat[2]))
         if kind == "variant":
-            defname, vnames, arities = self.enummap[pat[2]]
+            em = pat[2]
+            if em == "":
+                cands = [k for k, v in self.enummap.items()
+                         if pat[3] in v[1]]
+                em = cands[0] if len(cands) == 1 else "Result"
+            defname, vnames, arities = self.enummap[em]
             tag = vnames.index(pat[3])
             cond = ("(%s.tag == MND_STRUCT && %s.u.st->def == &%s && "
                     "%s.u.st->fields[0].u.i == %d)") % (acc, acc, defname, acc, tag)
@@ -2693,6 +2713,8 @@ class CodeGen:
             self.need_expr(e[3], bound, out)
         elif t == "un":
             self.need_expr(e[2], bound, out)
+        elif t == "question":
+            self.need_expr(e[1], bound, out)
         elif t == "call":
             self.need_expr(e[1], bound, out)
             for a in e[2]:
@@ -2809,6 +2831,8 @@ class CodeGen:
                 'static const MndStructDef mnd_def_%s = {"%s", %d, mnd_fld_%s, %d, mnd_mtab_%s, 0, NULL, NULL, 0};'
                 % (sname, self.struct_display[sname], len(fields), sname,
                    len(methods), sname))
+        self.enums.append((None, ["enum", "Result", []], "mnd_def_Result",
+                           ["Ok", "Err"], [1, 1], 1, ["tag", "p0"]))
         for unit, it, defname, vnames, arities, maxar, fnames in self.enums:
             farr = ", ".join(c_str(f)[0] for f in fnames) or '""'
             varr = ", ".join(c_str(v)[0] for v in vnames) or '""'

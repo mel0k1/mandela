@@ -28,7 +28,7 @@ def ck_builtins() -> list[str]:
             "file_exists", "dir_exists", "args", "fatal", "exit", "range",
             "alloc", "arena_new", "arena_alloc", "arena_free", "ptr_len",
             "is_null", "abs", "sqrt", "floor", "ceil", "round", "pow",
-            "map", "filter", "sort"]
+            "map", "filter", "sort", "Ok", "Err", "Result"]
 
 def ck_is_builtin(name: str) -> bool:
     for b in ck_builtins():
@@ -164,6 +164,12 @@ def ck_valid_type(t: str) -> bool:
         if ci < 0:
             return false
         return ck_valid_type(substr(inner, 0, ci)) and ck_valid_type(substr(inner, ci + 1, len(inner) - ci - 1))
+    if len(t) >= 8 and substr(t, 0, 7) == "Result[" and substr(t, len(t) - 1, 1) == "]":
+        let inner = substr(t, 7, len(t) - 8)
+        let ci = ck_comma_at(inner)
+        if ci < 0:
+            return false
+        return ck_res_arg_ok(substr(inner, 0, ci)) and ck_res_arg_ok(substr(inner, ci + 1, len(inner) - ci - 1))
     if ck_is_ptr(t):
         return ck_valid_type(ck_ptr_elem(t))
     let bi = ck_top_bracket(t)
@@ -332,7 +338,7 @@ def ck_check_fnval(ft: str, args: list[Node], pos: list[int]) -> str:
     let mut i = 0
     while i < len(args) and i < len(ptypes):
         let at = ck_expr(args[i])
-        if at != ptypes[i] and at != "list[_]" and not ck_nil_or_wild_ptr(ptypes[i], at) and not ck_nil_into(ptypes[i], at):
+        if at != ptypes[i] and at != "list[_]" and not ck_result_wild(ptypes[i], at) and not ck_nil_or_wild_ptr(ptypes[i], at) and not ck_nil_into(ptypes[i], at):
             let apos = args[i]
             ck_err("E0308", "mismatched types: expected `" + ptypes[i] + "`, found `" + at + "`", apos.line, apos.col)
         i = i + 1
@@ -397,6 +403,70 @@ def ck_comma_at(s: str) -> int:
             return i
         i = i + 1
     return -1
+
+def ck_is_result(t: str) -> bool:
+    if len(t) < 8 or substr(t, 0, 7) != "Result[" or substr(t, len(t) - 1, 1) != "]":
+        return false
+    return ck_comma_at(substr(t, 7, len(t) - 8)) >= 0
+
+def ck_result_a(t: str) -> str:
+    let inner = substr(t, 7, len(t) - 8)
+    let ci = ck_comma_at(inner)
+    let raw = substr(inner, 0, ci)
+    return raw.trim()
+
+def ck_result_b(t: str) -> str:
+    let inner = substr(t, 7, len(t) - 8)
+    let ci = ck_comma_at(inner)
+    let raw = substr(inner, ci + 1, len(inner) - ci - 1)
+    return raw.trim()
+
+def ck_res_arg_ok(t: str) -> bool:
+    if t == "_":
+        return true
+    return ck_valid_type(t)
+
+def ck_result_wild(et: str, rt: str) -> bool:
+    if not ck_is_result(et) or not ck_is_result(rt):
+        return false
+    let a1 = ck_result_a(et)
+    let b1 = ck_result_b(et)
+    let a2 = ck_result_a(rt)
+    let b2 = ck_result_b(rt)
+    let mut aok = a1 == a2
+    if a1 == "_" or a2 == "_":
+        aok = true
+    let mut bok = b1 == b2
+    if b1 == "_" or b2 == "_":
+        bok = true
+    return aok and bok
+
+def ck_result_join(a: str, b: str) -> str:
+    if a == b:
+        return a
+    if not ck_is_result(a) or not ck_is_result(b):
+        return ""
+    if not ck_result_wild(a, b):
+        return ""
+    let mut aa = ck_result_a(a)
+    if aa == "_":
+        aa = ck_result_a(b)
+    let mut bb = ck_result_b(a)
+    if bb == "_":
+        bb = ck_result_b(b)
+    return "Result[" + aa + "," + bb + "]"
+
+def ck_result_pat(pat: Node, t: str) -> list[Pair]:
+    pat.x.s1 = "Result"
+    let mut pay = ck_result_a(t)
+    if pat.s2 == "Err":
+        pay = ck_result_b(t)
+    if len(pat.xs) > 1:
+        ck_err("E0061", "variant `Result." + pat.s2 + "` takes 1 argument but " + str(len(pat.xs)) + " pattern(s) were given", pat.line, pat.col)
+        return []
+    if len(pat.xs) == 1:
+        return ck_check_pat(pat.xs[0], pay)
+    return []
 
 def ck_dict_kv(t: str) -> list[str]:
     let inner = substr(t, 5, len(t) - 6)
@@ -527,7 +597,7 @@ def ck_check_sig(f: FnSig, args: list[Node], tas: list[str], pos: list[int]) -> 
     let mut i = 0
     while i < len(args) and i < len(ptypes):
         let at = ck_expr(args[i])
-        if at != ptypes[i] and at != "list[_]" and not ck_nil_or_wild_ptr(ptypes[i], at) and not ck_nil_into(ptypes[i], at):
+        if at != ptypes[i] and at != "list[_]" and not ck_result_wild(ptypes[i], at) and not ck_nil_or_wild_ptr(ptypes[i], at) and not ck_nil_into(ptypes[i], at):
             let apos = args[i]
             ck_err("E0308", "mismatched types: expected `" + ptypes[i] + "`, found `" + at + "`", apos.line, apos.col)
         i = i + 1
@@ -970,6 +1040,15 @@ def ck_method(sname: str, m: MethSig):
     c_fn = false
     c_tps = []
 
+def ck_enum_by_variant(vname: str) -> EnumDef:
+    let mut found: EnumDef = nil
+    for e in c_enums:
+        if ck_enum_var(e, vname) != nil:
+            if found != nil:
+                return nil
+            found = e
+    return found
+
 def ck_check_pat(pat: Node, t: str) -> list[Pair]:
     if pat.s1 == "lit":
         let lt = ck_expr(pat.x)
@@ -980,7 +1059,25 @@ def ck_check_pat(pat: Node, t: str) -> list[Pair]:
         return [mk_pair(pat.s2, t, false, pat.line, pat.col)]
     if pat.s1 == "wild":
         return []
-    let ename = pat.x.s1
+    let mut ename = pat.x.s1
+    if ename == "":
+        let bed = ck_enum_by_variant(pat.s2)
+        if bed != nil and bed.name == t:
+            pat.x.s1 = bed.name
+            ename = bed.name
+        elif ck_is_result(t) and (pat.s2 == "Ok" or pat.s2 == "Err"):
+            return ck_result_pat(pat, t)
+        else:
+            ck_err("E0412", "cannot find variant `" + pat.s2 + "` in this scope", pat.line, pat.col)
+            return []
+    if ename == "Result" and ck_find_enum("Result") == nil:
+        if not ck_is_result(t):
+            ck_err("E0308", "mismatched types in pattern: expected `" + t + "`, found variant of `Result`", pat.line, pat.col)
+            return []
+        if pat.s2 != "Ok" and pat.s2 != "Err":
+            ck_err("E0433", "could not find `" + pat.s2 + "` in enum `Result`", pat.line, pat.col)
+            return []
+        return ck_result_pat(pat, t)
     let ed = ck_find_enum(ename)
     if ed == nil:
         ck_err("E0412", "cannot find enum `" + ename + "` in this scope", pat.line, pat.col)
@@ -1008,10 +1105,17 @@ def ck_match(node: Node):
     let ed_subj = ck_find_enum(st)
     let mut covered: list[int] = []
     let mut has_catch = false
+    let mut res_ok = false
+    let mut res_err = false
     for c in node.xs:
         let binds = ck_check_pat(c.x, st)
         if c.x.s1 == "wild" or c.x.s1 == "bind":
             has_catch = true
+        elif c.x.s1 == "variant" and ed_subj == nil and c.x.x.s1 == "Result":
+            if c.x.s2 == "Ok":
+                res_ok = true
+            elif c.x.s2 == "Err":
+                res_err = true
         elif c.x.s1 == "variant" and ed_subj != nil:
             let vi = ck_enum_var_index(ed_subj, c.x.s2)
             if vi >= 0 and not ck_in_list_int(covered, vi):
@@ -1023,7 +1127,20 @@ def ck_match(node: Node):
             ck_stmt(s)
         pop(c_scopes)
     if not has_catch:
-        if ed_subj != nil:
+        if ed_subj == nil and ck_is_result(st):
+            if not (res_ok and res_err):
+                let mut msg = "non-exhaustive match: missing "
+                let mut j = 0
+                if not res_ok:
+                    msg = msg + "`Ok`"
+                    j = j + 1
+                if not res_err:
+                    if j > 0:
+                        msg = msg + ", "
+                    msg = msg + "`Err`"
+                    j = j + 1
+                ck_err("E0004", msg + " (or add a `case _:` branch)", node.line, node.col)
+        elif ed_subj != nil:
             let mut missing: list[str] = []
             let mut i = 0
             for v in ed_subj.variants:
@@ -1103,7 +1220,7 @@ def ck_let(node: Node):
     if ann != "":
         if not ck_valid_type(ann):
             ck_bad_type(ann, node.line, node.col)
-        if t == "list[_]" or t == "dict[_,_]":
+        if t == "list[_]" or t == "dict[_,_]" or ck_result_wild(t, ann):
             t = ann
         elif t == "ptr[_]" and ck_is_ptr(ann):
             t = ann
@@ -1129,7 +1246,7 @@ def ck_assign(node: Node):
         elif not e.rw:
             ck_err("E0384", "cannot assign to `" + target.s1 + "`, as it is not declared as mutable", target.line, target.col)
         let rt = ck_expr(node.y)
-        if rt != e.ty and rt != "list[_]" and rt != "dict[_,_]" and not ck_nil_or_wild_ptr(e.ty, rt) and not ck_nil_into(e.ty, rt):
+        if rt != e.ty and rt != "list[_]" and rt != "dict[_,_]" and not ck_result_wild(e.ty, rt) and not ck_nil_or_wild_ptr(e.ty, rt) and not ck_nil_into(e.ty, rt):
             ck_err("E0308", "mismatched types: expected `" + e.ty + "`, found `" + rt + "`", target.line, target.col)
     elif target.tag == "field":
         ck_assign_field(node, target)
@@ -1142,7 +1259,7 @@ def ck_assign(node: Node):
                 ck_err("E0308", "mismatched types: expected a `" + kv[0] + "` key, found `" + it + "`", target.line, target.col)
             let et = kv[1]
             let rt = ck_expr(node.y)
-            if rt != et and rt != "list[_]" and rt != "dict[_,_]" and not ck_nil_or_wild_ptr(et, rt) and not ck_nil_into(et, rt):
+            if rt != et and rt != "list[_]" and rt != "dict[_,_]" and not ck_result_wild(et, rt) and not ck_nil_or_wild_ptr(et, rt) and not ck_nil_into(et, rt):
                 ck_err("E0308", "mismatched types: expected `" + et + "`, found `" + rt + "`", target.line, target.col)
         elif ck_is_ptr(bt):
             if it != "int":
@@ -1151,7 +1268,7 @@ def ck_assign(node: Node):
                 ck_err("E0133", "indexing a `" + bt + "` is unsafe and requires an `unsafe` block", target.line, target.col)
             let et = ck_ptr_elem(bt)
             let rt = ck_expr(node.y)
-            if rt != et and rt != "list[_]" and not ck_nil_or_wild_ptr(et, rt) and not ck_nil_into(et, rt):
+            if rt != et and rt != "list[_]" and not ck_result_wild(et, rt) and not ck_nil_or_wild_ptr(et, rt) and not ck_nil_into(et, rt):
                 ck_err("E0308", "mismatched types: expected `" + et + "`, found `" + rt + "`", target.line, target.col)
         else:
             if it != "int":
@@ -1163,7 +1280,7 @@ def ck_assign(node: Node):
             else:
                 let et = ck_elem(bt)
                 let rt = ck_expr(node.y)
-                if rt != et and rt != "list[_]" and rt != "dict[_,_]" and not ck_nil_or_wild_ptr(et, rt) and not ck_nil_into(et, rt):
+                if rt != et and rt != "list[_]" and rt != "dict[_,_]" and not ck_result_wild(et, rt) and not ck_nil_or_wild_ptr(et, rt) and not ck_nil_into(et, rt):
                     ck_err("E0308", "mismatched types: expected `" + et + "`, found `" + rt + "`", target.line, target.col)
 
 def ck_assign_field(node: Node, target: Node):
@@ -1194,7 +1311,7 @@ def ck_assign_field(node: Node, target: Node):
         ck_err("E0609", "no field `" + target.s1 + "` on type `" + bt + "`", target.line, target.col)
         return
     let ft = ck_subst(ftraw, sd.tps, stas)
-    if rt != ft and rt != "list[_]" and not ck_nil_or_wild_ptr(ft, rt) and not ck_nil_into(ft, rt):
+    if rt != ft and rt != "list[_]" and not ck_result_wild(ft, rt) and not ck_nil_or_wild_ptr(ft, rt) and not ck_nil_into(ft, rt):
         ck_err("E0308", "mismatched types: expected `" + ft + "`, found `" + rt + "`", target.line, target.col)
 
 def ck_return(node: Node):
@@ -1211,7 +1328,7 @@ def ck_return(node: Node):
     let t = ck_expr(node.x)
     if c_ret == "":
         ck_err("E0308", "this function has no return type, so it cannot return a value", node.line, node.col)
-    elif t != c_ret and t != "list[_]" and t != "dict[_,_]" and not ck_nil_or_wild_ptr(c_ret, t) and not ck_nil_into(c_ret, t):
+    elif t != c_ret and t != "list[_]" and t != "dict[_,_]" and not ck_result_wild(c_ret, t) and not ck_nil_or_wild_ptr(c_ret, t) and not ck_nil_into(c_ret, t):
         ck_err("E0308", "mismatched types: expected `" + c_ret + "`, found `" + t + "`", node.line, node.col)
 
 def ck_for(node: Node):
@@ -1278,6 +1395,21 @@ def ck_expr(node: Node) -> str:
         t = ck_dict(node)
     elif tag == "call":
         t = ck_call(node)
+    elif tag == "question":
+        let t = ck_expr(node.x)
+        if not ck_is_result(t):
+            ck_err("E0308", "operand of `?` is `" + t + "`, expected a `Result`", node.line, node.col)
+            return "int"
+        if not ck_is_result(c_ret):
+            if c_ret == "":
+                ck_err("E0308", "cannot use `?` outside a function", node.line, node.col)
+            else:
+                ck_err("E0308", "cannot use `?` in a function that returns `" + c_ret + "`", node.line, node.col)
+            return "int"
+        if not ck_result_wild(t, c_ret):
+            ck_err("E0308", "mismatched error types: `?` propagates `" + ck_result_b(t) + "` but the enclosing function returns `" + c_ret + "`", node.line, node.col)
+            return "int"
+        return ck_result_a(t)
     elif tag == "fnexpr":
         t = ck_fnexpr(node)
     elif tag == "field":
@@ -1362,12 +1494,15 @@ def ck_expr(node: Node) -> str:
 def ck_list(node: Node) -> str:
     if len(node.xs) == 0:
         return "list[_]"
-    let t0 = ck_expr(node.xs[0])
+    let mut t0 = ck_expr(node.xs[0])
     let mut i = 1
     while i < len(node.xs):
         let x = node.xs[i]
         let xt = ck_expr(x)
-        if xt != t0 and xt != "list[_]":
+        let j = ck_result_join(t0, xt)
+        if j != "":
+            t0 = j
+        elif xt != t0 and xt != "list[_]":
             ck_err("E0308", "mismatched types in a list literal: expected `" + t0 + "`, found `" + xt + "`", x.line, x.col)
         i = i + 1
     return "list[" + t0 + "]"
@@ -1404,7 +1539,7 @@ def ck_bin(node: Node) -> str:
         if ck_is_fn(lt) or ck_is_fn(rt):
             ck_err("E0369", "functions cannot be compared with `" + op + "`", node.line, node.col)
             return "bool"
-        if lt != rt and lt != "list[_]" and rt != "list[_]" and not (ck_is_ptr(lt) and rt == "nil") and not (lt == "nil" and ck_is_ptr(rt)) and not ck_nil_into(lt, rt) and not ck_nil_into(rt, lt):
+        if lt != rt and lt != "list[_]" and rt != "list[_]" and not ck_result_wild(lt, rt) and not (ck_is_ptr(lt) and rt == "nil") and not (lt == "nil" and ck_is_ptr(rt)) and not ck_nil_into(lt, rt) and not ck_nil_into(rt, lt):
             ck_err("E0308", "mismatched types: cannot compare `" + lt + "` with `" + rt + "`", node.line, node.col)
         return "bool"
     if op == "<" or op == "<=" or op == ">" or op == ">=":
@@ -1471,7 +1606,7 @@ def ck_slit(node: Node) -> str:
             push(given, f.a)
             let ft = ck_subst(ftraw, sd.tps, tseff)
             let rt = ck_expr(f.v)
-            if rt != ft and rt != "list[_]" and not ck_nil_or_wild_ptr(ft, rt) and not ck_nil_into(ft, rt):
+            if rt != ft and rt != "list[_]" and not ck_result_wild(ft, rt) and not ck_nil_or_wild_ptr(ft, rt) and not ck_nil_into(ft, rt):
                 ck_err("E0308", "mismatched types: expected `" + ft + "`, found `" + rt + "`", f.line, f.col)
     let mut miss: list[str] = []
     for sf in sd.fields:
@@ -1758,7 +1893,7 @@ def ck_call(node: Node) -> str:
         if lt == "list[_]":
             ck_err("E0282", "type annotations needed", pos[0], pos[1])
         let vt = ck_expr(args[1])
-        if vt != et and vt != "list[_]" and not ck_nil_or_wild_ptr(et, vt) and not ck_nil_into(et, vt):
+        if vt != et and vt != "list[_]" and not ck_result_wild(et, vt) and not ck_nil_or_wild_ptr(et, vt) and not ck_nil_into(et, vt):
             ck_err("E0308", "mismatched types: expected `" + et + "`, found `" + vt + "`", pos[0], pos[1])
         return lt
     if name == "pop":
@@ -1846,6 +1981,12 @@ def ck_call(node: Node) -> str:
         ck_arity(1, n, pos)
         ck_ptr_arg(args[0], "is_null")
         return "bool"
+    if name == "Ok" or name == "Err":
+        ck_arity(1, n, pos)
+        let t = ck_expr(args[0])
+        if name == "Ok":
+            return "Result[" + t + ",_]"
+        return "Result[_," + t + "]"
     let f = ck_find_fn(name)
     if f == nil:
         let mut v = ck_lookup(name)

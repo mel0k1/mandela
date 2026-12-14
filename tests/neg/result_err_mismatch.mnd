@@ -1,0 +1,6 @@
+def g() -> Result[int, str]:
+    let v = Ok(1)?
+    return Ok(v)
+def h() -> Result[int, int]:
+    let v = g()?
+    return Ok(v)

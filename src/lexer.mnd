@@ -150,7 +150,7 @@ def lx_line(st: LexState, content: str, basecol: int):
                     if st.depth > 0:
                         st.depth = st.depth - 1
                     j = j + 1
-                elif c == "." or c == "," or c == ":":
+                elif c == "." or c == "," or c == ":" or c == "?":
                     lx_emit(st, "op", c, line, col)
                     j = j + 1
                 else:

@@ -1,0 +1,8 @@
+def parse_port(s: str) -> Result[int, str]:
+    if len(s) == 4:
+        return Ok(8080)
+    return Err("bad port: " + s)
+
+def port_or_zero(s: str) -> Result[int, str]:
+    let r = parse_port(s)?
+    return Ok(r)

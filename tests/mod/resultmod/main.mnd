@@ -1,0 +1,13 @@
+from utils import parse_port, port_or_zero
+
+match parse_port("8080"):
+    case Ok(v):
+        print("port " + str(v))
+    case Err(e):
+        print("err " + e)
+match parse_port("x"):
+    case Ok(v):
+        print("port " + str(v))
+    case Err(e):
+        print("err " + e)
+print(port_or_zero("8080"))

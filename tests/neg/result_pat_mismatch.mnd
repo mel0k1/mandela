@@ -1,0 +1,5 @@
+match 5:
+    case Ok(v):
+        print(v)
+    case Err(e):
+        print(e)

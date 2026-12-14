@@ -38,6 +38,12 @@ class ReturnEx(Exception):
         self.value = value
 
 
+class ErrEx(Exception):
+    def __init__(self, value):
+        Exception.__init__(self)
+        self.value = value
+
+
 class BreakEx(Exception):
     pass
 
@@ -142,7 +148,7 @@ KEYWORDS = {
 }
 
 OPS2 = ("->", "==", "!=", "<=", ">=")
-OPS1 = set("+-*/%=<>()[],:.{}")
+OPS1 = set("+-*/%=<>()[],:.{}?")
 
 
 def strip_indent(raw):
@@ -612,6 +618,17 @@ class Parser:
                                 break
                     self.expect("op", ")", "`)`")
                 return ["pat", "variant", t[1], vt[1], subs, t[2], t[3]]
+            if self.eat("op", "("):
+                subs = []
+                if not self.at("op", ")"):
+                    while True:
+                        subs.append(self.parse_pattern())
+                        if not self.eat("op", ","):
+                            break
+                        if self.at("op", ")"):
+                            break
+                self.expect("op", ")", "`)`")
+                return ["pat", "variant", "", t[1], subs, t[2], t[3]]
             return ["pat", "bind", t[1], t[2], t[3]]
         raise CompileError("expected a pattern, found %s" % describe(t), t[2], t[3])
 
@@ -941,6 +958,9 @@ class Parser:
                 self.next()
                 nm = self.expect("id", None, "a field or method name")
                 e = ["field", e, nm[1], nm[2], nm[3]]
+            elif self.at("op", "?"):
+                q = self.next()
+                e = ["question", e, q[2], q[3]]
             else:
                 break
         return e
@@ -1861,6 +1881,12 @@ class Interp:
         self.structs = {}
         self.enums = {}
         self.modules = {}
+        rsd = EStructDef("Result", [("tag", "int"), ("p0", "")], {})
+        rsd.is_enum = True
+        rsd.variants = ["Ok", "Err"]
+        rsd.varieties = [1, 1]
+        self.result_edef = EDef("Result",
+                                [("Ok", ["_"]), ("Err", ["_"])], rsd)
         self.loading = []
         self.entry_dir = os.getcwd()
         self.cur_dir = []
@@ -1966,6 +1992,9 @@ class Interp:
 
     def decl_enum(self, item, menv, mod=None):
         name = item[1]
+        if name == "Result":
+            raise CompileError("`Result` is a built-in enum and cannot be "
+                               "redeclared", item[3], item[4])
         variants = [(v[1], [p[1] for p in v[2]]) for v in item[2]]
         maxar = max((len(pts) for _, pts in variants), default=0)
         fields = [("tag", "int")] + [("p%d" % i, "") for i in range(maxar)]
@@ -2074,7 +2103,7 @@ class Interp:
         if not isinstance(value, MStruct) or not getattr(value.sd, "is_enum",
                                                          False):
             return False
-        if value.sd.name != ename:
+        if ename != "" and value.sd.name != ename:
             return False
         tag = value.vals["tag"]
         if value.sd.variants[tag] != vname:
@@ -2156,6 +2185,14 @@ class Interp:
 
     def eval(self, node, env):
         tag = node[0]
+        if tag == "question":
+            v = self.eval(node[1], env)
+            if isinstance(v, MStruct) and getattr(v.sd, "is_enum", False) \
+                    and v.sd.name == "Result":
+                if v.vals["tag"] == 1:
+                    raise ErrEx(v)
+                return v.vals["p0"]
+            raise Panic("operand of `?` is not a `Result` value")
         if tag == "fnexpr":
             root = env
             while root.parent is not None:
@@ -2307,6 +2344,12 @@ class Interp:
                 f = scope.vars[name]
                 break
             scope = scope.parent
+        if name in ("Ok", "Err") and f is None:
+            if len(args) != 1:
+                raise Panic("constructor `Result.%s` takes 1 argument but %d "
+                            "were given" % (name, len(args)))
+            return self.result_edef.build(
+                self.result_edef.tag_of(name), args)
         if f is None or not isinstance(f, tuple):
             raise Panic("undefined function '%s'" % name)
         params, body, menv = f
@@ -2320,6 +2363,8 @@ class Interp:
             self.exec_block(body, fenv)
         except ReturnEx as r:
             return r.value
+        except ErrEx as e:
+            return e.value
         return None
 
     def call_fn(self, f, base, args, what):
@@ -2338,6 +2383,8 @@ class Interp:
             self.exec_block(body, fenv)
         except ReturnEx as r:
             return r.value
+        except ErrEx as e:
+            return e.value
         return None
 
     def eval_method(self, node, env):

@@ -1,0 +1,3 @@
+match Ok(1):
+    case Ok(v):
+        print(v)
