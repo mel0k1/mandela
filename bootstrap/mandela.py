@@ -1789,8 +1789,9 @@ class Interp:
         params, body, menv = f
         rest = params[1:] if base is not None else params
         if len(args) != len(rest):
-            raise Panic("function `%s` takes %d argument(s) but %d were given"
-                        % (what, len(rest), len(args)))
+            kind = "method" if base is not None else "function"
+            raise Panic("%s `%s` takes %d argument(s) but %d were given"
+                        % (kind, what, len(rest), len(args)))
         fenv = Env(menv)
         if base is not None:
             fenv.vars[params[0][0]] = base
