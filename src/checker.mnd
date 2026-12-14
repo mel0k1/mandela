@@ -1224,11 +1224,10 @@ def ck_call(node: list[str]) -> str:
         if substr(lt, 0, 5) != "list[":
             ck_err("E0308", "expected a list, found `" + lt + "`", pos[0], pos[1])
             return "int"
-        let et = ck_elem(lt)
-        if et == "list[_]":
+        if lt == "list[_]":
             ck_err("E0282", "type annotations needed", pos[0], pos[1])
-            et = "int"
-        return et
+            return "int"
+        return ck_elem(lt)
     if name == "split":
         ck_arity(2, n, pos)
         ck_typed_arg(args[0], "str")
@@ -1250,6 +1249,10 @@ def ck_call(node: list[str]) -> str:
         ck_typed_arg(args[1], "str")
         return "nil"
     if name == "file_exists":
+        ck_arity(1, n, pos)
+        ck_typed_arg(args[0], "str")
+        return "bool"
+    if name == "dir_exists":
         ck_arity(1, n, pos)
         ck_typed_arg(args[0], "str")
         return "bool"
