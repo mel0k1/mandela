@@ -1,0 +1,4 @@
+let tag = "ns-app"
+
+def label() -> str:
+    return "nsapp"

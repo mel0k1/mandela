@@ -1,0 +1,5 @@
+import nsapp.app
+from nsapp.app import tag
+
+print(nsapp.app.label())
+print(tag)
