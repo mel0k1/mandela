@@ -1,4 +1,4 @@
-# The Mandela Language Specification — v0.9.0
+# The Mandela Language Specification — v0.10.0
 
 Status: draft, implemented by the compiler in `src/` and the code
 generator in `bootstrap/codegen.py`.
@@ -96,6 +96,32 @@ def add(a: int, b: int) -> int:
 - Top-level `let` declarations are globals; functions may read and (if declared
   `mut`) assign them.
 
+### 4.1 Generic functions
+
+```text
+def swap[T](a: T, b: T) -> list[T]:
+    return [b, a]
+
+let r: list[int] = swap[int](1, 2)
+```
+
+- Type parameters are declared in square brackets after the function name and
+  shadow any existing type of the same name inside the body.
+- Type arguments are explicit at every call site: `swap[int](1, 2)`. Calling a
+  generic function without them, or with the wrong count, is `E0107`; a type
+  argument that is not a type is `E0412`.
+- The checker substitutes the type arguments into the signature at the call
+  site: every parameter and the return type are re-checked under the
+  substitution (`E0308` on mismatch).
+- Inside the body a value of type parameter type supports only operations
+  valid for every type: assignment, `==` / `!=` against the same parameter,
+  passing it to another parameter of the same type, and returning it.
+  Arithmetic, indexing and methods on it are rejected.
+- The runtime is dynamically typed: one body serves every substitution. Type
+  parameters are a checker-time contract only.
+- Generic functions are imported like ordinary ones; each importing module
+  states its own type arguments at the call.
+
 ## 5. Structs
 
 A struct is a nominal record type with named fields and methods:
@@ -144,6 +170,38 @@ A `def` inside a struct body is a method. Its first parameter must be `self`
   method cannot assign to `self.field` (`E0384`).
 - Methods may call other methods through `self`; they may also call ordinary
   functions. Ordinary functions cannot be called as methods and vice versa.
+
+### 5.2 Generic structs
+
+```text
+struct Box[T]:
+    val: T
+    next: Box[T]
+
+    def get(self) -> T:
+        return self.val
+
+let b = Box[int]{val: 1, next: nil}
+print(b.get())
+```
+
+- Type parameters follow the struct name; a duplicate parameter name is
+  `E0403`. Fields, method signatures and method bodies may use the parameters,
+  including recursively (`next: Box[T]`).
+- Every use names the instantiation: `Box[int]{...}` in literals, `Box[int]`
+  in annotations. A bare `Box` where a type is expected is `E0107`; a wrong
+  argument count is `E0107` too.
+- `Box[int]` and `Box[str]` are different types: mixing them in a comparison
+  or an assignment is `E0308`.
+- Field and method checks substitute the type arguments of the receiver at
+  the use site: `b.get()` on `Box[int]` returns `int`, `Box[int]{val: "x"}`
+  is `E0308`.
+- Inside a method, `self` has the instantiated type written with the
+  parameters themselves (`Box[T]`), so fields and methods of `self` check
+  against the struct's own parameters. To build the receiver's type in a
+  method, write the parameters explicitly: `Box[T]{val: v, next: nil}`.
+- Struct-typed destinations accept `nil` under an instantiation just as for
+  plain structs (`b.next == nil`).
 
 ## 6. Modules and packages
 
@@ -512,6 +570,7 @@ functions that never return) do not fail the build.
 | Code | Meaning |
 | --- | --- |
 | E0061 | Wrong number of arguments |
+| E0107 | Wrong number of type arguments (missing, extra, or a bare generic type) |
 | E0062 | Struct field specified more than once in a literal |
 | E0063 | Missing field(s) in a struct initializer |
 | E0124 | Struct field declared more than once |
@@ -524,6 +583,7 @@ functions that never return) do not fail the build.
 | E0308 | Mismatched types |
 | E0369 | Operator not applicable to these types |
 | E0384 | Assignment to immutable variable (including `v.f` and `self.f`) |
+| E0403 | Type parameter name used twice in one declaration |
 | E0412 | Unknown type name |
 | E0424 | `self` parameter misplaced (missing in a method, or in a plain function) |
 | E0425 | Cannot find value or function in this scope |
@@ -578,7 +638,9 @@ direct machine-code backend (`--backend native`) still compiles a single file
 and rejects programs with imports with a clear error. Since v0.9 the
 compiler's own sources under `src/` are written against this backend: they
 pass the strict check and `mandela build src/main.mnd` compiles the compiler
-itself into a native executable.
+itself into a native executable. The direct backend does not model type
+parameters; programs that use generics route to `mandela build`, which
+emits one body per declaration and one struct table per instantiation.
 
 Memory model in v0.5: runtime objects (strings, lists, dicts, structs) are
 allocated from a process-wide arena and live for the duration of the process.

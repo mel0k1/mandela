@@ -9,8 +9,8 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v0.9%20selfbuild-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-136%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v0.10%20generics-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-151%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -265,7 +265,7 @@ distribution together with the release toolchain (see the roadmap).
 ./bin/mandela ast file.mnd              # AST dump as s-expressions (debug)
 ```
 
-## v0.9 features
+## v0.10 features
 
 - Modules and packages: `import`, `import ... as`, `from ... import ...`;
   a module is a `.mnd` file, a package is a directory with or without
@@ -273,6 +273,10 @@ distribution together with the release toolchain (see the roadmap).
   on first import, cycle detection
 - Static typing with inference: `let x = 5`, `let x = 2.5`, `list[int]`,
   `dict[str, int]`, `ptr[int]`, `ptr[Node]`
+- Generics: `def swap[T](a: T, b: T) -> list[T]`, `struct Box[T]` with
+  methods; explicit type arguments at every call site (`swap[int](1, 2)`,
+  `Box[int]{val: 1}`), substitutions checked by the compiler, the runtime
+  stays dynamically typed
 - Floating point `f64` (IEEE 754): literals `2.5`, `1.5e-3`, panic-free
   arithmetic (`inf`/`nan`), shortest round-trip printing, math built-ins
   `abs sqrt floor ceil round pow`, explicit `f64()`/`int()` conversions
@@ -308,7 +312,7 @@ distribution together with the release toolchain (see the roadmap).
 | v0.7 | Modules and packages: imports, namespace isolation, the compiler itself moved to modules |
 | v0.8 | Modules in code generation: native builds of programs with imports, self-build via `--emit c` |
 | v0.9 | Self-build: tokens and the AST moved to structs, the compiler type-checks itself with the strict checker and builds itself into a native binary |
-| v0.10 | Generics: generic functions and structs with substitutions checked at the call site |
+| v0.10 | Generics: functions and structs with type parameters, substitutions checked by the compiler at the call site |
 | v0.11 | First-class functions: function values, closures, functions passed as parameters |
 | v1.0 | Unicode strings: per-character indexing and length in the native runtime; collections: map, filter, sort |
 | v1.1 | Error handling: `Result[T, E]` and `?` for user code; panics stay for contract violations |
@@ -317,7 +321,7 @@ distribution together with the release toolchain (see the roadmap).
 ## Development
 
 ```bash
-make test        # 136 tests: positive, negative, panic, modules, native-build parity and compiler self-build
+make test        # 151 tests: positive, negative, panic, modules, generics, native-build parity and compiler self-build
 ```
 
 Every positive test runs twice: on the interpreter and compiled — the output
@@ -332,7 +336,7 @@ bootstrap/mandela.py bootstrap engine (interpreter + module loader)
 bootstrap/codegen.py code generation backend
 bootstrap/native.py  direct machine-code backend (x86-64/ARM64)
 src/*.mnd            the Mandela compiler (modules: err ast lexer parser checker main)
-spec/SPEC.md         language specification v0.9
+spec/SPEC.md         language specification v0.10
 examples/            example programs
 tests/               positive, negative, panic, module and native tests
 ```
