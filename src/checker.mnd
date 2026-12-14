@@ -18,9 +18,10 @@ let mut c_loading = []
 let mut c_entry = ""
 
 def ck_builtins() -> list[str]:
-    return ["print", "len", "str", "int", "f64", "chr", "ord", "push", "pop",
-            "split", "substr", "read_file", "write_file", "file_exists", "args",
-            "fatal", "exit", "abs", "sqrt", "floor", "ceil", "round", "pow"]
+    return ["print", "eprint", "len", "str", "int", "f64", "chr", "ord",
+            "push", "pop", "split", "substr", "read_file", "write_file",
+            "file_exists", "dir_exists", "args", "fatal", "exit", "abs",
+            "sqrt", "floor", "ceil", "round", "pow"]
 
 def ck_is_builtin(name: str) -> bool:
     for b in ck_builtins():
@@ -1145,6 +1146,10 @@ def ck_call(node: list[str]) -> str:
         for a in args:
             ck_expr(a)
         return "nil"
+    if name == "eprint":
+        ck_arity(1, n, pos)
+        ck_expr(args[0])
+        return "nil"
     if name == "len":
         ck_arity(1, n, pos)
         let t = ck_expr(args[0])
@@ -1203,7 +1208,7 @@ def ck_call(node: list[str]) -> str:
             ck_expr(args[1])
             return "nil"
         let et = ck_elem(lt)
-        if et == "list[_]":
+        if lt == "list[_]":
             ck_err("E0282", "type annotations needed", pos[0], pos[1])
         let vt = ck_expr(args[1])
         if vt == "list[_]":

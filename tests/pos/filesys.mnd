@@ -1,0 +1,6 @@
+write_file("/tmp/mandela_filesys_test.txt", "payload")
+print(read_file("/tmp/mandela_filesys_test.txt"))
+print(file_exists("/tmp/mandela_filesys_test.txt"))
+print(file_exists("/tmp/mandela_filesys_missing.txt"))
+print(dir_exists("/tmp"))
+print(dir_exists("/tmp/mandela_filesys_missing.txt"))
