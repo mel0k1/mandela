@@ -9,8 +9,8 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.9%20parallel--cc-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-280%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v1.10%20string--cache-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-281%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -265,7 +265,7 @@ distribution together with the release toolchain (see the roadmap).
 ./bin/mandela ast file.mnd              # AST dump as s-expressions (debug)
 ```
 
-## v1.9 features
+## v1.10 features
 
 - Modules and packages: `import`, `import ... as`, `from ... import ...`;
   a module is a `.mnd` file, a package is a directory with or without
@@ -352,6 +352,14 @@ distribution together with the release toolchain (see the roadmap).
   objects. The single prog.c stays byte-identical, so the `--emit c` cache
   is unchanged; small programs keep the single cc invocation, and the size
   threshold is MANDELA_SPLIT_MIN
+- Runtime string cache (v1.10): the char length and the byte offset of a
+  char are no longer recomputed by walking the string on every `len()`
+  and `s[i]`. Strings are immutable, so the runtime memoizes the computed
+  length and a monotonic offset hint, and repeated queries resume from
+  it. Profiling showed those two walks took 98.5% of a self-build before
+  the change. After it, check on a self-build dropped from 2.7s to 0.4s,
+  build from 8.4s to 1.3s, and the compiler's full cold build from
+  24.6s to 9.0s
 - Floating point `f64` (IEEE 754): literals `2.5`, `1.5e-3`, panic-free
   arithmetic (`inf`/`nan`), shortest round-trip printing, math built-ins
   `abs sqrt floor ceil round pow`, explicit `f64()`/`int()` conversions
@@ -401,11 +409,12 @@ distribution together with the release toolchain (see the roadmap).
 | v1.8 | Build-cache manifest index: run/build hits without launching the compiler |
 | v1.9 | Parallel per-module C emission: faster cold builds |
 | v1.10 | Profiling and speeding up the compiler's serial phase (lexer, parser, checker, emission) |
+| v1.11 | String arena: remove millions of small mallocs in the VM |
 
 ## Development
 
 ```bash
-make test        # 280 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), toolchain version, native-build parity and compiler self-build with fixed point
+make test        # 281 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), toolchain version, native-build parity and compiler self-build with fixed point
 ```
 
 Every positive test runs twice: on the interpreter and compiled — the output

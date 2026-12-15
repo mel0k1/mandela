@@ -912,6 +912,17 @@ keep the single-TU cc path below MANDELA_SPLIT_MIN bytes (default 60000).
 The wrapper owns the split directory; the plain build output is unchanged
 byte for byte.
 
+Since v1.10 `MndStr` carries a memoized char length and a monotonic
+byte-offset hint. Strings are immutable, so `mnd_str_clen` computes the
+length once and `mnd_str_coff` resumes from the last resolved
+char-to-byte boundary; the hint is only advanced, never rolled back, so
+the out-of-range panic path in `mnd_str_char` still reports the true
+length. Both engines emit the same runtime text, so the generated C
+stays identical between them while string-heavy pipelines (the lexer on
+long literals, `len()` loops in the checker and the codegen) drop from
+quadratic to linear scanning. The self-build profile before the change
+was 98.5% time in `mnd_str_clen` and `mnd_str_coff`.
+
 In v0.8 the C backend compiles the whole import graph: each module is lowered
 once, its top-level names are placed under a module prefix (`err.die_parse`
 becomes `mnd_fn_err__die_parse`), and module top-level statements run in an
