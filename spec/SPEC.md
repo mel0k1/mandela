@@ -812,18 +812,29 @@ error: expected `(`, found identifier `x`
    `parser.mnd`, `checker.mnd`, wired together by `main.mnd` over the module
    system) validates the program. Import graphs are resolved by the checker;
    every imported module is checked once.
-2. **Lower** — `bootstrap/codegen.py` lowers the AST to a single self-contained
-   C source file. The runtime is a small set of C structs: a tagged
-   `MndValue`, `MndStr`, `MndList`, `MndStruct` and an open-addressed
-   insertion-ordered `MndDict`. User structs become definition tables (field
-   names + method table); methods become plain functions dispatched by name.
+2. **Lower** — the AST is lowered to a single self-contained C source file.
+   Since v1.3 the default lowerer is the compiler's own code generator
+   (`src/codegen.mnd`, running inside the self-built `mandela-bin`); its
+   output must stay byte-identical to the reference python lowerer
+   (`bootstrap/codegen.py`), which remains the stage-1 bootstrap builder and
+   the fallback engine under `MANDALA_BOOTSTRAP=1`. The runtime is a small
+   set of C structs: a tagged `MndValue`, `MndStr`, `MndList`, `MndStruct`
+   and an open-addressed insertion-ordered `MndDict`. User structs become
+   definition tables (field names + method table); methods become plain
+   functions dispatched by name. The runtime template travels with the
+   compiler in `src/cruntime.mnd` (regenerate with `scripts/gen_cruntime.py`
+   after changing it).
 3. **Assemble** — the system C toolchain (`cc`, honoured via `$CC`) compiles
    the intermediate representation to native machine code with `-O2`.
 
 `--emit c` writes the intermediate representation as `.c` source, `--emit asm`
 writes the assembly listing, `--emit bin` (default) writes the executable.
-`mandela run` executes programs on the bootstrap interpreter after the same
-check; the two backends are kept output-identical by the test suite.
+`mandela run` (v1.3) checks the program, lowers and assembles it through the
+self-hosted pipeline, and executes the resulting binary — no Python is
+involved. `MANDALA_BOOTSTRAP=1 run` restores the old behaviour: the bootstrap
+interpreter executes the program directly. The test suite keeps the two
+engines honest: every positive test runs on both, and the compiler's own
+rebuild must reproduce its C byte for byte.
 
 In v0.8 the C backend compiles the whole import graph: each module is lowered
 once, its top-level names are placed under a module prefix (`err.die_parse`

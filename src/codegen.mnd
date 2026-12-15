@@ -1,0 +1,1549 @@
+import err
+import lexer
+import parser
+import cruntime
+from ast import Node, Pair
+
+# C backend: lowers a parsed program to a single self-contained C source,
+# byte-identical to bootstrap/codegen.py output. The runtime template lives
+# in cruntime.mnd (regenerate with scripts/gen_cruntime.py after changing
+# the runtime in codegen.py).
+
+let mut cg_cur_file = ""
+
+# ---- small string helpers -------------------------------------------------
+
+def cg_join(parts: list[str], sep: str) -> str:
+    let mut out = ""
+    let mut i = 0
+    while i < len(parts):
+        if i > 0:
+            out = out + sep
+        out = out + parts[i]
+        i = i + 1
+    return out
+
+def cg_slice(xs: list[str], a: int, b: int) -> list[str]:
+    let mut out: list[str] = []
+    let mut i = a
+    while i < b:
+        push(out, xs[i])
+        i = i + 1
+    return out
+
+def cg_lcontains(xs: list[str], v: str) -> bool:
+    for x in xs:
+        if x == v:
+            return true
+    return false
+
+def cg_lindex(xs: list[str], v: str) -> int:
+    let mut i = 0
+    while i < len(xs):
+        if xs[i] == v:
+            return i
+        i = i + 1
+    return -1
+
+def cg_dirname(p: str) -> str:
+    let mut i = len(p) - 1
+    while i >= 0 and substr(p, i, 1) != "/":
+        i = i - 1
+    if i < 0:
+        return ""
+    return substr(p, 0, i)
+
+def cg_basename(p: str) -> str:
+    let mut i = len(p) - 1
+    while i >= 0 and substr(p, i, 1) != "/":
+        i = i - 1
+    return substr(p, i + 1, len(p) - i - 1)
+
+def cg_pjoin(base: str, rel: str) -> str:
+    if base == "":
+        return rel
+    return base + "/" + rel
+
+def cg_norm(p: str) -> str:
+    let parts = split(p, "/")
+    let mut out: list[str] = []
+    for seg in parts:
+        if seg == "" or seg == ".":
+            continue
+        if seg == ".." and len(out) > 0 and out[len(out) - 1] != "..":
+            pop(out)
+        else:
+            push(out, seg)
+    return cg_join(out, "/")
+
+def cg_prefix(dotted: str) -> str:
+    if dotted == "":
+        return ""
+    return cg_join(split(dotted, "."), "__") + "__"
+
+def cg_replace1(s: str, a: str, b: str) -> str:
+    let mut out = ""
+    let mut i = 0
+    while i < len(s):
+        if substr(s, i, 1) == a:
+            out = out + b
+        else:
+            out = out + s[i]
+        i = i + 1
+    return out
+
+# ---- C string literals ----------------------------------------------------
+
+def cg_utf8_bytes(s: str) -> list[int]:
+    let mut out: list[int] = []
+    let mut i = 0
+    while i < len(s):
+        let c = ord(s[i])
+        if c < 128:
+            push(out, c)
+        elif c < 2048:
+            push(out, 192 + int(c / 64))
+            push(out, 128 + c % 64)
+        elif c < 65536:
+            push(out, 224 + int(c / 4096))
+            push(out, 128 + int(c / 64) % 64)
+            push(out, 128 + c % 64)
+        else:
+            push(out, 240 + int(c / 262144))
+            push(out, 128 + int(c / 4096) % 64)
+            push(out, 128 + int(c / 64) % 64)
+            push(out, 128 + c % 64)
+        i = i + 1
+    return out
+
+def cg_oct3(b: int) -> str:
+    return "\\" + chr(48 + int(b / 64)) + chr(48 + int(b % 64 / 8)) + chr(48 + b % 8)
+
+def cg_c_str_lit(s: str) -> str:
+    let bs = cg_utf8_bytes(s)
+    let mut out = "\""
+    let mut chunk = ""
+    let mut i = 0
+    while i < len(bs):
+        let b = bs[i]
+        if b == 34:
+            chunk = chunk + "\\\""
+        elif b == 92:
+            chunk = chunk + "\\\\"
+        elif b >= 32 and b <= 126:
+            chunk = chunk + chr(b)
+        else:
+            chunk = chunk + cg_oct3(b)
+        if len(chunk) >= 4096:
+            out = out + chunk
+            chunk = ""
+        i = i + 1
+    return out + chunk + "\""
+
+def cg_c_str_len(s: str) -> int:
+    return len(cg_utf8_bytes(s))
+
+# ---- errors ---------------------------------------------------------------
+
+def cg_die(msg: str):
+    eprint("error: " + msg)
+    exit(1)
+
+def cg_fail(msg: str, line: int, col: int):
+    eprint("error: " + msg + "\n  --> " + cg_cur_file + ":" + str(line) + ":" + str(col))
+    exit(1)
+
+# ---- units ----------------------------------------------------------------
+
+struct CGUnit:
+    dotted: str
+    path: str
+    prefix: str
+    items: list[Node]
+    submods: dict[str, int]
+    binds: dict[str, str]
+    pending: list[str]
+    import_seq: list[int]
+    fns: list[str]
+    fn_params: dict[str, int]
+    lets: list[str]
+    structs: list[str]
+    structmap: dict[str, str]
+    namemap: dict[str, str]
+
+let mut u_units: list[CGUnit] = []
+let mut u_order: list[int] = []
+let mut u_loading: list[str] = []
+let mut u_by_path: dict[str, int] = {}
+let mut u_entry_dir = ""
+
+# Bind values are encoded strings; a leading uppercase letter marks the kind.
+#   M<unit index>  module   F<cname>|<arity>  function
+#   G<gname>       global   E<defname>|<vcsv>|<acsv>  enum
+#   S<cname>       struct   V<cexpr>   captured expression
+# plain values are generated C names (lowercase first letter).
+
+def cg_kind(v: str) -> str:
+    if v == "":
+        return "?"
+    let c0 = substr(v, 0, 1)
+    if c0 == "M" or c0 == "F" or c0 == "G" or c0 == "E" or c0 == "S" or c0 == "V":
+        return c0
+    return "N"
+
+def cg_after_kind(v: str) -> str:
+    return substr(v, 1, len(v) - 1)
+
+def cg_register_unit(dotted: str, path: str) -> int:
+    let mut submods: dict[str, int] = {}
+    let mut binds: dict[str, str] = {}
+    let mut fn_params: dict[str, int] = {}
+    let mut structmap: dict[str, str] = {}
+    let mut namemap: dict[str, str] = {}
+    push(u_units, CGUnit{dotted: dotted, path: path, prefix: cg_prefix(dotted),
+                         items: [], submods: submods, binds: binds, pending: [],
+                         import_seq: [], fns: [], fn_params: fn_params, lets: [],
+                         structs: [], structmap: structmap, namemap: namemap})
+    return len(u_units) - 1
+
+def cg_order_append(idx: int):
+    push(u_order, idx)
+
+# export(name) mirrors bootstrap/codegen.py Unit.export.
+def cg_export(uidx: int, name: str) -> str:
+    let u = u_units[uidx]
+    if u.submods.has(name):
+        return "M" + str(u.submods[name])
+    for it in u.items:
+        if it.tag == "enum" and it.s1 == name:
+            let mut vnames: list[str] = []
+            let mut arities: list[str] = []
+            for v in it.xs:
+                push(vnames, v.s1)
+                push(arities, str(len(v.ps)))
+            return "E" + "mnd_def_" + u.prefix + name + "|" + cg_join(vnames, ",") + "|" + cg_join(arities, ",")
+    if cg_lcontains(u.fns, name):
+        let mut ar = 0
+        if u.fn_params.has(name):
+            ar = u.fn_params[name]
+        return "F" + "mnd_fn_" + u.prefix + name + "|" + str(ar)
+    if cg_lcontains(u.lets, name):
+        return "G" + "g_" + u.prefix + name
+    if cg_lcontains(u.structs, name):
+        return "S" + u.prefix + name
+    if u.binds.has(name):
+        return u.binds[name]
+    return ""
+
+# ---- module loader ----------------------------------------------------------
+
+def cg_bases(importer_dir: str) -> list[str]:
+    let mut out: list[str] = []
+    if importer_dir != "":
+        push(out, importer_dir)
+    if u_entry_dir != "" and not cg_lcontains(out, u_entry_dir):
+        push(out, u_entry_dir)
+    return out
+
+# Returns "top|leaf|seqcsv" (unit indices); mirrors ModLoader.load_path.
+def cg_load_path(dotted: str, importer_dir: str, line: int, col: int) -> str:
+    let rel = cg_join(split(dotted, "."), "/")
+    let parts = split(dotted, ".")
+    for base in cg_bases(importer_dir):
+        let leaf_file = cg_pjoin(base, rel + ".mnd")
+        let leaf_pkg = cg_pjoin(base, rel + "/__init__.mnd")
+        let mut lp = ""
+        if file_exists(leaf_file):
+            lp = leaf_file
+        elif file_exists(leaf_pkg):
+            lp = leaf_pkg
+        else:
+            continue
+        let leaf = cg_load(dotted, lp, line, col)
+        let mut seq: list[int] = [leaf]
+        let mut chain: list[int] = [leaf]
+        let mut i = len(parts) - 1
+        while i >= 1:
+            let prefix = cg_join(cg_slice(parts, 0, i), ".")
+            let pdir = cg_pjoin(base, cg_join(cg_slice(parts, 0, i), "/"))
+            let pinit = cg_pjoin(pdir, "__init__.mnd")
+            let mut pkg = -1
+            if file_exists(pinit):
+                pkg = cg_load(prefix, pinit, line, col)
+            elif dir_exists(pdir):
+                let key = cg_norm(pdir) + "/"
+                if u_by_path.has(key):
+                    pkg = u_by_path[key]
+                else:
+                    pkg = cg_register_unit(prefix, "")
+                    u_by_path[key] = pkg
+                    cg_order_append(pkg)
+            else:
+                cg_fail("cannot find package `" + prefix + "`", line, col)
+            push(chain, pkg)
+            push(seq, pkg)
+            i = i - 1
+        let mut k = 0
+        while k < len(chain) - 1:
+            u_units[chain[k + 1]].submods[parts[len(parts) - k - 1]] = chain[k]
+            k = k + 1
+        let mut seqs: list[str] = []
+        for x in seq:
+            push(seqs, str(x))
+        return str(chain[len(chain) - 1]) + "|" + str(leaf) + "|" + cg_join(seqs, ",")
+    let mut tried: list[str] = []
+    for base in cg_bases(importer_dir):
+        push(tried, "`" + cg_pjoin(base, rel + ".mnd") + "`")
+    cg_fail("cannot find module `" + dotted + "` (tried " + cg_join(tried, ", ") + ")",
+            line, col)
+    return ""
+
+def cg_load(dotted: str, path: str, line: int, col: int) -> int:
+    let key = cg_norm(path)
+    if cg_lcontains(u_loading, key):
+        let mut names: list[str] = []
+        let mut j = cg_lindex(u_loading, key)
+        while j < len(u_loading):
+            push(names, cg_basename(u_loading[j]))
+            j = j + 1
+        push(names, cg_basename(path))
+        cg_fail("circular import: " + cg_join(names, " -> "), line, col)
+    if u_by_path.has(key):
+        return u_by_path[key]
+    if not file_exists(path):
+        cg_fail("cannot read module file `" + path + "`", line, col)
+    let text = read_file(path)
+    err.err_set_source(path, split(text, "\n"))
+    let toks = lexer.lex(text)
+    let prog = parser.parse(toks)
+    let idx = cg_register_unit(dotted, path)
+    u_by_path[key] = idx
+    push(u_loading, key)
+    let prev_file = cg_cur_file
+    cg_cur_file = path
+    u_units[idx].items = prog.xs
+    let mydir = cg_dirname(path)
+    for it in u_units[idx].items:
+        if it.tag == "import":
+            let res = cg_load_path(it.s1, mydir, it.line, it.col)
+            let rr = split(res, "|")
+            let top = int(rr[0])
+            let leaf = int(rr[1])
+            for sq in split(rr[2], ","):
+                push(u_units[idx].import_seq, int(sq))
+            if it.s2 != "":
+                u_units[idx].binds[it.s2] = "M" + str(leaf)
+            else:
+                u_units[idx].binds[split(it.s1, ".")[0]] = "M" + str(top)
+        elif it.tag == "from":
+            let res = cg_load_path(it.s1, mydir, it.line, it.col)
+            let rr = split(res, "|")
+            for sq in split(rr[2], ","):
+                push(u_units[idx].import_seq, int(sq))
+            let mdir = cg_dirname(u_units[int(rr[1])].path)
+            for pair in it.ps:
+                let name = pair.a
+                let mut alias = pair.b
+                if alias == "":
+                    alias = name
+                let sf = cg_pjoin(mdir, name + ".mnd")
+                let sp = cg_pjoin(mdir, name + "/__init__.mnd")
+                let sd = cg_pjoin(mdir, name)
+                if file_exists(sf) or file_exists(sp) or dir_exists(sd):
+                    let r2 = cg_load_path(it.s1 + "." + name, mydir, it.line, it.col)
+                    let r2p = split(r2, "|")
+                    u_units[idx].binds[alias] = "M" + str(int(r2p[1]))
+                    continue
+                push(u_units[idx].pending, str(int(rr[1])) + "|" + name + "|" + pair.b + "|" + str(it.line) + "|" + str(it.col))
+    cg_cur_file = prev_file
+    pop(u_loading)
+    cg_order_append(idx)
+    return idx
+
+def cg_load_entry(path: str) -> int:
+    u_entry_dir = cg_dirname(path)
+    return cg_load("", path, 1, 1)
+
+# ---- codegen state ----------------------------------------------------------
+
+let mut cg_protos: list[str] = []
+let mut cg_tables: list[str] = []
+let mut cg_bodies: list[str] = []
+let mut cg_gdecls: list[str] = []
+let mut cg_main: list[str] = []
+let mut cg_tmpn = 0
+def cg_new_scope() -> dict[str, str]:
+    let mut d: dict[str, str] = {}
+    return d
+
+let mut cg_scopes: list[dict[str, str]] = [cg_new_scope()]
+let mut cg_globals: dict[str, str] = {}
+let mut cg_structmap: dict[str, str] = {}
+let mut cg_struct_order: list[str] = []
+let mut cg_lam_n = 0
+let mut cg_lam_queue: list[list[str]] = []
+let mut cg_fn_arity: dict[str, int] = {}
+let mut cg_enums: list[str] = []
+let mut cg_enummap: dict[str, str] = {"Result": "mnd_def_Result|Ok,Err|1,1"}
+let mut cg_struct_fields: dict[str, str] = {}
+let mut cg_struct_methods: dict[str, str] = {}
+let mut cg_struct_display: dict[str, str] = {}
+let mut cg_fn_units: list[int] = []
+let mut cg_fn_nodes: list[Node] = []
+let mut cg_m_units: list[int] = []
+let mut cg_m_snames: list[str] = []
+let mut cg_m_nodes: list[Node] = []
+
+def cg_newtmp() -> str:
+    cg_tmpn = cg_tmpn + 1
+    return "t" + str(cg_tmpn)
+
+def cg_newname(base: str) -> str:
+    cg_tmpn = cg_tmpn + 1
+    return base + "_" + str(cg_tmpn)
+
+def cg_push_scope():
+    push(cg_scopes, cg_new_scope())
+
+def cg_pop_scope():
+    pop(cg_scopes)
+
+def cg_declare(name: str) -> str:
+    let cname = cg_newname("v_" + name)
+    cg_scopes[len(cg_scopes) - 1][name] = cname
+    return cname
+
+def cg_declare_expr(name: str, cexpr: str):
+    cg_scopes[len(cg_scopes) - 1][name] = "V" + cexpr
+
+def cg_lookup(name: str) -> str:
+    let mut i = len(cg_scopes) - 1
+    while i >= 0:
+        if cg_scopes[i].has(name):
+            return cg_scopes[i][name]
+        i = i - 1
+    if cg_globals.has(name):
+        return cg_globals[name]
+    return ""
+
+def cg_str_find(s: str, c: str) -> int:
+    let mut i = 0
+    while i < len(s):
+        if substr(s, i, 1) == c:
+            return i
+        i = i + 1
+    return -1
+
+# ---- collection ---------------------------------------------------------------
+
+def cg_collect(uidx: int):
+    let mut u = u_units[uidx]
+    for it in u.items:
+        let tag = it.tag
+        if tag == "struct":
+            let name = u.prefix + it.s1
+            u.structmap[it.s1] = name
+            push(u.structs, it.s1)
+            push(cg_struct_order, name)
+            let mut fcsv: list[str] = []
+            for f in it.ps:
+                push(fcsv, f.a)
+            cg_struct_fields[name] = cg_join(fcsv, ",")
+            let mut ments: list[str] = []
+            for m in it.xs:
+                push(ments, m.s1 + " " + name)
+                push(cg_m_units, uidx)
+                push(cg_m_snames, name)
+                push(cg_m_nodes, m)
+            cg_struct_methods[name] = cg_join(ments, "\n")
+            cg_struct_display[name] = it.s1
+        elif tag == "enum":
+            let mut vnames: list[str] = []
+            let mut arities: list[int] = []
+            for v in it.xs:
+                push(vnames, v.s1)
+                push(arities, len(v.ps))
+            let mut maxar = 0
+            for a in arities:
+                if a > maxar:
+                    maxar = a
+            let mut fnames: list[str] = ["tag"]
+            let mut bestlen = -1
+            let mut best = -1
+            let mut vi = 0
+            for v in it.xs:
+                if len(v.ps) > bestlen:
+                    bestlen = len(v.ps)
+                    best = vi
+                vi = vi + 1
+            if best >= 0:
+                for p in it.xs[best].ps:
+                    push(fnames, p.a)
+                let mut pi = maxar - bestlen
+                while pi > 0:
+                    push(fnames, "p" + str(maxar - pi))
+                    pi = pi - 1
+            let mut acsv: list[str] = []
+            for a in arities:
+                push(acsv, str(a))
+            let defname = "mnd_def_" + u.prefix + it.s1
+            push(cg_enums, str(uidx) + "|" + defname + "|" + it.s1 + "|" + cg_join(vnames, ",") + "|" + cg_join(acsv, ",") + "|" + str(maxar) + "|" + cg_join(fnames, ","))
+            cg_enummap[it.s1] = defname + "|" + cg_join(vnames, ",") + "|" + cg_join(acsv, ",")
+        elif tag == "def":
+            push(cg_fn_units, uidx)
+            push(cg_fn_nodes, it)
+            push(u.fns, it.s1)
+            u.fn_params[it.s1] = len(it.ps)
+            cg_fn_arity["mnd_fn_" + u.prefix + it.s1] = len(it.ps)
+        elif tag == "let" and not cg_lcontains(u.lets, it.s1):
+            push(u.lets, it.s1)
+            push(cg_gdecls, "static MndValue g_" + u.prefix + it.s1 + ";")
+
+# ---- binds ------------------------------------------------------------------
+
+def cg_resolve_binds(uidx: int):
+    let mut u = u_units[uidx]
+    for pend in u.pending:
+        let pp = split(pend, "|")
+        let src = int(pp[0])
+        let name = pp[1]
+        let mut alias = pp[2]
+        if alias == "":
+            alias = name
+        let r = cg_export(src, name)
+        if r == "":
+            cg_fail("cannot import name `" + name + "` from module `" + u_units[src].dotted + "`",
+                    int(pp[3]), int(pp[4]))
+        u.binds[alias] = r
+        if cg_kind(r) == "S":
+            u.structmap[alias] = cg_after_kind(r)
+    let nm: dict[str, str] = {}
+    for n in u.fns:
+        nm[n] = "mnd_fn_" + u.prefix + n
+    for n in u.lets:
+        nm[n] = "g_" + u.prefix + n
+    for bname in u.binds.keys():
+        nm[bname] = u.binds[bname]
+        let b = u.binds[bname]
+        if cg_kind(b) == "F":
+            let bp = split(cg_after_kind(b), "|")
+            cg_fn_arity[bp[0]] = int(bp[1])
+        elif cg_kind(b) == "E":
+            cg_enummap[bname] = cg_after_kind(b)
+    u.namemap = nm
+
+# ---- generic instantiations ----------------------------------------------------
+
+def cg_scan_instantiations():
+    for uidx in u_order:
+        let u = u_units[uidx]
+        for it in u.items:
+            if it.tag == "def":
+                cg_scan_stmts(uidx, it.xs)
+            elif it.tag == "struct":
+                for m in it.xs:
+                    cg_scan_stmts(uidx, m.xs)
+            elif it.tag == "let":
+                cg_scan_expr(uidx, it.x)
+
+def cg_scan_stmts(uidx: int, stmts: list[Node]):
+    for s in stmts:
+        let t = s.tag
+        if t == "let":
+            cg_scan_expr(uidx, s.x)
+        elif t == "assign":
+            cg_scan_expr(uidx, s.y)
+        elif t == "expr":
+            cg_scan_expr(uidx, s.x)
+        elif t == "return":
+            if s.x != nil:
+                cg_scan_expr(uidx, s.x)
+        elif t == "if":
+            for br in s.xs:
+                cg_scan_expr(uidx, br.x)
+                cg_scan_stmts(uidx, br.xs)
+            if s.y != nil:
+                cg_scan_stmts(uidx, s.y.xs)
+        elif t == "while":
+            cg_scan_expr(uidx, s.x)
+            cg_scan_stmts(uidx, s.xs)
+        elif t == "for":
+            cg_scan_expr(uidx, s.x)
+            cg_scan_stmts(uidx, s.xs)
+        elif t == "unsafe":
+            cg_scan_stmts(uidx, s.xs)
+
+def cg_scan_expr(uidx: int, e: Node):
+    if e == nil:
+        return
+    let t = e.tag
+    if t == "slit":
+        let nm = e.s1
+        if nm.contains("["):
+            cg_add_instantiation(uidx, nm)
+        for f in e.ps:
+            cg_scan_expr(uidx, f.v)
+    elif t == "bin":
+        cg_scan_expr(uidx, e.x)
+        cg_scan_expr(uidx, e.y)
+    elif t == "un":
+        cg_scan_expr(uidx, e.x)
+    elif t == "call":
+        cg_scan_expr(uidx, e.x)
+        for a in e.xs:
+            cg_scan_expr(uidx, a)
+    elif t == "index":
+        cg_scan_expr(uidx, e.x)
+        cg_scan_expr(uidx, e.y)
+    elif t == "field":
+        cg_scan_expr(uidx, e.x)
+    elif t == "list":
+        for x in e.xs:
+            cg_scan_expr(uidx, x)
+    elif t == "dict":
+        for kv in e.ps:
+            cg_scan_expr(uidx, kv.k)
+            cg_scan_expr(uidx, kv.v)
+
+def cg_add_instantiation(uidx: int, nm: str):
+    let u = u_units[uidx]
+    if u.structmap.has(nm):
+        return
+    let bi = cg_str_find(nm, "[")
+    if bi < 0:
+        return
+    let base = substr(nm, 0, bi)
+    if not u.structmap.has(base):
+        return
+    let bsym = u.structmap[base]
+    let inner = substr(nm, bi + 1, len(nm) - bi - 2)
+    let sym = bsym + "_" + cg_replace1(cg_replace1(cg_replace1(inner, "[", "_"), "]", "_"), ",", "__")
+    if not cg_struct_fields.has(sym):
+        push(cg_struct_order, sym)
+        cg_struct_fields[sym] = cg_struct_fields[bsym]
+        cg_struct_methods[sym] = cg_struct_methods[bsym]
+        cg_struct_display[sym] = cg_struct_display[bsym] + substr(nm, bi, len(nm) - bi)
+    u.structmap[nm] = sym
+
+let mut cg_temps_out: list[str] = []
+
+# ---- statements ---------------------------------------------------------------
+
+def cg_stmt_top(node: Node):
+    cg_stmt(node, cg_main)
+
+def cg_stmt(node: Node, out: list[str]):
+    let tag = node.tag
+    if tag == "let":
+        let val = cg_expr(node.x)
+        if len(cg_scopes) == 1 and cg_globals.has(node.s1):
+            push(out, cg_global_name(cg_globals[node.s1]) + " = " + val + ";")
+        else:
+            let cname = cg_declare(node.s1)
+            push(out, "MndValue " + cname + " = " + val + ";")
+    elif tag == "assign":
+        cg_assign(node, out)
+    elif tag == "expr":
+        push(out, "(void)(" + cg_expr(node.x) + ");")
+    elif tag == "return":
+        let mut v = "mnd_nil_v()"
+        if node.x != nil:
+            v = cg_expr(node.x)
+        push(out, "return " + v + ";")
+    elif tag == "if":
+        cg_gen_if(node, out)
+    elif tag == "match":
+        cg_gen_match(node, out)
+    elif tag == "while":
+        push(out, "while (mnd_truthy(" + cg_expr(node.x) + ")) {")
+        cg_push_scope()
+        for s in node.xs:
+            cg_stmt(s, out)
+        cg_pop_scope()
+        push(out, "}")
+    elif tag == "for":
+        cg_gen_for(node, out)
+    elif tag == "unsafe":
+        push(out, "{")
+        cg_push_scope()
+        for s in node.xs:
+            cg_stmt(s, out)
+        cg_pop_scope()
+        push(out, "}")
+    elif tag == "break":
+        push(out, "break;")
+    elif tag == "continue":
+        push(out, "continue;")
+    else:
+        cg_die("codegen: unknown statement `" + tag + "`")
+
+def cg_global_name(v: str) -> str:
+    let k = cg_kind(v)
+    if k == "N":
+        return v
+    return cg_after_kind(v)
+
+def cg_assign(node: Node, out: list[str]):
+    let target = node.x
+    if target.tag == "var":
+        let cname = cg_lookup(target.s1)
+        if cname == "":
+            push(out, "(void)mnd_undef_var(\"" + target.s1 + "\");")
+            return
+        let k = cg_kind(cname)
+        if k != "N" and k != "V":
+            cg_die("cannot assign to `" + target.s1 + "` here")
+        push(out, cg_val_of(cname) + " = " + cg_expr(node.y) + ";")
+    elif target.tag == "field":
+        let base = cg_expr(target.x)
+        let val = cg_expr(node.y)
+        let pre = cg_temps([base, val])
+        let ns = cg_temps_out
+        push(out, pre + " mnd_struct_set(" + ns[0] + ", " + cg_c_str_lit(target.s1) + ", " + ns[1] + ");")
+    else:
+        let base = cg_expr(target.x)
+        let key = cg_expr(target.y)
+        let val = cg_expr(node.y)
+        let pre = cg_temps([base, key, val])
+        let ns = cg_temps_out
+        push(out, pre + " mnd_index_set(" + ns[0] + ", " + ns[1] + ", " + ns[2] + ");")
+
+def cg_val_of(v: str) -> str:
+    if cg_kind(v) == "N":
+        return v
+    return cg_after_kind(v)
+
+def cg_gen_if(node: Node, out: list[str]):
+    let mut first = true
+    for br in node.xs:
+        let mut kw = "else if"
+        if first:
+            kw = "if"
+        push(out, kw + " (mnd_truthy(" + cg_expr(br.x) + ")) {")
+        first = false
+        cg_push_scope()
+        for s in br.xs:
+            cg_stmt(s, out)
+        cg_pop_scope()
+        push(out, "}")
+    if node.y != nil:
+        push(out, "else {")
+        cg_push_scope()
+        for s in node.y.xs:
+            cg_stmt(s, out)
+        cg_pop_scope()
+        push(out, "}")
+
+def cg_gen_for(node: Node, out: list[str]):
+    let name = node.s1
+    let it = node.x
+    let body = node.xs
+    if it.tag == "call" and it.x.tag == "var" and it.x.s1 == "range":
+        let args = it.xs
+        if len(args) == 1:
+            let fb = cg_newtmp()
+            push(out, "{")
+            push(out, "int64_t " + fb + " = mnd_as_i64(" + cg_expr(args[0]) + ");")
+            push(out, "for (int64_t fi = 0; fi < " + fb + "; fi += 1) {")
+        elif len(args) == 2:
+            let fa = cg_newtmp()
+            let fb = cg_newtmp()
+            push(out, "{")
+            push(out, "int64_t " + fa + " = mnd_as_i64(" + cg_expr(args[0]) + ");")
+            push(out, "int64_t " + fb + " = mnd_as_i64(" + cg_expr(args[1]) + ");")
+            push(out, "for (int64_t fi = " + fa + "; fi < " + fb + "; fi += 1) {")
+        else:
+            let fa = cg_newtmp()
+            let fb = cg_newtmp()
+            let fs = cg_newtmp()
+            push(out, "{")
+            push(out, "int64_t " + fa + " = mnd_as_i64(" + cg_expr(args[0]) + ");")
+            push(out, "int64_t " + fb + " = mnd_as_i64(" + cg_expr(args[1]) + ");")
+            push(out, "int64_t " + fs + " = mnd_as_i64(" + cg_expr(args[2]) + ");")
+            push(out, "if (" + fs + " == 0) mnd_panic(\"range() arg 3 must not be zero\");")
+            push(out, "for (int64_t fi = " + fa + "; (" + fs + " > 0 ? fi < " + fb + " : fi > " + fb + "); fi += " + fs + ") {")
+        cg_push_scope()
+        let vc = cg_declare(name)
+        push(out, "MndValue " + vc + " = mnd_int_v(fi);")
+        for s in body:
+            cg_stmt(s, out)
+        cg_pop_scope()
+        push(out, "}")
+        push(out, "}")
+        return
+    let fv = cg_newtmp()
+    push(out, "{")
+    push(out, "MndValue " + fv + " = mnd_iter_view(" + cg_expr(it) + ");")
+    push(out, "int64_t fn = mnd_iter_len(" + fv + ");")
+    push(out, "for (int64_t fi = 0; fi < fn; fi += 1) {")
+    cg_push_scope()
+    let vc = cg_declare(name)
+    push(out, "MndValue " + vc + " = mnd_iter_get(" + fv + ", fi);")
+    for s in body:
+        cg_stmt(s, out)
+    cg_pop_scope()
+    push(out, "}")
+    push(out, "}")
+
+# ---- match -------------------------------------------------------------------
+
+def cg_pat_cond(pat: Node, acc: str) -> str:
+    let kind = pat.s1
+    if kind == "lit":
+        return "mnd_eq(" + acc + ", " + cg_expr(pat.x) + ")"
+    if kind == "variant":
+        let mut em = pat.x.s1
+        if em == "":
+            let mut cands: list[str] = []
+            for k in cg_enummap.keys():
+                let ep = split(cg_enummap[k], "|")
+                if cg_lcontains(split(ep[1], ","), pat.s2):
+                    push(cands, k)
+            if len(cands) == 1:
+                em = cands[0]
+            else:
+                em = "Result"
+        let ep = split(cg_enummap[em], "|")
+        let defname = ep[0]
+        let vnames = split(ep[1], ",")
+        let tag = cg_lindex(vnames, pat.s2)
+        let mut cond = "(" + acc + ".tag == MND_STRUCT && " + acc + ".u.st->def == &" + defname + " && " + acc + ".u.st->fields[0].u.i == " + str(tag) + ")"
+        let subs = pat.xs
+        let mut i = 0
+        while i < len(subs):
+            let sp = subs[i]
+            if sp.s1 == "lit":
+                cond = cond + " && mnd_eq(" + acc + ".u.st->fields[" + str(1 + i) + "], " + cg_expr(sp.x) + ")"
+            elif sp.s1 == "variant":
+                cond = cond + " && " + cg_pat_cond(sp, acc + ".u.st->fields[" + str(1 + i) + "]")
+            i = i + 1
+        return cond
+    return "1"
+
+def cg_pat_binds(pat: Node, acc: str, out: list[str]):
+    let kind = pat.s1
+    if kind == "bind":
+        let pc = cg_declare(pat.s2)
+        push(out, "            MndValue " + pc + " = " + acc + ";")
+    elif kind == "variant":
+        let subs = pat.xs
+        let mut i = 0
+        while i < len(subs):
+            cg_pat_binds(subs[i], acc + ".u.st->fields[" + str(1 + i) + "]", out)
+            i = i + 1
+
+def cg_gen_match(node: Node, out: list[str]):
+    let subject = node.x
+    let cases = node.xs
+    let tmp = cg_newtmp()
+    push(out, "({ MndValue " + tmp + " = " + cg_expr(subject) + ";")
+    let mut opener = "    if"
+    for c in cases:
+        push(out, "    " + opener + " (" + cg_pat_cond(c.x, tmp) + ") {")
+        opener = "} else if"
+        cg_push_scope()
+        cg_pat_binds(c.x, tmp, out)
+        for s in c.xs:
+            cg_stmt(s, out)
+        cg_pop_scope()
+    push(out, "    } else {")
+    push(out, "        mnd_panic(\"match: no arm matched the value\");")
+    push(out, "    } });")
+
+# ---- expressions ---------------------------------------------------------------
+
+def cg_temps(exprs: list[str]) -> str:
+    cg_temps_out = []
+    let mut pre = ""
+    for e in exprs:
+        let t = cg_newtmp()
+        pre = pre + "MndValue " + t + " = " + e + ";"
+        push(cg_temps_out, t)
+    return pre
+
+def cg_calln(fn: str, exprs: list[str]) -> str:
+    if len(exprs) == 0:
+        return fn + "()"
+    if len(exprs) == 1:
+        return fn + "(" + exprs[0] + ")"
+    let pre = cg_temps(exprs)
+    return "({ " + pre + " " + fn + "(" + cg_join(cg_temps_out, ", ") + "); })"
+
+def cg_call_arr(fn: str, exprs: list[str]) -> str:
+    if len(exprs) == 0:
+        return fn + "(0, NULL)"
+    let pre = cg_temps(exprs)
+    return "({ " + pre + " " + fn + "(" + str(len(exprs)) + ", (const MndValue[]){" + cg_join(cg_temps_out, ", ") + "}); })"
+
+def cg_fn_value(cname: str) -> str:
+    let tr = "mnd_tr_" + substr(cname, 7, len(cname) - 7)
+    let mut k = 0
+    if cg_fn_arity.has(cname):
+        k = cg_fn_arity[cname]
+    return "mnd_fn_val(" + tr + ", NULL, " + str(k) + ")"
+
+def cg_value_call(cv: str, name: str, es: list[str]) -> str:
+    let cvv = cg_val_of(cv)
+    let mut pre = ""
+    let mut arr = "NULL"
+    if len(es) > 0:
+        pre = cg_temps(es)
+        arr = "(const MndValue[]){" + cg_join(cg_temps_out, ", ") + "}"
+    return "({ " + pre + " mnd_call_value(" + cvv + ", " + cg_c_str_lit(name) + ", " + str(len(es)) + ", " + arr + "); })"
+
+def cg_module_ref(node: Node) -> int:
+    if node.tag == "var":
+        for sc in cg_scopes:
+            if sc.has(node.s1):
+                return -1
+        if cg_globals.has(node.s1):
+            let b = cg_globals[node.s1]
+            if cg_kind(b) == "M":
+                return int(cg_after_kind(b))
+        return -1
+    if node.tag == "field":
+        let base = cg_module_ref(node.x)
+        if base < 0:
+            return -1
+        let r = cg_export(base, node.s1)
+        if r != "" and cg_kind(r) == "M":
+            return int(cg_after_kind(r))
+    return -1
+
+def cg_module_value(node: Node) -> str:
+    let m = cg_module_ref(node.x)
+    if m < 0:
+        return ""
+    let r = cg_export(m, node.s1)
+    if r == "":
+        cg_die("module `" + u_units[m].dotted + "` has no member `" + node.s1 + "`")
+    let k = cg_kind(r)
+    if k == "G":
+        return cg_after_kind(r)
+    if k == "F":
+        let fp = split(cg_after_kind(r), "|")
+        return cg_fn_value(fp[0])
+    if k == "S":
+        cg_die("`" + u_units[m].dotted + "." + node.s1 + "` is a struct; import it with `from` and use `" + node.s1 + "{...}`")
+    cg_die("cannot use module `" + u_units[m].dotted + "` as a value")
+    return ""
+
+let cg_builtins: dict[str, str] = {
+    "print": "mnd_bi_print", "eprint": "mnd_bi_eprint", "len": "mnd_bi_len",
+    "str": "mnd_bi_str", "int": "mnd_bi_int", "f64": "mnd_bi_f64",
+    "chr": "mnd_bi_chr", "ord": "mnd_bi_ord", "push": "mnd_bi_push",
+    "pop": "mnd_bi_pop",
+    "split": "mnd_bi_split", "substr": "mnd_bi_substr",
+    "read_file": "mnd_bi_read_file", "write_file": "mnd_bi_write_file",
+    "file_exists": "mnd_bi_file_exists",
+    "dir_exists": "mnd_bi_dir_exists",
+    "args": "mnd_bi_args", "fatal": "mnd_bi_fatal", "exit": "mnd_bi_exit",
+    "range": "mnd_range_err",
+    "alloc": "mnd_bi_alloc", "arena_new": "mnd_bi_arena_new",
+    "arena_alloc": "mnd_bi_arena_alloc", "arena_free": "mnd_bi_arena_free",
+    "ptr_len": "mnd_bi_ptr_len", "is_null": "mnd_bi_is_null",
+    "map": "mnd_bi_map", "filter": "mnd_bi_filter", "sort": "mnd_bi_sort",
+    "abs": "mnd_bi_abs", "sqrt": "mnd_bi_sqrt", "floor": "mnd_bi_floor",
+    "ceil": "mnd_bi_ceil", "round": "mnd_bi_round", "pow": "mnd_bi_pow",
+}
+
+def cg_expr(node: Node) -> str:
+    let tag = node.tag
+    if tag == "num":
+        let n = node.i1
+        if n == -9223372036854775808:
+            return "mnd_int_v((-9223372036854775807LL) - 1)"
+        return "mnd_int_v(" + str(n) + "LL)"
+    if tag == "fnum":
+        let v = node.f1
+        let inf = 1.0 / 0.0
+        if v == inf:
+            return "mnd_f64_v((double)INFINITY)"
+        if v == 0.0 - inf:
+            return "mnd_f64_v(-(double)INFINITY)"
+        return "mnd_f64_v(" + str(v) + ")"
+    if tag == "str":
+        return "mnd_str_lit(" + cg_c_str_lit(node.s1) + ", " + str(cg_c_str_len(node.s1)) + ")"
+    if tag == "bool":
+        if node.b1:
+            return "mnd_bool_v(1)"
+        return "mnd_bool_v(0)"
+    if tag == "nil":
+        return "mnd_nil_v()"
+    if tag == "var":
+        let cname = cg_lookup(node.s1)
+        if cname == "":
+            return "mnd_undef_var(\"" + node.s1 + "\")"
+        let k = cg_kind(cname)
+        if k == "N":
+            if substr(cname, 0, 7) == "mnd_fn_":
+                return cg_fn_value(cname)
+            return cname
+        if k == "V":
+            return cg_after_kind(cname)
+        if k == "G":
+            return cg_after_kind(cname)
+        if k == "F":
+            return cg_fn_value(split(cg_after_kind(cname), "|")[0])
+        cg_die("`" + node.s1 + "` cannot be used as a value here")
+        return ""
+    if tag == "list":
+        let mut es: list[str] = []
+        for x in node.xs:
+            push(es, cg_expr(x))
+        return cg_call_arr("mnd_list_lit", es)
+    if tag == "dict":
+        let mut es: list[str] = []
+        for p in node.ps:
+            push(es, cg_expr(p.k))
+            push(es, cg_expr(p.v))
+        return cg_call_arr("mnd_dict_lit", es)
+    if tag == "slit":
+        let mut es: list[str] = []
+        let mut names: list[str] = []
+        for p in node.ps:
+            push(es, cg_expr(p.v))
+            push(names, cg_c_str_lit(p.a))
+        let mut pre = ""
+        let mut arr = "NULL"
+        let mut narr = "NULL"
+        if len(es) > 0:
+            pre = cg_temps(es)
+            arr = "(const MndValue[]){" + cg_join(cg_temps_out, ", ") + "}"
+            narr = "(const char *const[]){" + cg_join(names, ", ") + "}"
+        let mut sym = node.s1
+        if cg_structmap.has(node.s1):
+            sym = cg_structmap[node.s1]
+        return "({ " + pre + " mnd_struct_lit(&mnd_def_" + sym + ", " + str(len(es)) + ", " + narr + ", " + arr + "); })"
+    if tag == "question":
+        let tmp = cg_newtmp()
+        return "({ MndValue " + tmp + " = " + cg_expr(node.x) + "; if (" + tmp + ".u.st->fields[0].u.i == 1) { return " + tmp + "; } " + tmp + ".u.st->fields[1]; })"
+    if tag == "fnexpr":
+        return cg_gen_fnexpr(node)
+    if tag == "field":
+        let mv = cg_module_value(node)
+        if mv != "":
+            return mv
+        if node.x.tag == "var":
+            let en = node.x.s1
+            if cg_enummap.has(en):
+                let ep = split(cg_enummap[en], "|")
+                let vnames = split(ep[1], ",")
+                if not cg_lcontains(vnames, node.s1):
+                    cg_die("enum `" + en + "` has no variant `" + node.s1 + "`")
+                let tag_i = cg_lindex(vnames, node.s1)
+                let arities = split(ep[2], ",")
+                if int(arities[tag_i]) > 0:
+                    cg_die("constructor `" + en + "." + node.s1 + "` takes " + arities[tag_i] + " argument(s)")
+                return "mnd_enum_lit(&" + ep[0] + ", " + str(tag_i) + ", 0, NULL)"
+        return "mnd_struct_get(" + cg_expr(node.x) + ", " + cg_c_str_lit(node.s1) + ")"
+    if tag == "index":
+        let base = cg_expr(node.x)
+        let key = cg_expr(node.y)
+        let pre = cg_temps([base, key])
+        let ns = cg_temps_out
+        return "({ " + pre + " mnd_index_get(" + ns[0] + ", " + ns[1] + "); })"
+    if tag == "bin":
+        return cg_gen_bin(node)
+    if tag == "un":
+        if node.s1 == "-":
+            return "mnd_neg(" + cg_expr(node.x) + ")"
+        return "mnd_not(" + cg_expr(node.x) + ")"
+    if tag == "call":
+        return cg_gen_call(node)
+    cg_die("codegen: unknown expression '" + tag + "'")
+    return ""
+
+def cg_gen_bin(node: Node) -> str:
+    let op = node.s1
+    let l = cg_expr(node.x)
+    let r = cg_expr(node.y)
+    if op == "and":
+        let t = cg_newtmp()
+        return "({ MndValue " + t + " = " + l + "; mnd_bool_v(mnd_truthy(" + t + ") && mnd_truthy(" + r + ")); })"
+    if op == "or":
+        let t = cg_newtmp()
+        return "({ MndValue " + t + " = " + l + "; mnd_bool_v(mnd_truthy(" + t + ") || mnd_truthy(" + r + ")); })"
+    let pre = cg_temps([l, r])
+    let ns = cg_temps_out
+    let a = ns[0]
+    let b = ns[1]
+    if op == "==":
+        return "({ " + pre + " mnd_bool_v(mnd_eq(" + a + ", " + b + ")); })"
+    if op == "!=":
+        return "({ " + pre + " mnd_bool_v(!mnd_eq(" + a + ", " + b + ")); })"
+    if op == "<":
+        return "({ " + pre + " mnd_lt(" + a + ", " + b + "); })"
+    if op == "<=":
+        return "({ " + pre + " mnd_le(" + a + ", " + b + "); })"
+    if op == ">":
+        return "({ " + pre + " mnd_gt(" + a + ", " + b + "); })"
+    if op == ">=":
+        return "({ " + pre + " mnd_ge(" + a + ", " + b + "); })"
+    if op == "+":
+        return "({ " + pre + " mnd_add(" + a + ", " + b + "); })"
+    if op == "-":
+        return "({ " + pre + " mnd_sub(" + a + ", " + b + "); })"
+    if op == "*":
+        return "({ " + pre + " mnd_mul(" + a + ", " + b + "); })"
+    if op == "/":
+        return "({ " + pre + " mnd_div(" + a + ", " + b + "); })"
+    return "({ " + pre + " mnd_rem(" + a + ", " + b + "); })"
+
+def cg_gen_call(node: Node) -> str:
+    let fnode = node.x
+    if fnode.tag == "field":
+        let m = cg_module_ref(fnode.x)
+        if m >= 0:
+            let r = cg_export(m, fnode.s1)
+            if r == "":
+                cg_die("module `" + u_units[m].dotted + "` has no member `" + fnode.s1 + "`")
+            if cg_kind(r) != "F":
+                cg_die("`" + u_units[m].dotted + "." + fnode.s1 + "` is not callable")
+            let fp = split(cg_after_kind(r), "|")
+            let mut es: list[str] = []
+            for a in node.xs:
+                push(es, cg_expr(a))
+            return cg_calln(fp[0], es)
+        if fnode.x.tag == "var":
+            let en = fnode.x.s1
+            if cg_enummap.has(en):
+                let ep = split(cg_enummap[en], "|")
+                let vnames = split(ep[1], ",")
+                if not cg_lcontains(vnames, fnode.s1):
+                    cg_die("enum `" + en + "` has no variant `" + fnode.s1 + "`")
+                let tag_i = cg_lindex(vnames, fnode.s1)
+                let arities = split(ep[2], ",")
+                let mut es: list[str] = []
+                for a in node.xs:
+                    push(es, cg_expr(a))
+                if len(es) != int(arities[tag_i]):
+                    cg_die("constructor `" + en + "." + fnode.s1 + "` takes " + arities[tag_i] + " argument(s) but " + str(len(es)) + " were supplied")
+                let mut pre = ""
+                let mut arr = "NULL"
+                if len(es) > 0:
+                    pre = cg_temps(es)
+                    arr = "(const MndValue[]){" + cg_join(cg_temps_out, ", ") + "}"
+                return "({ " + pre + " mnd_enum_lit(&" + ep[0] + ", " + str(tag_i) + ", " + str(len(es)) + ", " + arr + "); })"
+        let recv = cg_expr(fnode.x)
+        let mname = fnode.s1
+        let pre_r = cg_temps([recv])
+        let nr = cg_temps_out
+        let mut es: list[str] = []
+        for a in node.xs:
+            push(es, cg_expr(a))
+        let mut pre_a = ""
+        let mut arr = "NULL"
+        if len(es) > 0:
+            pre_a = cg_temps(es)
+            arr = "(const MndValue[]){" + cg_join(cg_temps_out, ", ") + "}"
+        return "({ " + pre_r + " " + pre_a + " mnd_call_method(" + nr[0] + ", " + cg_c_str_lit(mname) + ", " + str(len(es)) + ", " + arr + "); })"
+    if fnode.tag != "var":
+        let ct = cg_expr(fnode)
+        let mut es: list[str] = []
+        for a in node.xs:
+            push(es, cg_expr(a))
+        return cg_value_call(ct, "<expr>", es)
+    let name = fnode.s1
+    if name == "Ok" or name == "Err":
+        if len(node.xs) != 1:
+            cg_die("constructor `Result." + name + "` takes 1 argument but " + str(len(node.xs)) + " were given")
+        let mut es: list[str] = []
+        for a in node.xs:
+            push(es, cg_expr(a))
+        let pre = cg_temps(es)
+        let na = cg_temps_out
+        let mut tagv = 0
+        if name == "Err":
+            tagv = 1
+        return "({ " + pre + " mnd_enum_lit(&mnd_def_Result, " + str(tagv) + ", 1, (const MndValue[]){" + na[0] + "}); })"
+    let mut es: list[str] = []
+    for a in node.xs:
+        push(es, cg_expr(a))
+    if cg_builtins.has(name):
+        return cg_calln(cg_builtins[name], es)
+    let cv = cg_lookup_scope(name)
+    if cv != "":
+        return cg_value_call(cv, name, es)
+    if cg_globals.has(name):
+        let b = cg_globals[name]
+        let k = cg_kind(b)
+        if k == "F":
+            return cg_calln(split(cg_after_kind(b), "|")[0], es)
+        if k != "N":
+            cg_die("`" + name + "` is not callable here")
+        if substr(b, 0, 2) == "g_":
+            return cg_value_call(b, name, es)
+        return cg_calln(b, es)
+    return cg_calln("mnd_fn_" + name, es)
+
+def cg_lookup_scope(name: str) -> str:
+    let mut i = len(cg_scopes) - 1
+    while i >= 0:
+        if cg_scopes[i].has(name):
+            return cg_scopes[i][name]
+        i = i - 1
+    return ""
+
+# ---- functions as values -----------------------------------------------------
+
+def cg_setcopy(bound: dict[str, bool]) -> dict[str, bool]:
+    let mut out: dict[str, bool] = {}
+    for k in bound.keys():
+        out[k] = true
+    return out
+
+def cg_need_stmts(stmts: list[Node], bound: dict[str, bool], out: dict[str, bool]):
+    for s in stmts:
+        cg_need_stmt(s, bound, out)
+
+def cg_need_stmt(s: Node, bound: dict[str, bool], out: dict[str, bool]):
+    let t = s.tag
+    if t == "let":
+        cg_need_expr(s.x, bound, out)
+        out[s.s1] = true
+    elif t == "assign":
+        if s.x.tag != "var":
+            cg_need_expr(s.x, bound, out)
+        cg_need_expr(s.y, bound, out)
+    elif t == "expr":
+        cg_need_expr(s.x, bound, out)
+    elif t == "return":
+        if s.x != nil:
+            cg_need_expr(s.x, bound, out)
+    elif t == "if":
+        for br in s.xs:
+            cg_need_expr(br.x, bound, out)
+            cg_need_stmts(br.xs, cg_setcopy(bound), out)
+        if s.y != nil:
+            cg_need_stmts(s.y.xs, cg_setcopy(bound), out)
+    elif t == "while":
+        cg_need_expr(s.x, bound, out)
+        cg_need_stmts(s.xs, cg_setcopy(bound), out)
+    elif t == "for":
+        cg_need_expr(s.x, bound, out)
+        let b2 = cg_setcopy(bound)
+        b2[s.s1] = true
+        cg_need_stmts(s.xs, b2, out)
+    elif t == "unsafe":
+        cg_need_stmts(s.xs, bound, out)
+
+def cg_need_expr(e: Node, bound: dict[str, bool], out: dict[str, bool]):
+    if e == nil:
+        return
+    let t = e.tag
+    if t == "var":
+        if not bound.has(e.s1):
+            out[e.s1] = true
+    elif t == "bin":
+        cg_need_expr(e.x, bound, out)
+        cg_need_expr(e.y, bound, out)
+    elif t == "un":
+        cg_need_expr(e.x, bound, out)
+    elif t == "question":
+        cg_need_expr(e.x, bound, out)
+    elif t == "call":
+        cg_need_expr(e.x, bound, out)
+        for a in e.xs:
+            cg_need_expr(a, bound, out)
+    elif t == "index":
+        cg_need_expr(e.x, bound, out)
+        cg_need_expr(e.y, bound, out)
+    elif t == "field":
+        cg_need_expr(e.x, bound, out)
+    elif t == "list":
+        for x in e.xs:
+            cg_need_expr(x, bound, out)
+    elif t == "dict":
+        for kv in e.ps:
+            cg_need_expr(kv.k, bound, out)
+            cg_need_expr(kv.v, bound, out)
+    elif t == "slit":
+        for f in e.ps:
+            cg_need_expr(f.v, bound, out)
+    elif t == "fnexpr":
+        let inner = cg_setcopy(bound)
+        for p in e.ps:
+            inner[p.a] = true
+        cg_need_stmts(e.xs, inner, out)
+
+def cg_gen_fnexpr(node: Node) -> str:
+    let params = node.ps
+    let body = node.xs
+    cg_lam_n = cg_lam_n + 1
+    let cname = "mnd_fn_lam_" + str(cg_lam_n)
+    let need: dict[str, bool] = {}
+    let pbound: dict[str, bool] = {}
+    for p in params:
+        pbound[p.a] = true
+    cg_need_stmts(body, pbound, need)
+    let mut caps: list[str] = []
+    let mut capnames: list[str] = []
+    for nm in sort(need.keys()):
+        let cv = cg_lookup_scope(nm)
+        if cv != "":
+            push(caps, nm + " " + cv)
+            push(capnames, nm)
+    push(cg_protos, "static MndValue " + cname + "(void *, int64_t, const MndValue *);")
+    let lam_body: list[str] = []
+    push(cg_lam_queue, lam_body)
+    cg_push_scope()
+    let mut decls: list[str] = []
+    let mut i = 0
+    for p in params:
+        let pc = cg_declare(p.a)
+        push(decls, "MndValue " + pc + " = args[" + str(i) + "];")
+        i = i + 1
+    push(lam_body, "static MndValue " + cname + "(void *mnd_cl, int64_t n, const MndValue *args) {")
+    push(lam_body, "    (void)n;")
+    if len(caps) > 0:
+        push(lam_body, "    const MndValue *cl_v = (const MndValue *)mnd_cl;")
+        let mut ci = 0
+        for cap in caps:
+            let cp = split(cap, " ")
+            cg_declare_expr(cp[0], "cl_v[" + str(ci) + "]")
+            ci = ci + 1
+    else:
+        push(lam_body, "    (void)mnd_cl;")
+    for d in decls:
+        push(lam_body, "    " + d)
+    for s in body:
+        cg_stmt(s, lam_body)
+    push(lam_body, "    return mnd_nil_v();")
+    push(lam_body, "}")
+    cg_pop_scope()
+    let k = len(params)
+    if len(caps) == 0:
+        return "mnd_fn_val(" + cname + ", NULL, " + str(k) + ")"
+    let mut parts: list[str] = ["({ MndValue *cl_e = mnd_alloc(sizeof(MndValue) * " + str(len(caps)) + ");"]
+    let mut ci = 0
+    for cap in caps:
+        let cp = split(cap, " ")
+        push(parts, " cl_e[" + str(ci) + "] = " + cg_val_of(cp[1]) + ";")
+        ci = ci + 1
+    push(parts, " mnd_fn_val(" + cname + ", cl_e, " + str(len(caps)) + "); })")
+    return cg_join(parts, "")
+
+# ---- functions -----------------------------------------------------------------
+
+def cg_gen_fn(uidx: int, f: Node, sname: str):
+    let name = f.s1
+    let params = f.ps
+    let body = f.xs
+    cg_globals = u_units[uidx].namemap
+    cg_structmap = u_units[uidx].structmap
+    cg_push_scope()
+    let mut decls: list[str] = []
+    let mut arith = ""
+    let mut sig = ""
+    if sname != "":
+        let want = len(params) - 1
+        arith = "if (n != " + str(want) + ") mnd_panic_arity(\"" + name + "\", " + str(want) + ", n);"
+        cg_declare("self")
+        push(decls, "MndValue " + cg_val_of(cg_lookup("self")) + " = recv;")
+        let mut pi = 1
+        while pi < len(params):
+            let pc = cg_declare(params[pi].a)
+            push(decls, "MndValue " + pc + " = args[" + str(pi - 1) + "];")
+            pi = pi + 1
+        sig = "static MndValue mnd_m_" + sname + "_" + name + "(MndValue recv, int64_t n, const MndValue *args)"
+    else:
+        let mut psigs: list[str] = []
+        for p in params:
+            let pc = cg_declare(p.a)
+            push(psigs, "MndValue " + pc)
+        let mut joined = cg_join(psigs, ", ")
+        if len(psigs) == 0:
+            joined = "void"
+        sig = "static MndValue mnd_fn_" + u_units[uidx].prefix + name + "(" + joined + ")"
+    push(cg_bodies, sig + " {")
+    if arith != "":
+        push(cg_bodies, "    " + arith)
+    for d in decls:
+        push(cg_bodies, "    " + d)
+    for s in body:
+        cg_stmt(s, cg_bodies)
+    push(cg_bodies, "    return mnd_nil_v();")
+    push(cg_bodies, "}")
+    cg_pop_scope()
+
+def cg_gen_trampoline(uidx: int, f: Node):
+    let name = f.s1
+    let params = f.ps
+    let cname = "mnd_fn_" + u_units[uidx].prefix + name
+    let tr = "mnd_tr_" + u_units[uidx].prefix + name
+    let k = len(params)
+    push(cg_protos, "static MndValue " + tr + "(void *, int64_t, const MndValue *);")
+    push(cg_bodies, "static MndValue " + tr + "(void *mnd_env, int64_t n, const MndValue *args) {")
+    push(cg_bodies, "    (void)mnd_env;")
+    if k == 0:
+        push(cg_bodies, "    (void)n; (void)args;")
+        push(cg_bodies, "    return " + cname + "();")
+    else:
+        push(cg_bodies, "    if (n != " + str(k) + ") mnd_panic_arity(\"" + name + "\", " + str(k) + ", n);")
+        let mut args: list[str] = []
+        let mut i = 0
+        while i < k:
+            push(args, "args[" + str(i) + "]")
+            i = i + 1
+        push(cg_bodies, "    return " + cname + "(" + cg_join(args, ", ") + ");")
+    push(cg_bodies, "}")
+
+# ---- top level -----------------------------------------------------------------
+
+def cg_gen_init(uidx: int):
+    let u = u_units[uidx]
+    if u.path == "":
+        return
+    cg_globals = u.namemap
+    cg_structmap = u.structmap
+    let mut stmts: list[Node] = []
+    for it in u.items:
+        if it.tag != "import" and it.tag != "from" and it.tag != "def" and it.tag != "struct" and it.tag != "enum":
+            push(stmts, it)
+    let mut deps: list[int] = []
+    for d in u.import_seq:
+        if u_units[d].path != "":
+            push(deps, d)
+    if u.dotted == "":
+        for d in deps:
+            push(cg_main, "mnd_init_" + u_units[d].prefix + "();")
+        for it in stmts:
+            cg_stmt_top(it)
+        return
+    push(cg_bodies, "static void mnd_init_" + u.prefix + "(void) {")
+    push(cg_bodies, "    if (mnd_inited_" + u.prefix + ") { return; }")
+    push(cg_bodies, "    mnd_inited_" + u.prefix + " = 1;")
+    for d in deps:
+        push(cg_bodies, "    mnd_init_" + u_units[d].prefix + "();")
+    for it in stmts:
+        cg_stmt(it, cg_bodies)
+    push(cg_bodies, "}")
+
+def cg_generate() -> list[str]:
+    for uidx in u_order:
+        cg_collect(uidx)
+    for uidx in u_order:
+        cg_resolve_binds(uidx)
+    cg_scan_instantiations()
+    let mut mi = 0
+    while mi < len(cg_m_nodes):
+        push(cg_protos, "static MndValue mnd_m_" + cg_m_snames[mi] + "_" + cg_m_nodes[mi].s1 + "(MndValue, int64_t, const MndValue *);")
+        mi = mi + 1
+    let mut fi = 0
+    while fi < len(cg_fn_nodes):
+        let f = cg_fn_nodes[fi]
+        let mut ps: list[str] = []
+        for p in f.ps:
+            push(ps, "MndValue")
+        let mut joined = cg_join(ps, ", ")
+        if len(ps) == 0:
+            joined = "void"
+        push(cg_protos, "static MndValue mnd_fn_" + u_units[cg_fn_units[fi]].prefix + f.s1 + "(" + joined + ");")
+        fi = fi + 1
+    for uidx in u_order:
+        let u = u_units[uidx]
+        if u.path != "" and u.dotted != "":
+            push(cg_protos, "static void mnd_init_" + u.prefix + "(void);")
+            push(cg_gdecls, "static int mnd_inited_" + u.prefix + " = 0;")
+    for sname in cg_struct_order:
+        let fields = cg_struct_fields[sname]
+        let fcsv: list[str] = []
+        if fields != "":
+            for f in split(fields, ","):
+                push(fcsv, cg_c_str_lit(f))
+        let mut farr = cg_join(fcsv, ", ")
+        if len(fcsv) == 0:
+            farr = "\"\""
+        let ments: list[str] = []
+        let mraw = cg_struct_methods[sname]
+        if mraw != "":
+            for ent in split(mraw, "\n"):
+                let ep = split(ent, " ")
+                push(ments, "{\"" + ep[0] + "\", mnd_m_" + ep[1] + "_" + ep[0] + "}")
+        let mut marr = cg_join(ments, ", ")
+        if len(ments) == 0:
+            marr = "{0, 0}"
+        push(cg_tables, "static const char *mnd_fld_" + sname + "[] = {" + farr + "};")
+        push(cg_tables, "static const MndMethodEntry mnd_mtab_" + sname + "[] = {" + marr + "};")
+        push(cg_tables, "static const MndStructDef mnd_def_" + sname + " = {\"" + cg_struct_display[sname] + "\", " + str(len(fcsv)) + ", mnd_fld_" + sname + ", " + str(len(ments)) + ", mnd_mtab_" + sname + ", 0, NULL, NULL, 0};")
+    push(cg_enums, "-1|mnd_def_Result|Result|Ok,Err|1,1|1|tag,p0")
+    for enc in cg_enums:
+        let ep = split(enc, "|")
+        let defname = ep[1]
+        let display = ep[2]
+        let vnames: list[str] = []
+        if ep[3] != "":
+            for v in split(ep[3], ","):
+                push(vnames, v)
+        let arities: list[str] = []
+        if ep[4] != "":
+            for a in split(ep[4], ","):
+                push(arities, a)
+        let maxar = int(ep[5])
+        let fnames: list[str] = []
+        if ep[6] != "":
+            for f in split(ep[6], ","):
+                push(fnames, f)
+        let mut farr: list[str] = []
+        for f in fnames:
+            push(farr, cg_c_str_lit(f))
+        let mut fs = cg_join(farr, ", ")
+        if len(farr) == 0:
+            fs = "\"\""
+        let mut varr: list[str] = []
+        for v in vnames:
+            push(varr, cg_c_str_lit(v))
+        let mut vs = cg_join(varr, ", ")
+        if len(varr) == 0:
+            vs = "\"\""
+        let mut iarr = cg_join(arities, ", ")
+        if len(arities) == 0:
+            iarr = "0"
+        push(cg_tables, "static const char *mnd_fld_" + defname + "[] = {" + fs + "};")
+        push(cg_tables, "static const char *mnd_vars_" + defname + "[] = {" + vs + "};")
+        push(cg_tables, "static const int64_t mnd_vari_" + defname + "[] = {" + iarr + "};")
+        push(cg_tables, "static const MndMethodEntry mnd_mtab_" + defname + "[] = {{0, 0}};")
+        push(cg_tables, "static const MndStructDef " + defname + " = {\"" + display + "\", " + str(1 + maxar) + ", mnd_fld_" + defname + ", 0, mnd_mtab_" + defname + ", 1, mnd_vars_" + defname + ", mnd_vari_" + defname + ", " + str(len(vnames)) + "};")
+    let mut mi = 0
+    while mi < len(cg_m_nodes):
+        cg_gen_fn(cg_m_units[mi], cg_m_nodes[mi], cg_m_snames[mi])
+        mi = mi + 1
+    let mut fi = 0
+    while fi < len(cg_fn_nodes):
+        cg_gen_fn(cg_fn_units[fi], cg_fn_nodes[fi], "")
+        fi = fi + 1
+    fi = 0
+    while fi < len(cg_fn_nodes):
+        cg_gen_trampoline(cg_fn_units[fi], cg_fn_nodes[fi])
+        fi = fi + 1
+    for uidx in u_order:
+        cg_gen_init(uidx)
+    let parts: list[str] = [cruntime.RUNTIME, ""]
+    push(parts, "/* ---- generated program ---- */")
+    for p in cg_protos:
+        push(parts, p)
+    for t in cg_tables:
+        push(parts, t)
+    push(parts, "")
+    for g in cg_gdecls:
+        push(parts, g)
+    for b in cg_bodies:
+        push(parts, b)
+    for lam in cg_lam_queue:
+        for line in lam:
+            push(parts, line)
+    push(parts, "")
+    push(parts, "int main(int argc, char **argv) {")
+    push(parts, "    mnd_g_args = mnd_rt_args(argc, argv);")
+    for line in cg_main:
+        push(parts, "    " + line)
+    push(parts, "    return 0;")
+    push(parts, "}")
+    return parts
+
+def emit_entry(path: str):
+    cg_load_entry(path)
+    let parts = cg_generate()
+    for p in parts:
+        print(p)

@@ -48,9 +48,11 @@ def lx_string(st: LexState, s: str, j: int, line: int, col: int) -> int:
     let n = len(s)
     let mut k = j + 1
     let mut out = ""
+    let mut chunk = ""
     while k < n:
         let c = s[k]
         if c == "\"":
+            out = out + chunk
             lx_emit(st, "str", out, line, col)
             return k + 1
         if c == "\\":
@@ -58,22 +60,25 @@ def lx_string(st: LexState, s: str, j: int, line: int, col: int) -> int:
                 die_parse("unterminated string literal", line, col)
             let e = s[k + 1]
             if e == "n":
-                out = out + "\n"
+                chunk = chunk + "\n"
             elif e == "t":
-                out = out + "\t"
+                chunk = chunk + "\t"
             elif e == "r":
-                out = out + "\r"
+                chunk = chunk + "\r"
             elif e == "0":
-                out = out + "\0"
+                chunk = chunk + "\0"
             elif e == "\"":
-                out = out + "\""
+                chunk = chunk + "\""
             elif e == "\\":
-                out = out + "\\"
+                chunk = chunk + "\\"
             else:
                 die_parse("invalid escape sequence `\\" + e + "`", line, col)
             k = k + 2
         else:
-            out = out + c
+            chunk = chunk + c
+            if len(chunk) >= 4096:
+                out = out + chunk
+                chunk = ""
             k = k + 1
     die_parse("unterminated string literal", line, col)
 

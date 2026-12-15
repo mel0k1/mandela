@@ -363,6 +363,17 @@ static MndStr *mnd_str_new(const char *data, int64_t len) {
     return s;
 }
 
+/* Allocates a string of the given length without copying from a source;
+ * the caller fills ->data. mnd_str_new("", n) would memcpy n bytes out of
+ * the one-byte empty literal and read past it for large n. */
+static MndStr *mnd_str_alloc(int64_t len) {
+    MndStr *s = mnd_alloc(sizeof(MndStr));
+    s->len = len;
+    s->data = mnd_alloc((size_t)len + 1);
+    s->data[len] = 0;
+    return s;
+}
+
 static MndValue mnd_str_lit(const char *z, int64_t n) {
     return mnd_ptr_v(MND_STR, mnd_str_new(z, n));
 }
@@ -809,7 +820,7 @@ static MndValue mnd_arith_fail(const char *op, MndValue l, MndValue r) {
 
 static MndValue mnd_add(MndValue l, MndValue r) {
     if (l.tag == MND_STR && r.tag == MND_STR) {
-        MndStr *s = mnd_str_new("", l.u.s->len + r.u.s->len);
+        MndStr *s = mnd_str_alloc(l.u.s->len + r.u.s->len);
         if (l.u.s->len > 0) memcpy(s->data, l.u.s->data, (size_t)l.u.s->len);
         if (r.u.s->len > 0) memcpy(s->data + l.u.s->len, r.u.s->data, (size_t)r.u.s->len);
         return mnd_ptr_v(MND_STR, s);
@@ -1143,7 +1154,7 @@ static void mnd_m_arity(const char *name, int64_t want, int64_t got) {
 static MndValue mnd_sm_upper(MndValue recv, int64_t n, const MndValue *args) {
     (void)n; (void)args;
     MndStr *s = recv.u.s;
-    MndStr *r = mnd_str_new("", s->len);
+    MndStr *r = mnd_str_alloc(s->len);
     for (int64_t i = 0; i < s->len; i++) r->data[i] = (char)toupper((unsigned char)s->data[i]);
     return mnd_ptr_v(MND_STR, r);
 }
@@ -1151,7 +1162,7 @@ static MndValue mnd_sm_upper(MndValue recv, int64_t n, const MndValue *args) {
 static MndValue mnd_sm_lower(MndValue recv, int64_t n, const MndValue *args) {
     (void)n; (void)args;
     MndStr *s = recv.u.s;
-    MndStr *r = mnd_str_new("", s->len);
+    MndStr *r = mnd_str_alloc(s->len);
     for (int64_t i = 0; i < s->len; i++) r->data[i] = (char)tolower((unsigned char)s->data[i]);
     return mnd_ptr_v(MND_STR, r);
 }
@@ -1304,7 +1315,7 @@ static MndValue mnd_sm_repeat(MndValue recv, int64_t n, const MndValue *args) {
     MndStr *s = recv.u.s;
     int64_t k = args[0].u.i;
     if (k <= 0) return mnd_str_lit("", 0);
-    MndStr *r = mnd_str_new("", s->len * k);
+    MndStr *r = mnd_str_alloc(s->len * k);
     for (int64_t i = 0; i < k; i++) memcpy(r->data + i * s->len, s->data, (size_t)s->len);
     return mnd_ptr_v(MND_STR, r);
 }

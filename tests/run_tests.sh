@@ -5,13 +5,30 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 pass=0
 fail=0
 
+# v1.3: the default run path compiles through the self-hosted pipeline and
+# executes the binary; every positive test must print the expected output
 for f in "$ROOT"/tests/pos/*.mnd; do
     exp="$f.out"
     if out="$("$ROOT/bin/mandela" run "$f" 2>&1)" && [ "$out" = "$(cat "$exp")" ]; then
         pass=$((pass + 1))
     else
         fail=$((fail + 1))
-        echo "FAIL pos: $f"
+        echo "FAIL pos (self-hosted pipeline): $f"
+        echo "--- expected ---"
+        cat "$exp"
+        echo "--- got ---"
+        printf '%s\n' "$out"
+    fi
+done
+
+# the bootstrap interpreter stays a second engine: same expected output
+for f in "$ROOT"/tests/pos/*.mnd; do
+    exp="$f.out"
+    if out="$(MANDALA_BOOTSTRAP=1 "$ROOT/bin/mandela" run "$f" 2>&1)" && [ "$out" = "$(cat "$exp")" ]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+        echo "FAIL pos (bootstrap interpreter): $f"
         echo "--- expected ---"
         cat "$exp"
         echo "--- got ---"
@@ -44,7 +61,17 @@ for d in tests/mod/*/; do
             pass=$((pass + 1))
         else
             fail=$((fail + 1))
-            echo "FAIL mod pos: $d"
+            echo "FAIL mod pos (self-hosted pipeline): $d"
+            echo "--- expected ---"
+            cat "${d}out"
+            echo "--- got ---"
+            printf '%s\n' "$out"
+        fi
+        if out="$(MANDALA_BOOTSTRAP=1 "$ROOT/bin/mandela" run "${d}main.mnd" 2>&1)" && [ "$out" = "$(cat "${d}out")" ]; then
+            pass=$((pass + 1))
+        else
+            fail=$((fail + 1))
+            echo "FAIL mod pos (bootstrap interpreter): $d"
             echo "--- expected ---"
             cat "${d}out"
             echo "--- got ---"
@@ -193,12 +220,21 @@ else
     echo "note: no C compiler found, skipping native build tests"
 fi
 
-# self-build: the strict build path (check + codegen) must compile the
-# compiler's own source into a native binary, and that binary must produce the
-# same diagnostics as the bootstrap one on every negative test
+# self-build: the self-hosted pipeline (mandela codegen) must compile the
+# compiler's own source into a native binary, that binary must produce the
+# same diagnostics as the bootstrap one on every negative test, and rebuilding
+# itself must reproduce the same C byte for byte (fixed point)
 if command -v "${CC:-cc}" >/dev/null 2>&1; then
     sbdir="$(mktemp -d /tmp/mandela_sb.XXXXXX)"
     if "$ROOT/bin/mandela" build "$ROOT/src/main.mnd" -o "$sbdir/compiler" >/dev/null 2>&1; then
+        python3 "$ROOT/bootstrap/codegen.py" "$ROOT/src/main.mnd" --emit c -o "$sbdir/py.c" 2>/dev/null
+        "$sbdir/compiler" build "$ROOT/src/main.mnd" > "$sbdir/self.c" 2>/dev/null
+        if [ -e "$sbdir/py.c" ] && [ -e "$sbdir/self.c" ] && cmp -s "$sbdir/py.c" "$sbdir/self.c"; then
+            pass=$((pass + 1))
+        else
+            fail=$((fail + 1))
+            echo "FAIL selfbuild fixed point: compiler's own rebuild differs from the python codegen"
+        fi
         smismatch=0
         for f in "$ROOT"/tests/neg/*.mnd; do
             a="$("$ROOT/bin/mandela" check "$f" 2>&1)"
@@ -221,8 +257,8 @@ if command -v "${CC:-cc}" >/dev/null 2>&1; then
     rm -rf "$sbdir"
 fi
 
-# v1.2: toolchain packaging — the version command answers on both engines
-if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.2"; then
+# v1.3: toolchain packaging — the version command answers on both engines
+if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.3"; then
     pass=$((pass + 1))
 else
     fail=$((fail + 1))
