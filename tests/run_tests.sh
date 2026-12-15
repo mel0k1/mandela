@@ -385,6 +385,41 @@ else
 fi
 rm -rf /tmp/mnd_c19
 
+# v1.10: runtime string cache — forward and backward char access on a
+# unicode string must agree after the cache and the offset hint are set
+rm -rf /tmp/mnd_c110 && mkdir -p /tmp/mnd_c110
+cat > /tmp/mnd_c110/main.mnd <<'M110'
+let s = "абвгдеёжзийклмнопрст"
+let mut big = "аб".repeat(3000)
+print(len(s))
+print(s[19])
+print(substr(s, 0, 2))
+print(s[0])
+print(substr(s, 19, 1))
+print(len(big))
+let mut seen = 0
+let mut i = 0
+while i < len(big):
+    if big[i] == "б":
+        seen = seen + 1
+    i = i + 1
+print(seen)
+M110
+out="$("$ROOT/bin/mandela" build /tmp/mnd_c110/main.mnd -o /tmp/mnd_c110/prog 2>/dev/null && /tmp/mnd_c110/prog)"
+if [ "$out" = "$(printf '20
+т
+аб
+а
+т
+6000
+3000')" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL v1.10 string cache (expected stable char indexing on unicode)"
+fi
+rm -rf /tmp/mnd_c110
+
 # panic tests: valid programs that trap at runtime; both the interpreter and
 # the native binary must exit 101 with the same deterministic message
 for f in "$ROOT"/tests/panic/*.mnd; do
@@ -521,8 +556,8 @@ if command -v "${CC:-cc}" >/dev/null 2>&1; then
     rm -rf "$sbdir"
 fi
 
-# v1.9: toolchain packaging — the version command answers on both engines
-if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.9"; then
+# v1.10: toolchain packaging — the version command answers on both engines
+if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.10"; then
     pass=$((pass + 1))
 else
     fail=$((fail + 1))
