@@ -317,6 +317,35 @@ else
 fi
 rm -rf /tmp/mnd_c17
 
+# v1.8: build-cache manifest index — run hits reuse the stored obj key
+# without launching the compiler; any change falls back to key computation
+rm -rf /tmp/mnd_c18 && mkdir -p /tmp/mnd_c18
+printf 'def twice(n: int) -> int:\n    return n + n\n' > /tmp/mnd_c18/x.mnd
+printf 'import x\n\nprint(x.twice(21))\n' > /tmp/mnd_c18/main.mnd
+c_out="$(MANDELA_DEBUG=1 "$ROOT/bin/mandela" run /tmp/mnd_c18/main.mnd 2>&1)"; r=$?
+if [ "$r" -eq 0 ] && printf '%s' "$c_out" | grep -q "^cache: miss key=" && printf '%s' "$c_out" | grep -q "^42$"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL v1.8 fresh run (expected a cache miss printing 42)"
+fi
+c_out="$(MANDELA_DEBUG=1 "$ROOT/bin/mandela" run /tmp/mnd_c18/main.mnd 2>&1)"; r=$?
+if [ "$r" -eq 0 ] && printf '%s' "$c_out" | grep -q "^cache: hit key=[0-9a-f]* (manifest)$" && printf '%s' "$c_out" | grep -q "^42$"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL v1.8 manifest run (expected a manifest hit printing 42)"
+fi
+printf 'def twice(n: int) -> int:\n    return n + n + 2\n' > /tmp/mnd_c18/x.mnd
+c_out="$(MANDELA_DEBUG=1 "$ROOT/bin/mandela" run /tmp/mnd_c18/main.mnd 2>&1)"; r=$?
+if [ "$r" -eq 0 ] && printf '%s' "$c_out" | grep -q "^cache: miss key=" && printf '%s' "$c_out" | grep -q "^44$" && ! printf '%s' "$c_out" | grep -q "(manifest)"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL v1.8 rebuild (expected an honest miss printing 44)"
+fi
+rm -rf /tmp/mnd_c18
+
 # panic tests: valid programs that trap at runtime; both the interpreter and
 # the native binary must exit 101 with the same deterministic message
 for f in "$ROOT"/tests/panic/*.mnd; do
@@ -453,8 +482,8 @@ if command -v "${CC:-cc}" >/dev/null 2>&1; then
     rm -rf "$sbdir"
 fi
 
-# v1.7: toolchain packaging — the version command answers on both engines
-if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.7"; then
+# v1.8: toolchain packaging — the version command answers on both engines
+if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.8"; then
     pass=$((pass + 1))
 else
     fail=$((fail + 1))
