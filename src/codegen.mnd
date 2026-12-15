@@ -1542,6 +1542,17 @@ def cg_generate() -> list[str]:
     push(parts, "}")
     return parts
 
+def load_entry(path: str):
+    cg_load_entry(path)
+
+def loaded_paths() -> list[str]:
+    let mut out: list[str] = []
+    for uidx in u_order:
+        let u = u_units[uidx]
+        if u.path != "":
+            push(out, u.path)
+    return out
+
 def emit_entry(path: str):
     cg_load_entry(path)
     let parts = cg_generate()

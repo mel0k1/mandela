@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Mandela v1.3 toolchain wrapper.
+# Mandela v1.4 toolchain wrapper.
 # Default engine: the self-built compiler (mandela-bin) with the code
 # generator written in Mandela itself — build and run need no Python at all.
 # The Python bootstrap layer stays as the fallback engine and as the builder
 # that produces the first mandela-bin (MANDALA_BOOTSTRAP=1 forces it).
+# v1.4: run and build go through a build cache keyed by a hash of the source
+# files (entry + every imported module), the compiler binary and the system
+# toolchain; unchanged sources execute the cached binary directly.
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 ROOT="$(cd "$(dirname "$SELF")/.." && pwd)"
@@ -33,11 +36,92 @@ native_bin() {
 }
 
 usage() {
-    echo "Mandela v1.3"
-    echo "usage: mandela <run|check|build|lex|ast|version> <file.mnd> [args...]"
+    echo "Mandela v1.4"
+    echo "usage: mandela <run|check|build|deps|lex|ast|version> <file.mnd> [args...]"
     echo "       mandela build <file.mnd> [-o out] [--emit c|asm|bin]"
     echo "       mandela build --backend native <file.mnd> [-o out] [--arch x86-64|arm64]"
     echo "       mandela version"
+}
+
+# ---- build cache -------------------------------------------------------------
+# Layout: $MANDELA_CACHE/obj/<key>/{prog.c,prog,meta}, key = sha256 over the
+# compiler identity (version + binary hash), the system toolchain identity,
+# the entry path and every loaded module path with its content hash. Setting
+# MANDELA_CACHE=off disables caching; MANDELA_DEBUG=1 reports hits and misses
+# on stderr.
+
+CACHE_DIR=""
+cache_enabled() {
+    if [ -n "$CACHE_DIR" ]; then
+        return 0
+    fi
+    case "${MANDELA_CACHE:-}" in
+        off|OFF|0|no|NO) return 1 ;;
+        "") CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/mandela" ;;
+        *) CACHE_DIR="$MANDELA_CACHE" ;;
+    esac
+    mkdir -p "$CACHE_DIR/obj" 2>/dev/null || return 1
+    return 0
+}
+
+file_sha() {
+    sha256sum "$1" 2>/dev/null | awk '{print $1}' || true
+}
+
+cache_key() {  # $1 = entry file, $2 = deps (newline-separated module paths)
+    local nb_sha cc_id
+    nb_sha="$(file_sha "$NB")"
+    cc_id="$(stat -c '%n %s %Y' "$(command -v "$CC_BIN")" 2>/dev/null || echo "cc-unknown")"
+    {
+        echo "mandela-cache-v1"
+        "$NB" version
+        echo "nb-sha $nb_sha"
+        echo "cc $cc_id"
+        echo "entry $1"
+        while IFS= read -r d; do
+            [ -n "$d" ] || continue
+            printf '%s %s\n' "$d" "$(file_sha "$d")"
+        done <<< "$2"
+    } | sha256sum | awk '{print $1}'
+}
+
+cache_store() {  # $1 = key, $2 = dir with prog.c and prog
+    local staging
+    staging="$CACHE_DIR/obj/.staging.$$"
+    rm -rf "$staging"
+    mkdir -p "$staging"
+    cp "$2/prog.c" "$staging/prog.c"
+    cp "$2/prog" "$staging/prog"
+    {
+        echo "key $1"
+        echo "entry $CACHE_ENTRY"
+        echo "cc $CC_BIN"
+        printf '%s\n' "$CACHE_DEPS"
+    } > "$staging/meta"
+    mv "$staging" "$CACHE_DIR/obj/$1" 2>/dev/null || rm -rf "$staging"
+    cache_prune
+}
+
+cache_prune() {
+    local max="${MANDELA_CACHE_MAX:-400}"
+    local entries n
+    entries="$(ls -1 "$CACHE_DIR/obj" 2>/dev/null | grep -v '^\.' || true)"
+    n="$(printf '%s\n' "$entries" | grep -c . || true)"
+    if [ "$n" -gt "$max" ]; then
+        printf '%s\n' "$entries" | tail -n "$((n - max))" | while IFS= read -r k; do
+            rm -rf "$CACHE_DIR/obj/$k"
+        done
+    fi
+}
+
+cache_deps_for() {  # $1 = entry file; prints module paths, empty on failure
+    "$NB" deps "$1" 2>/dev/null || true
+}
+
+debug_line() {
+    if [ "${MANDELA_DEBUG:-0}" = "1" ]; then
+        echo "cache: $1" >&2
+    fi
 }
 
 cmd="${1:-}"
@@ -52,7 +136,7 @@ case "$cmd" in
         if nb="$(native_bin)"; then
             exec "$nb" version
         fi
-        echo "Mandela v1.3 (bootstrap hosting; run 'make bootstrap' to self-build the compiler)"
+        echo "Mandela v1.4 (bootstrap hosting; run 'make bootstrap' to self-build the compiler)"
         exit 0
         ;;
     check|lex|ast)
@@ -63,13 +147,36 @@ case "$cmd" in
         fi
         exec python3 "$HOST" "$ENTRY" -- "$cmd" "$f"
         ;;
+    deps)
+        f="${1:-}"
+        if [ -z "$f" ]; then usage; exit 1; fi
+        if nb="$(native_bin)"; then
+            exec "$nb" deps "$f"
+        fi
+        exec python3 "$HOST" "$ENTRY" -- deps "$f"
+        ;;
     run)
         f="${1:-}"
         if [ -z "$f" ]; then usage; exit 1; fi
         shift
-        if nb="$(native_bin)"; then
-            # v1.3: run compiles through the self-hosted pipeline and executes
-            # the binary; the Python interpreter is not touched.
+        nb="$(native_bin)" || nb=""
+        if [ -n "$nb" ]; then
+            # v1.4: unchanged sources execute the cached binary directly.
+            NB="$nb"
+            CACHE_ENTRY="$f"
+            key=""
+            if cache_enabled; then
+                CACHE_DEPS="$(cache_deps_for "$f")"
+                if [ -n "$CACHE_DEPS" ]; then
+                    key="$(cache_key "$f" "$CACHE_DEPS")"
+                    if [ -x "$CACHE_DIR/obj/$key/prog" ]; then
+                        debug_line "hit key=$key"
+                        exec "$CACHE_DIR/obj/$key/prog" "$@"
+                    fi
+                fi
+            fi
+            debug_line "miss key=${key:-none}"
+            # self-hosted pipeline: check, codegen, cc, store, execute.
             "$nb" check "$f"
             tmpd="$(mktemp -d "${TMPDIR:-/tmp}/.mandela_run.XXXXXX")"
             trap 'rm -rf "$tmpd"' EXIT
@@ -78,6 +185,9 @@ case "$cmd" in
                 echo "error: C compiler failed while building '$f'" >&2
                 exit 1
             }
+            if [ -n "$key" ]; then
+                cache_store "$key" "$tmpd"
+            fi
             "$tmpd/prog" "$@"
             rc=$?
             exit $rc
@@ -121,21 +231,104 @@ case "$cmd" in
         esac
         base="$out"
         if [ -z "$base" ]; then base="${f%.mnd}"; fi
-        if nb="$(native_bin)"; then
-            "$nb" check "$f"
-        else
-            python3 "$HOST" "$ENTRY" -- check "$f"
-        fi
-        if [ "$emit" = "c" ]; then
-            case "$base" in
-                *.c) dst="$base" ;;
-                *) dst="$base.c" ;;
-            esac
-            if nb="$(native_bin)"; then
-                "$nb" build "$f" > "$dst"
-            else
-                python3 "$CODEGEN" "$f" --emit c -o "$base"
+        nb="$(native_bin)" || nb=""
+        if [ -n "$nb" ]; then
+            NB="$nb"
+            CACHE_ENTRY="$f"
+            key=""
+            if cache_enabled; then
+                CACHE_DEPS="$(cache_deps_for "$f")"
+                if [ -n "$CACHE_DEPS" ]; then
+                    key="$(cache_key "$f" "$CACHE_DEPS")"
+                fi
             fi
+            if [ -n "$key" ]; then
+                case "$emit" in
+                    c)
+                        case "$base" in
+                            *.c) dst="$base" ;;
+                            *) dst="$base.c" ;;
+                        esac
+                        if [ -e "$CACHE_DIR/obj/$key/prog.c" ]; then
+                            debug_line "hit key=$key"
+                            cp "$CACHE_DIR/obj/$key/prog.c" "$dst"
+                            exit 0
+                        fi
+                        ;;
+                    asm)
+                        case "$base" in
+                            *.s) p="$base" ;;
+                            *) p="$base.s" ;;
+                        esac
+                        if [ -e "$CACHE_DIR/obj/$key/prog.c" ]; then
+                            debug_line "hit key=$key (asm)"
+                            command -v "$CC_BIN" >/dev/null 2>&1 || {
+                                echo "error: cannot find a C compiler (\`$CC_BIN\`); set \$CC" >&2
+                                exit 1
+                            }
+                            "$CC_BIN" -O2 -S -o "$p" "$CACHE_DIR/obj/$key/prog.c" -lm 1>&2 || {
+                                echo "error: C compiler failed while building '$p'" >&2
+                                exit 1
+                            }
+                            exit 0
+                        fi
+                        ;;
+                    bin)
+                        if [ -x "$CACHE_DIR/obj/$key/prog" ]; then
+                            debug_line "hit key=$key"
+                            cp "$CACHE_DIR/obj/$key/prog" "$base"
+                            chmod +x "$base"
+                            exit 0
+                        fi
+                        ;;
+                esac
+            fi
+            debug_line "miss key=${key:-none}"
+            "$nb" check "$f"
+            tmpd="$(mktemp -d "${TMPDIR:-/tmp}/.mandela_build.XXXXXX")"
+            trap 'rm -rf "$tmpd"' EXIT
+            "$nb" build "$f" > "$tmpd/prog.c"
+            if [ "$emit" = "c" ]; then
+                case "$base" in
+                    *.c) dst="$base" ;;
+                    *) dst="$base.c" ;;
+                esac
+                if [ -n "$key" ]; then
+                    : > "$tmpd/prog"
+                    cache_store "$key" "$tmpd"
+                fi
+                cp "$tmpd/prog.c" "$dst"
+                exit 0
+            fi
+            command -v "$CC_BIN" >/dev/null 2>&1 || {
+                echo "error: cannot find a C compiler (\`$CC_BIN\`); set \$CC" >&2
+                exit 1
+            }
+            if [ "$emit" = "asm" ]; then
+                case "$base" in
+                    *.s) p="$base" ;;
+                    *) p="$base.s" ;;
+                esac
+                "$CC_BIN" -O2 -S -o "$p" "$tmpd/prog.c" -lm 1>&2 || {
+                    echo "error: C compiler failed while building '$p'" >&2
+                    exit 1
+                }
+            else
+                "$CC_BIN" -O2 -o "$tmpd/prog" "$tmpd/prog.c" -lm 1>&2 || {
+                    echo "error: C compiler failed while building '$base'" >&2
+                    exit 1
+                }
+                if [ -n "$key" ]; then
+                    cache_store "$key" "$tmpd"
+                fi
+                cp "$tmpd/prog" "$base"
+            fi
+            exit 0
+        fi
+        # bootstrap fallback: python codegen, no cache
+        python3 "$HOST" "$ENTRY" -- check "$f"
+        if [ "$emit" = "c" ]; then
+            python3 "$CODEGEN" "$f" --emit c -o "$base"
             exit 0
         fi
         command -v "$CC_BIN" >/dev/null 2>&1 || {
@@ -144,24 +337,18 @@ case "$cmd" in
         }
         tmpd="$(mktemp -d "${TMPDIR:-/tmp}/.mandela_build.XXXXXX")"
         trap 'rm -rf "$tmpd"' EXIT
-        tmpc="$tmpd/prog.c"
-        if nb="$(native_bin)"; then
-            "$nb" build "$f" > "$tmpc"
-        else
-            python3 "$CODEGEN" "$f" --emit c -o "$tmpd/src"
-            mv "$tmpd/src.c" "$tmpc"
-        fi
+        python3 "$CODEGEN" "$f" --emit c -o "$tmpd/src"
         if [ "$emit" = "asm" ]; then
             case "$base" in
                 *.s) p="$base" ;;
                 *) p="$base.s" ;;
             esac
-            "$CC_BIN" -O2 -S -o "$p" "$tmpc" -lm 1>&2 || {
+            "$CC_BIN" -O2 -S -o "$p" "$tmpd/src.c" -lm 1>&2 || {
                 echo "error: C compiler failed while building '$p'" >&2
                 exit 1
             }
         else
-            "$CC_BIN" -O2 -o "$base" "$tmpc" -lm 1>&2 || {
+            "$CC_BIN" -O2 -o "$base" "$tmpd/src.c" -lm 1>&2 || {
                 echo "error: C compiler failed while building '$base'" >&2
                 exit 1
             }
