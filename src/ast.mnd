@@ -90,6 +90,8 @@ struct ModRec:
     enums: list[EnumDef]
     lets: list[LetSig]
     submods: list[SubRef]
+    warns: list[str]
+    failed: bool
 
 struct Saved:
     fns: list[FnSig]
@@ -403,7 +405,7 @@ def mk_subref(name: str, dotted: str) -> SubRef:
 def mk_modrec(dotted: str, path: str) -> ModRec:
 
     return ModRec{dotted: dotted, path: path, fns: [], structs: [],
-                  enums: [], lets: [], submods: []}
+                  enums: [], lets: [], submods: [], warns: [], failed: false}
 
 def mk_saved(fns: list[FnSig], structs: list[StructDef],
              enums: list[EnumDef], scopes: list[list[Binding]], loop: int,

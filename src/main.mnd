@@ -5,7 +5,7 @@ import checker
 import codegen
 from ast import Node, Token, Pair
 
-let VERSION: str = "1.5.0"
+let VERSION: str = "1.6.0"
 
 def dbg_pad(s: str, w: int) -> str:
     let mut out = s
@@ -158,8 +158,12 @@ def main_cli():
         exit(0)
     if cmd == "deps":
         codegen.load_entry(a[1])
-        for p in codegen.loaded_paths():
-            print(p)
+        if len(a) >= 3 and a[2] == "--edges":
+            for e in codegen.loaded_edges():
+                print(e)
+        else:
+            for p in codegen.loaded_paths():
+                print(p)
         exit(0)
     let src_path = a[1]
     let text = read_file(src_path)
@@ -173,8 +177,23 @@ def main_cli():
     if cmd == "ast":
         print(dbg_sexpr(ast))
         exit(0)
-    if len(a) >= 4 and a[2] == "--skip-file":
-        checker.set_skip(split(read_file(a[3]), "\n"))
+    let mut skipfile = ""
+    let mut wantreport = false
+    let mut ai = 2
+    while ai < len(a):
+        if a[ai] == "--skip-file":
+            if ai + 1 < len(a):
+                skipfile = a[ai + 1]
+            ai = ai + 2
+        elif a[ai] == "--report":
+            wantreport = true
+            ai = ai + 1
+        else:
+            ai = ai + 1
+    if skipfile != "":
+        checker.set_skip(split(read_file(skipfile), "\n"))
+    if wantreport:
+        checker.set_report()
     let nerr = checker.check_program(ast)
     if nerr > 0:
         exit(1)

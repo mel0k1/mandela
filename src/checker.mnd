@@ -22,6 +22,8 @@ let mut c_tps: list[str] = []
 let mut c_lamdepth = 0
 let mut c_enums: list[EnumDef] = []
 let mut c_skip: list[str] = []
+let mut c_skipwarn: list[str] = []
+let mut c_report = false
 
 def ck_builtins() -> list[str]:
     return ["print", "eprint", "len", "str", "int", "f64", "chr", "ord",
@@ -710,11 +712,27 @@ def ck_load_unit(dotted: str, path: str, line: int, col: int) -> ModRec:
     c_tps = []
     c_lamdepth = 0
     c_enums = []
+    let w0 = len(c_warns)
+    let e0 = len(c_errs)
     if ck_in_list(c_skip, path):
         ck_collect_items(ast.xs)
+        let wf = ck_skip_warnfile(path)
+        if wf != "":
+            if file_exists(wf):
+                let wt = read_file(wf)
+                if wt != "":
+                    push(c_warns, wt)
     else:
-        ck_check_items(ast.xs)
+        ck_collect_items(ast.xs)
+        ck_verify_items(ast.xs)
     let mut rec = mk_modrec(dotted, path)
+    rec.failed = len(c_errs) > e0
+    let mut wi = w0
+    while wi < len(c_warns):
+        push(rec.warns, c_warns[wi])
+        wi = wi + 1
+    while len(c_warns) > w0:
+        pop(c_warns)
     rec.fns = c_funcs
     rec.structs = c_structs
     rec.enums = c_enums
@@ -861,10 +879,34 @@ def ck_unused_imports():
 # v1.5: a unit's check splits into collection (declarations, imports and
 # signatures, needed by dependents) and verification (function bodies). A
 # module listed in c_skip is only collected: its sources and all of its
-# dependencies are byte-identical to the last passing check, so re-running
-# the body checks would reproduce the same verdict.
+# transitive dependencies are byte-identical to the last passing check, so
+# re-running the body checks would reproduce the same verdict.
+# v1.6: skip lines carry "path|warnfile" — the stored warnings of the
+# skipped module are replayed into c_warns, and check_program can dump a
+# per-unit report ("=== path ok|fail" plus warnings) to stdout so the
+# toolchain wrapper can refresh the check cache.
 def set_skip(xs: list[str]):
-    c_skip = xs
+    c_skip = []
+    c_skipwarn = []
+    for ln in xs:
+        let parts = split(ln, "|")
+        if parts[0] != "":
+            push(c_skip, parts[0])
+            if len(parts) > 1:
+                push(c_skipwarn, parts[1])
+            else:
+                push(c_skipwarn, "")
+
+def set_report():
+    c_report = true
+
+def ck_skip_warnfile(path: str) -> str:
+    let mut i = 0
+    while i < len(c_skip):
+        if c_skip[i] == path:
+            return c_skipwarn[i]
+        i = i + 1
+    return ""
 
 def ck_collect_items(items: list[Node]):
     c_declared = []
@@ -926,13 +968,37 @@ def check_program(ast: Node) -> int:
     c_entry = err_cur_path()
     if ck_in_list(c_skip, c_entry):
         ck_collect_items(ast.xs)
+        let wf = ck_skip_warnfile(c_entry)
+        if wf != "":
+            if file_exists(wf):
+                let wt = read_file(wf)
+                if wt != "":
+                    push(c_warns, wt)
     else:
-        ck_check_items(ast.xs)
+        ck_collect_items(ast.xs)
+        ck_verify_items(ast.xs)
     for e in c_errs:
         eprint(e)
     if len(c_errs) == 0:
+        for rec in c_mods:
+            for w in rec.warns:
+                eprint(w)
         for w in c_warns:
             eprint(w)
+    if c_report:
+        for rec in c_mods:
+            let mut st = "ok"
+            if rec.failed:
+                st = "fail"
+            print("=== " + rec.path + " " + st)
+            for w in rec.warns:
+                print(w)
+        let mut est = "ok"
+        if len(c_errs) > 0:
+            est = "fail"
+        print("=== " + c_entry + " " + est)
+        for w in c_warns:
+            print(w)
     return len(c_errs)
 
 def ck_declare_struct(d: Node):

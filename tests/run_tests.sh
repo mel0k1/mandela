@@ -225,6 +225,68 @@ else
 fi
 rm -rf /tmp/mnd_c15 /tmp/mnd_c15_dbg
 
+# v1.6: exact invalidation from dependency edges (editing x leaves the
+# independent y cached), warning replay from markers, and per-status markers
+# (a clean module earns its marker even when a sibling fails)
+rm -rf /tmp/mnd_c16 && mkdir -p /tmp/mnd_c16
+printf 'def sig(s: str) -> int:\n    return len(s)\n' > /tmp/mnd_c16/x.mnd
+printf 'def plain() -> int:\n    let dead = 1\n    return 7\n' > /tmp/mnd_c16/y.mnd
+printf 'import x\nimport y\n\nprint(x.sig("abc") + y.plain())\n' > /tmp/mnd_c16/main.mnd
+c_out="$(MANDELA_DEBUG=1 "$ROOT/bin/mandela" check /tmp/mnd_c16/main.mnd 2>&1)"
+if printf '%s' "$c_out" | grep -q "^check: skipped 0 of 3 modules" && printf '%s' "$c_out" | grep -q "unused variable \`dead\`"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL v1.6 fresh check (expected 0 of 3 with the warning)"
+fi
+c_out="$(MANDELA_DEBUG=1 "$ROOT/bin/mandela" check /tmp/mnd_c16/main.mnd 2>&1)"
+if printf '%s' "$c_out" | grep -q "^check: skipped 3 of 3 modules" && printf '%s' "$c_out" | grep -q "unused variable \`dead\`"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL v1.6 warning replay (expected 3 of 3 with the warning replayed)"
+fi
+printf '# touched\n\ndef sig(s: str) -> int:\n    return len(s)\n' > /tmp/mnd_c16/x.mnd
+c_out="$(MANDELA_DEBUG=1 "$ROOT/bin/mandela" check /tmp/mnd_c16/main.mnd 2>&1)"
+if printf '%s' "$c_out" | grep -q "^check: skipped 1 of 3 modules"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL v1.6 edge exactness (expected 1 of 3: only x and main rechecked)"
+fi
+rm -rf /tmp/mnd_c16b && mkdir -p /tmp/mnd_c16b
+printf 'def a() -> int:\n    return 1\n' > /tmp/mnd_c16b/a.mnd
+printf 'def b() -> int:\n    let n: int = "x"\n    return n\n' > /tmp/mnd_c16b/b.mnd
+printf 'import a\nimport b\n\nprint(a())\n' > /tmp/mnd_c16b/main.mnd
+if MANDELA_DEBUG=1 "$ROOT/bin/mandela" check /tmp/mnd_c16b/main.mnd 2>/tmp/mnd_c16_dbg; then
+    fail=$((fail + 1))
+    echo "FAIL v1.6 broken sibling (expected the check to fail)"
+else
+    nmarks="$(ls "$MANDELA_CACHE/check" 2>/dev/null | wc -l)"
+    if grep -q "E0308" /tmp/mnd_c16_dbg && [ "$nmarks" -gt 0 ]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+        echo "FAIL v1.6 per-status markers (expected E0308 and a marker for the clean module)"
+    fi
+fi
+printf 'def b() -> int:\n    return 2\n' > /tmp/mnd_c16b/b.mnd
+c_out="$(MANDELA_DEBUG=1 "$ROOT/bin/mandela" check /tmp/mnd_c16b/main.mnd 2>&1)"
+if printf '%s' "$c_out" | grep -q "^check: skipped 1 of 3 modules"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL v1.6 marker reuse after fix (expected 1 of 3: a from cache)"
+fi
+e_out="$("$ROOT/bin/mandela" deps /tmp/mnd_c16b/main.mnd --edges 2>/dev/null)"
+if printf '%s\n' "$e_out" | grep -q "^/tmp/mnd_c16b/main.mnd /tmp/mnd_c16b/a.mnd$" && printf '%s\n' "$e_out" | grep -q "^/tmp/mnd_c16b/main.mnd /tmp/mnd_c16b/b.mnd$"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL v1.6 deps edges (expected both import edges): $e_out"
+fi
+rm -rf /tmp/mnd_c16 /tmp/mnd_c16b /tmp/mnd_c16_dbg
+
 # panic tests: valid programs that trap at runtime; both the interpreter and
 # the native binary must exit 101 with the same deterministic message
 for f in "$ROOT"/tests/panic/*.mnd; do
@@ -361,8 +423,8 @@ if command -v "${CC:-cc}" >/dev/null 2>&1; then
     rm -rf "$sbdir"
 fi
 
-# v1.5: toolchain packaging — the version command answers on both engines
-if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.5"; then
+# v1.6: toolchain packaging — the version command answers on both engines
+if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.6"; then
     pass=$((pass + 1))
 else
     fail=$((fail + 1))
