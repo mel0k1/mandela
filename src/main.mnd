@@ -5,7 +5,7 @@ import checker
 import codegen
 from ast import Node, Token, Pair
 
-let VERSION: str = "1.4.0"
+let VERSION: str = "1.5.0"
 
 def dbg_pad(s: str, w: int) -> str:
     let mut out = s
@@ -173,6 +173,8 @@ def main_cli():
     if cmd == "ast":
         print(dbg_sexpr(ast))
         exit(0)
+    if len(a) >= 4 and a[2] == "--skip-file":
+        checker.set_skip(split(read_file(a[3]), "\n"))
     let nerr = checker.check_program(ast)
     if nerr > 0:
         exit(1)

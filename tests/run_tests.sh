@@ -171,6 +171,60 @@ else
 fi
 rm -rf /tmp/mnd_c14 /tmp/mnd_c14_dbg
 
+# v1.5: incremental checking — modules whose content and load-order
+# predecessors match the last passing check are skipped; editing only the
+# entry keeps imports cached, editing a module re-checks its dependents
+rm -rf /tmp/mnd_c15 && mkdir -p /tmp/mnd_c15
+printf 'def tag() -> str:\n    return "one"\n' > /tmp/mnd_c15/utils.mnd
+printf 'import utils\n\nprint(utils.tag())\n' > /tmp/mnd_c15/main.mnd
+MANDELA_DEBUG=1 "$ROOT/bin/mandela" check /tmp/mnd_c15/main.mnd 2>/tmp/mnd_c15_dbg
+if grep -q "^check: skipped 0 of 2 modules" /tmp/mnd_c15_dbg; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL incr check first run (expected skipped 0 of 2): $(cat /tmp/mnd_c15_dbg 2>/dev/null)"
+fi
+MANDELA_DEBUG=1 "$ROOT/bin/mandela" check /tmp/mnd_c15/main.mnd 2>/tmp/mnd_c15_dbg
+if grep -q "^check: skipped 2 of 2 modules" /tmp/mnd_c15_dbg; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL incr check repeat (expected skipped 2 of 2): $(cat /tmp/mnd_c15_dbg 2>/dev/null)"
+fi
+printf 'import utils\n\n# touched\n\nprint(utils.tag())\n' > /tmp/mnd_c15/main.mnd
+MANDELA_DEBUG=1 "$ROOT/bin/mandela" check /tmp/mnd_c15/main.mnd 2>/tmp/mnd_c15_dbg
+if grep -q "^check: skipped 1 of 2 modules" /tmp/mnd_c15_dbg; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL incr check entry-only edit (expected skipped 1 of 2): $(cat /tmp/mnd_c15_dbg 2>/dev/null)"
+fi
+printf 'def tag() -> str:\n    let n: int = "x"\n    return n\n' > /tmp/mnd_c15/utils.mnd
+if MANDELA_DEBUG=1 "$ROOT/bin/mandela" check /tmp/mnd_c15/main.mnd 2>/tmp/mnd_c15_dbg; then
+    fail=$((fail + 1))
+    echo "FAIL incr check dirty module (expected a type error after utils changed)"
+else
+    if grep -q "E0308" /tmp/mnd_c15_dbg; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+        echo "FAIL incr check dirty module (E0308 missing): $(cat /tmp/mnd_c15_dbg 2>/dev/null)"
+    fi
+fi
+printf 'def tag() -> str:\n    return "one"\n' > /tmp/mnd_c15/utils.mnd
+if out="$(MANDELA_CACHE=off "$ROOT/bin/mandela" check /tmp/mnd_c15/main.mnd 2>&1)"; then
+    if printf '%s' "$out" | grep -q "check: skipped"; then
+        fail=$((fail + 1))
+        echo "FAIL incr check off mode (expected no skip diagnostics)"
+    else
+        pass=$((pass + 1))
+    fi
+else
+    fail=$((fail + 1))
+    echo "FAIL incr check off mode (plain check must pass)"
+fi
+rm -rf /tmp/mnd_c15 /tmp/mnd_c15_dbg
+
 # panic tests: valid programs that trap at runtime; both the interpreter and
 # the native binary must exit 101 with the same deterministic message
 for f in "$ROOT"/tests/panic/*.mnd; do
@@ -307,8 +361,8 @@ if command -v "${CC:-cc}" >/dev/null 2>&1; then
     rm -rf "$sbdir"
 fi
 
-# v1.4: toolchain packaging — the version command answers on both engines
-if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.4"; then
+# v1.5: toolchain packaging — the version command answers on both engines
+if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.5"; then
     pass=$((pass + 1))
 else
     fail=$((fail + 1))
