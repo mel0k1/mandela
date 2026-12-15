@@ -9,8 +9,8 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.2%20selfbuild--toolchain-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-213%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v1.3%20self--codegen-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-254%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -265,7 +265,7 @@ distribution together with the release toolchain (see the roadmap).
 ./bin/mandela ast file.mnd              # AST dump as s-expressions (debug)
 ```
 
-## v1.2 features
+## v1.3 features
 
 - Modules and packages: `import`, `import ... as`, `from ... import ...`;
   a module is a `.mnd` file, a package is a directory with or without
@@ -299,6 +299,13 @@ distribution together with the release toolchain (see the roadmap).
   with itself: ~13 s on the bootstrap interpreter vs ~0.2 s); `install.sh`
   installs the toolchain into a PREFIX and self-builds on architectures with
   no prebuilt binary; `make release` packages the release
+- Code generator written in Mandela (v1.3): `src/codegen.mnd` lowers the AST
+  to C itself, with no Python in the pipeline. Its output is byte-identical
+  to the reference python code generator on every program in the suite.
+  `make bootstrap` is now two-stage: the python host builds the first native
+  copy, that copy rebuilds the compiler with no python, and stage 2's C must
+  match stage 1 byte for byte (fixed point). `run` now compiles and executes
+  the binary; the pure interpreter remains under `MANDALA_BOOTSTRAP=1`
 - Floating point `f64` (IEEE 754): literals `2.5`, `1.5e-3`, panic-free
   arithmetic (`inf`/`nan`), shortest round-trip printing, math built-ins
   `abs sqrt floor ceil round pow`, explicit `f64()`/`int()` conversions
@@ -341,11 +348,12 @@ distribution together with the release toolchain (see the roadmap).
 | v1.1 | Error handling: `Result[T, E]` and `?` for user code; panics stay for contract violations |
 | v1.2 | Release toolchain: the self-built compiler as the default front-end engine, install.sh with self-build at install time, release package; bootstrap remains the builder and fallback engine |
 | v1.3 | Code generator written in Mandela itself: the compiler builds programs and itself without the Python layer |
+| v1.4 | Build cache: `run` reuses binaries keyed by a source hash, incremental builds |
 
 ## Development
 
 ```bash
-make test        # 213 tests: positive, negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, toolchain version, native-build parity and compiler self-build
+make test        # 254 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, toolchain version, native-build parity and compiler self-build with fixed point
 ```
 
 Every positive test runs twice: on the interpreter and compiled — the output
@@ -360,7 +368,7 @@ bootstrap/mandela.py bootstrap engine (interpreter + module loader)
 bootstrap/codegen.py code generation backend
 bootstrap/native.py  direct machine-code backend (x86-64/ARM64)
 src/*.mnd            the Mandela compiler (modules: err ast lexer parser checker main)
-spec/SPEC.md         language specification v1.2
+spec/SPEC.md         language specification v1.3
 examples/            example programs
 tests/               positive, negative, panic, module and native tests
 ```

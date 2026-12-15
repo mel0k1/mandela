@@ -9,8 +9,8 @@
 [English](README_EN.md) | Русский
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.2%20selfbuild--toolchain-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-213%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v1.3%20self--codegen-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-254%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -44,8 +44,10 @@ cd mandela
 make bootstrap                             # самосборный компилятор: make install
 ```
 
-Дополнительные зависимости не нужны: бутстрап-движок входит в поставку. Для
-`build` дополнительно нужен системный компилятор (`cc`, `gcc`, `clang`).
+Бутстрап-движок входит в поставку, поэтому для первого запуска хватает
+python3. Начиная с v1.3 `run` и `build` идут через самосборный компилятор,
+для них нужен системный компилятор (`cc`, `gcc`, `clang`); чистая
+интерпретация доступна через `MANDALA_BOOTSTRAP=1`.
 
 ## Пример
 
@@ -239,18 +241,19 @@ error[E0061]: this function takes 2 arguments but 1 arguments were supplied
       ┌─────────┴──────────┐
       ▼                    ▼
 ┌────────────────┐   ┌────────────────────────┐
-│ bootstrap/     │   │ bootstrap/codegen.py   │
-│ mandela.py     │   │ AST → IR → cc -O2      │
+│ bootstrap/     │   │ src/codegen.mnd        │
+│ mandela.py     │   │ AST → C → cc -O2       │
 │ интерпретатор  │   │ нативный бинарь        │
 └────────────────┘   └────────────────────────┘
- run: мгновенный      build: машинный код
- старт и отладка
+ run с MANDALA_       build и run по умолчанию
+ BOOTSTRAP=1
 ```
 
 `bootstrap/mandela.py` - минимальный интерпретатор-хост: на нём компилятор
-запускается до своей собственной сборки. `mandela build src/main.mnd` проверяет
-и собирает компилятор его же бэкендом в нативный бинарь; из поставки хост уйдёт
-вместе с релизным тулчейном (см. roadmap).
+запускается до своей собственной сборки и строит первую нативную копию
+(ступень 1 bootstrap). Дальше компилятор собирает себя сам: кодогенератор
+написан на Mandela и живёт в компиляторе, python в пайплайне не участвует
+(ступень 2, фикспоинт).
 
 ## CLI
 
@@ -264,7 +267,7 @@ error[E0061]: this function takes 2 arguments but 1 arguments were supplied
 ./bin/mandela ast file.mnd              # дамп AST в s-выражениях (отладка)
 ```
 
-## Возможности v1.2
+## Возможности v1.3
 
 - Модули и пакеты: `import`, `import ... as`, `from ... import ...`;
   модуль это файл `.mnd`, пакет это каталог с `__init__.mnd` или без него
@@ -297,6 +300,13 @@ error[E0061]: this function takes 2 arguments but 1 arguments were supplied
   сам себя за ~0.2 с против ~13 с на бутстрап-интерпретаторе. `install.sh`
   ставит тулчейн в PREFIX, а под архитектуры без готового бинаря собирает
   его на месте. `make release` пакует релиз
+- Кодогенератор на самом Mandela (v1.3): `src/codegen.mnd` понижает AST в C
+  сам, без Python-слоя. Вывод байт-в-байт совпадает с эталонным
+  python-кодогеном на всех тестовых программах сьюта. `make bootstrap` стал
+  двухступенчатым: python-хостинг собирает первую нативную копию, она
+  пересобирает компилятор уже без python, и C второй ступени обязан
+  совпасть с первой байт-в-байт (фикспоинт). `run` теперь компилирует и
+  исполняет бинарь; чистый интерпретатор остаётся под `MANDALA_BOOTSTRAP=1`
 - Числа с плавающей точкой `f64` (IEEE 754): литералы `2.5`, `1.5e-3`,
   арифметика без паник (`inf`/`nan`), кратчайший round-trip вывод,
   математика `abs sqrt floor ceil round pow`, явные конверсии `f64()`/`int()`
@@ -339,11 +349,12 @@ error[E0061]: this function takes 2 arguments but 1 arguments were supplied
 | v1.1 | Обработка ошибок: `Result[T, E]` и `?` для пользовательского кода; паники остаются для контрактов |
 | v1.2 | Релизный тулчейн: самосборный компилятор как дефолтный движок фронтенда, install.sh с самосборкой при установке, релизный пакет; bootstrap остаётся сборщиком и запасным движком |
 | v1.3 | Кодогенератор на самом Mandela: компилятор собирает программы и себя без Python-слоя |
+| v1.4 | Сборочный кэш: `run` переиспользует бинари по хэшу исходников, инкрементальные сборки |
 
 ## Разработка
 
 ```bash
-make test        # 213 тестов: позитивные, негативные, паники, модули, дженерики, функции первого класса, enum и match, Result и `?`, юникод и коллекции, версия тулчейна, паритет нативной сборки и самосборка компилятора
+make test        # 254 теста: позитивные (пайплайн и интерпретатор), негативные, паники, модули, дженерики, функции первого класса, enum и match, Result и `?`, юникод и коллекции, версия тулчейна, паритет нативной сборки и самосборка компилятора с фикспоинтом
 ```
 
 Каждый позитивный тест прогоняется дважды: интерпретатором и в скомпилированном
@@ -358,10 +369,11 @@ bin/mandela          CLI (дефолтный движок - самосборны
 Makefile             bootstrap / test / install / release / version
 install.sh           установка в PREFIX, самосборка при установке
 bootstrap/mandela.py бутстрап-движок (интерпретатор, сборщик, фолбэк)
-bootstrap/codegen.py бэкенд кодогенерации
+bootstrap/codegen.py эталонный кодоген (ступень 1 bootstrap, фолбэк)
 bootstrap/native.py  прямой бэкенд машинного кода (x86-64/ARM64)
-src/*.mnd            компилятор Mandela (модули: err ast lexer parser checker main)
-spec/SPEC.md         спецификация языка v1.2
+src/*.mnd            компилятор Mandela (err ast lexer parser checker codegen
+                     cruntime main); кодоген понижает AST в C сам
+spec/SPEC.md         спецификация языка v1.3
 examples/            примеры программ
 tests/               тесты (позитивные, негативные, паники, модули, нативные)
 ```

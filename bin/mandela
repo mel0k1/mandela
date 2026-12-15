@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Mandela v1.2 toolchain wrapper.
-# Default engine: the self-built compiler (mandela-bin), which the project
-# builds from its own source via `make bootstrap` or install.sh. The Python
-# bootstrap layer stays available as the fallback engine and as the builder
-# that produces mandela-bin in the first place.
+# Mandela v1.3 toolchain wrapper.
+# Default engine: the self-built compiler (mandela-bin) with the code
+# generator written in Mandela itself — build and run need no Python at all.
+# The Python bootstrap layer stays as the fallback engine and as the builder
+# that produces the first mandela-bin (MANDALA_BOOTSTRAP=1 forces it).
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 ROOT="$(cd "$(dirname "$SELF")/.." && pwd)"
@@ -13,6 +13,7 @@ HOST="$ROOT/bootstrap/mandela.py"
 CODEGEN="$ROOT/bootstrap/codegen.py"
 NATIVE="$ROOT/bootstrap/native.py"
 ENTRY="$ROOT/src/main.mnd"
+CC_BIN="${CC:-cc}"
 
 native_bin() {
     if [ -n "${MANDALA_BIN:-}" ] && [ -x "$MANDALA_BIN" ]; then
@@ -32,7 +33,7 @@ native_bin() {
 }
 
 usage() {
-    echo "Mandela v1.2"
+    echo "Mandela v1.3"
     echo "usage: mandela <run|check|build|lex|ast|version> <file.mnd> [args...]"
     echo "       mandela build <file.mnd> [-o out] [--emit c|asm|bin]"
     echo "       mandela build --backend native <file.mnd> [-o out] [--arch x86-64|arm64]"
@@ -51,7 +52,7 @@ case "$cmd" in
         if nb="$(native_bin)"; then
             exec "$nb" version
         fi
-        echo "Mandela v1.2 (bootstrap hosting; run 'make bootstrap' to self-build the compiler)"
+        echo "Mandela v1.3 (bootstrap hosting; run 'make bootstrap' to self-build the compiler)"
         exit 0
         ;;
     check|lex|ast)
@@ -67,35 +68,104 @@ case "$cmd" in
         if [ -z "$f" ]; then usage; exit 1; fi
         shift
         if nb="$(native_bin)"; then
+            # v1.3: run compiles through the self-hosted pipeline and executes
+            # the binary; the Python interpreter is not touched.
             "$nb" check "$f"
-        else
-            python3 "$HOST" "$ENTRY" -- check "$f"
+            tmpd="$(mktemp -d "${TMPDIR:-/tmp}/.mandela_run.XXXXXX")"
+            trap 'rm -rf "$tmpd"' EXIT
+            "$nb" build "$f" > "$tmpd/prog.c"
+            "$CC_BIN" -O2 -o "$tmpd/prog" "$tmpd/prog.c" -lm 1>&2 || {
+                echo "error: C compiler failed while building '$f'" >&2
+                exit 1
+            }
+            "$tmpd/prog" "$@"
+            rc=$?
+            exit $rc
         fi
+        python3 "$HOST" "$ENTRY" -- check "$f"
         exec python3 "$HOST" "$f" -- "$@"
         ;;
     build)
-        f="${1:-}"
+        f=""; out=""; emit="bin"
+        args=("$@")
+        i=0
+        while [ $i -lt ${#args[@]} ]; do
+            a="${args[$i]}"
+            case "$a" in
+                -o) out="${args[$((i+1))]:-}"; i=$((i+2));;
+                -o*) out="${a#-o}"; i=$((i+1));;
+                --emit) emit="${args[$((i+1))]:-}"; i=$((i+2));;
+                --emit=*) emit="${a#--emit=}"; i=$((i+1));;
+                -h|--help) usage; exit 0;;
+                *) if [ -z "$f" ]; then f="$a"; fi; i=$((i+1));;
+            esac
+        done
         if [ -z "$f" ]; then usage; exit 1; fi
-        shift
+        case "$emit" in
+            c|asm|bin) ;;
+            *) echo "error: unknown --emit value '$emit' (expected c, asm or bin)" >&2; exit 1;;
+        esac
+        case " $* " in
+            *" --backend native"*)
+                nargs=()
+                prev=""
+                seen_f=0
+                for a in "$@"; do
+                    if [ "$prev" = "--backend" ]; then prev="$a"; continue; fi
+                    if [ "$a" = "--backend" ]; then prev="$a"; continue; fi
+                    if [ "$seen_f" -eq 0 ] && [ "$a" = "$f" ]; then seen_f=1; continue; fi
+                    nargs+=("$a")
+                    prev=""
+                done
+                exec python3 "$NATIVE" "$f" "${nargs[@]}" ;;
+        esac
+        base="$out"
+        if [ -z "$base" ]; then base="${f%.mnd}"; fi
         if nb="$(native_bin)"; then
             "$nb" check "$f"
         else
             python3 "$HOST" "$ENTRY" -- check "$f"
         fi
-        case " $* " in
-            *" --backend native"*)
-                nargs=()
-                prev=""
-                for a in "$@"; do
-                    if [ "$prev" = "--backend" ]; then prev="$a"; continue; fi
-                    [ "$a" = "--backend" ] && { prev="$a"; continue; }
-                    nargs+=("$a")
-                    prev="$a"
-                done
-                exec python3 "$NATIVE" "$f" "${nargs[@]}" ;;
-            *)
-                exec python3 "$CODEGEN" "$f" "$@" ;;
-        esac
+        if [ "$emit" = "c" ]; then
+            case "$base" in
+                *.c) dst="$base" ;;
+                *) dst="$base.c" ;;
+            esac
+            if nb="$(native_bin)"; then
+                "$nb" build "$f" > "$dst"
+            else
+                python3 "$CODEGEN" "$f" --emit c -o "$base"
+            fi
+            exit 0
+        fi
+        command -v "$CC_BIN" >/dev/null 2>&1 || {
+            echo "error: cannot find a C compiler (\`$CC_BIN\`); set \$CC" >&2
+            exit 1
+        }
+        tmpd="$(mktemp -d "${TMPDIR:-/tmp}/.mandela_build.XXXXXX")"
+        trap 'rm -rf "$tmpd"' EXIT
+        tmpc="$tmpd/prog.c"
+        if nb="$(native_bin)"; then
+            "$nb" build "$f" > "$tmpc"
+        else
+            python3 "$CODEGEN" "$f" --emit c -o "$tmpd/src"
+            mv "$tmpd/src.c" "$tmpc"
+        fi
+        if [ "$emit" = "asm" ]; then
+            case "$base" in
+                *.s) p="$base" ;;
+                *) p="$base.s" ;;
+            esac
+            "$CC_BIN" -O2 -S -o "$p" "$tmpc" -lm 1>&2 || {
+                echo "error: C compiler failed while building '$p'" >&2
+                exit 1
+            }
+        else
+            "$CC_BIN" -O2 -o "$base" "$tmpc" -lm 1>&2 || {
+                echo "error: C compiler failed while building '$base'" >&2
+                exit 1
+            }
+        fi
         ;;
     *)
         usage
