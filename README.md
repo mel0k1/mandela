@@ -9,8 +9,8 @@
 [English](README_EN.md) | Русский
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.1%20result%2Fquestion-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-212%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v1.2%20selfbuild--toolchain-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-213%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -41,6 +41,7 @@ cd mandela
 ./bin/mandela run examples/hello.mnd      # мгновенный старт: интерпретатор
 ./bin/mandela build examples/hello.mnd    # или сразу нативный бинарник
 ./hello
+make bootstrap                             # самосборный компилятор: make install
 ```
 
 Дополнительные зависимости не нужны: бутстрап-движок входит в поставку. Для
@@ -263,7 +264,7 @@ error[E0061]: this function takes 2 arguments but 1 arguments were supplied
 ./bin/mandela ast file.mnd              # дамп AST в s-выражениях (отладка)
 ```
 
-## Возможности v1.1
+## Возможности v1.2
 
 - Модули и пакеты: `import`, `import ... as`, `from ... import ...`;
   модуль это файл `.mnd`, пакет это каталог с `__init__.mnd` или без него
@@ -290,6 +291,12 @@ error[E0061]: this function takes 2 arguments but 1 arguments were supplied
   оператор `?` для раннего возврата ошибки в функциях, методах и лямбдах;
   `match` с голыми паттернами `case Ok(v)` / `case Err(e)`; паники остаются
   для контрактов
+- Релизный тулчейн (v1.2): самосборка компилятора как дефолтный путь.
+  `make bootstrap` собирает `mandela-bin` из его собственного исходника, и
+  все команды фронтенда идут через нативный бинарь: компилятор проверяет
+  сам себя за ~0.2 с против ~13 с на бутстрап-интерпретаторе. `install.sh`
+  ставит тулчейн в PREFIX, а под архитектуры без готового бинаря собирает
+  его на месте. `make release` пакует релиз
 - Числа с плавающей точкой `f64` (IEEE 754): литералы `2.5`, `1.5e-3`,
   арифметика без паник (`inf`/`nan`), кратчайший round-trip вывод,
   математика `abs sqrt floor ceil round pow`, явные конверсии `f64()`/`int()`
@@ -330,12 +337,13 @@ error[E0061]: this function takes 2 arguments but 1 arguments were supplied
 | v0.12 | Сопоставление с образцом: enum с payload-вариантами, match с проверкой исчерпываемости |
 | v1.0 | Юникод-строки: посимвольные индексы и длина в нативном рантайме; коллекции: map, filter, sort |
 | v1.1 | Обработка ошибок: `Result[T, E]` и `?` для пользовательского кода; паники остаются для контрактов |
-| v1.2 | Релизный тулчейн: нативные бинарники компилятора для x86-64/ARM64, bootstrap удаляется из поставки |
+| v1.2 | Релизный тулчейн: самосборный компилятор как дефолтный движок фронтенда, install.sh с самосборкой при установке, релизный пакет; bootstrap остаётся сборщиком и запасным движком |
+| v1.3 | Кодогенератор на самом Mandela: компилятор собирает программы и себя без Python-слоя |
 
 ## Разработка
 
 ```bash
-make test        # 212 тестов: позитивные, негативные, паники, модули, дженерики, функции первого класса, enum и match, Result и `?`, юникод и коллекции, паритет нативной сборки и самосборка компилятора
+make test        # 213 тестов: позитивные, негативные, паники, модули, дженерики, функции первого класса, enum и match, Result и `?`, юникод и коллекции, версия тулчейна, паритет нативной сборки и самосборка компилятора
 ```
 
 Каждый позитивный тест прогоняется дважды: интерпретатором и в скомпилированном
@@ -346,12 +354,14 @@ make test        # 212 тестов: позитивные, негативные,
 Структура репозитория:
 
 ```text
-bin/mandela          CLI
-bootstrap/mandela.py бутстрап-движок (интерпретатор + загрузчик модулей)
+bin/mandela          CLI (дефолтный движок - самосборный mandela-bin)
+Makefile             bootstrap / test / install / release / version
+install.sh           установка в PREFIX, самосборка при установке
+bootstrap/mandela.py бутстрап-движок (интерпретатор, сборщик, фолбэк)
 bootstrap/codegen.py бэкенд кодогенерации
 bootstrap/native.py  прямой бэкенд машинного кода (x86-64/ARM64)
 src/*.mnd            компилятор Mandela (модули: err ast lexer parser checker main)
-spec/SPEC.md         спецификация языка v1.1
+spec/SPEC.md         спецификация языка v1.2
 examples/            примеры программ
 tests/               тесты (позитивные, негативные, паники, модули, нативные)
 ```

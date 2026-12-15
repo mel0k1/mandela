@@ -4,6 +4,8 @@ import parser
 import checker
 from ast import Node, Token, Pair
 
+let VERSION: str = "1.2.0"
+
 def dbg_pad(s: str, w: int) -> str:
     let mut out = s
     while len(out) < w:
@@ -142,6 +144,9 @@ def dbg_sexpr(n: Node) -> str:
 
 def main_cli():
     let a = args()
+    if len(a) > 0 and a[0] == "version":
+        print("Mandela v" + VERSION + " (self-hosted compiler)")
+        exit(0)
     if len(a) < 2:
         fatal("usage: mandela <lex|ast|check> <file.mnd>")
     let cmd = a[0]

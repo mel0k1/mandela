@@ -221,5 +221,13 @@ if command -v "${CC:-cc}" >/dev/null 2>&1; then
     rm -rf "$sbdir"
 fi
 
+# v1.2: toolchain packaging — the version command answers on both engines
+if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.2"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL version: got '$out'"
+fi
+
 echo "passed: $pass, failed: $fail"
 [ "$fail" -eq 0 ]

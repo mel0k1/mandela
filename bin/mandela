@@ -1,16 +1,42 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Mandela v1.2 toolchain wrapper.
+# Default engine: the self-built compiler (mandela-bin), which the project
+# builds from its own source via `make bootstrap` or install.sh. The Python
+# bootstrap layer stays available as the fallback engine and as the builder
+# that produces mandela-bin in the first place.
+
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+ROOT="$(cd "$(dirname "$SELF")/.." && pwd)"
 HOST="$ROOT/bootstrap/mandela.py"
 CODEGEN="$ROOT/bootstrap/codegen.py"
+NATIVE="$ROOT/bootstrap/native.py"
 ENTRY="$ROOT/src/main.mnd"
 
+native_bin() {
+    if [ -n "${MANDALA_BIN:-}" ] && [ -x "$MANDALA_BIN" ]; then
+        printf '%s\n' "$MANDALA_BIN"
+        return 0
+    fi
+    if [ "${MANDALA_BOOTSTRAP:-0}" = "1" ]; then
+        return 1
+    fi
+    for c in "$ROOT/build/mandela-bin" "$ROOT/mandela-bin"; do
+        if [ -x "$c" ]; then
+            printf '%s\n' "$c"
+            return 0
+        fi
+    done
+    return 1
+}
+
 usage() {
-    echo "Mandela v1.1"
-    echo "usage: mandela <run|check|build|lex|ast> <file.mnd> [args...]"
+    echo "Mandela v1.2"
+    echo "usage: mandela <run|check|build|lex|ast|version> <file.mnd> [args...]"
     echo "       mandela build <file.mnd> [-o out] [--emit c|asm|bin]"
     echo "       mandela build --backend native <file.mnd> [-o out] [--arch x86-64|arm64]"
+    echo "       mandela version"
 }
 
 cmd="${1:-}"
@@ -21,23 +47,41 @@ fi
 shift
 
 case "$cmd" in
+    version)
+        if nb="$(native_bin)"; then
+            exec "$nb" version
+        fi
+        echo "Mandela v1.2 (bootstrap hosting; run 'make bootstrap' to self-build the compiler)"
+        exit 0
+        ;;
     check|lex|ast)
         f="${1:-}"
         if [ -z "$f" ]; then usage; exit 1; fi
+        if nb="$(native_bin)"; then
+            exec "$nb" "$cmd" "$f"
+        fi
         exec python3 "$HOST" "$ENTRY" -- "$cmd" "$f"
         ;;
     run)
         f="${1:-}"
         if [ -z "$f" ]; then usage; exit 1; fi
         shift
-        python3 "$HOST" "$ENTRY" -- check "$f"
+        if nb="$(native_bin)"; then
+            "$nb" check "$f"
+        else
+            python3 "$HOST" "$ENTRY" -- check "$f"
+        fi
         exec python3 "$HOST" "$f" -- "$@"
         ;;
     build)
         f="${1:-}"
         if [ -z "$f" ]; then usage; exit 1; fi
         shift
-        python3 "$HOST" "$ENTRY" -- check "$f"
+        if nb="$(native_bin)"; then
+            "$nb" check "$f"
+        else
+            python3 "$HOST" "$ENTRY" -- check "$f"
+        fi
         case " $* " in
             *" --backend native"*)
                 nargs=()
@@ -48,7 +92,7 @@ case "$cmd" in
                     nargs+=("$a")
                     prev="$a"
                 done
-                exec python3 "$ROOT/bootstrap/native.py" "$f" "${nargs[@]}" ;;
+                exec python3 "$NATIVE" "$f" "${nargs[@]}" ;;
             *)
                 exec python3 "$CODEGEN" "$f" "$@" ;;
         esac

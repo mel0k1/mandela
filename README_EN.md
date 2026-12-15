@@ -9,8 +9,8 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.1%20result%2Fquestion-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-212%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v1.2%20selfbuild--toolchain-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-213%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -265,7 +265,7 @@ distribution together with the release toolchain (see the roadmap).
 ./bin/mandela ast file.mnd              # AST dump as s-expressions (debug)
 ```
 
-## v1.1 features
+## v1.2 features
 
 - Modules and packages: `import`, `import ... as`, `from ... import ...`;
   a module is a `.mnd` file, a package is a directory with or without
@@ -293,6 +293,12 @@ distribution together with the release toolchain (see the roadmap).
   operator for early error return in functions, methods and lambdas;
   `match` with bare `case Ok(v)` / `case Err(e)` patterns; panics stay for
   contract violations
+- Release toolchain (v1.2): self-building as the default installation path —
+  `make bootstrap` compiles `mandela-bin` from its own source and every
+  front-end command runs through the native binary (checking the compiler
+  with itself: ~13 s on the bootstrap interpreter vs ~0.2 s); `install.sh`
+  installs the toolchain into a PREFIX and self-builds on architectures with
+  no prebuilt binary; `make release` packages the release
 - Floating point `f64` (IEEE 754): literals `2.5`, `1.5e-3`, panic-free
   arithmetic (`inf`/`nan`), shortest round-trip printing, math built-ins
   `abs sqrt floor ceil round pow`, explicit `f64()`/`int()` conversions
@@ -333,12 +339,13 @@ distribution together with the release toolchain (see the roadmap).
 | v0.12 | Pattern matching: enums with payload variants, match with exhaustiveness checking |
 | v1.0 | Unicode strings: per-character indexing and length in the native runtime; collections: map, filter, sort |
 | v1.1 | Error handling: `Result[T, E]` and `?` for user code; panics stay for contract violations |
-| v1.2 | Release toolchain: native compiler binaries for x86-64/ARM64, bootstrap removed from the distribution |
+| v1.2 | Release toolchain: the self-built compiler as the default front-end engine, install.sh with self-build at install time, release package; bootstrap remains the builder and fallback engine |
+| v1.3 | Code generator written in Mandela itself: the compiler builds programs and itself without the Python layer |
 
 ## Development
 
 ```bash
-make test        # 212 tests: positive, negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, native-build parity and compiler self-build
+make test        # 213 tests: positive, negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, toolchain version, native-build parity and compiler self-build
 ```
 
 Every positive test runs twice: on the interpreter and compiled — the output
@@ -353,7 +360,7 @@ bootstrap/mandela.py bootstrap engine (interpreter + module loader)
 bootstrap/codegen.py code generation backend
 bootstrap/native.py  direct machine-code backend (x86-64/ARM64)
 src/*.mnd            the Mandela compiler (modules: err ast lexer parser checker main)
-spec/SPEC.md         language specification v1.1
+spec/SPEC.md         language specification v1.2
 examples/            example programs
 tests/               positive, negative, panic, module and native tests
 ```

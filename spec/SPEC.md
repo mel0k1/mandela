@@ -848,3 +848,30 @@ objects cannot be freed one by one; there is no garbage collector.
 compiler itself passes the same strict check and is built by
 `mandela build src/main.mnd`, shipping as a native binary with the v1.2
 release toolchain.
+
+### Installing and distributing the toolchain (v1.2)
+
+The default engine behind `mandela check`, `lex`, `ast` and `version` is the
+self-built native compiler:
+
+- `make bootstrap` builds `build/mandela-bin` — the compiler built from its
+  own source through the C backend — and the wrapper uses it for all
+  front-end commands. Checking the compiler's own source drops from ~13 s
+  under the bootstrap interpreter to ~0.2 s.
+- `bin/mandela` resolves the engine in order: `$MANDALA_BIN`, then
+  `build/mandela-bin` (or `mandela-bin` next to the wrapper), then the
+  bootstrap interpreter. `MANDALA_BOOTSTRAP=1` forces the bootstrap engine.
+  Without a built binary every command transparently falls back, so a fresh
+  clone works out of the box.
+- `make install` runs `install.sh [PREFIX]` (default `~/.local`): the
+  installer puts the toolchain into `$PREFIX/share/mandela`, symlinks
+  `mandela` into `$PREFIX/bin`, and self-builds the compiler from `src/`
+  when the package carries no prebuilt binary for this architecture —
+  self-building is the default installation path; a prebuilt binary is only
+  a shortcut. `make uninstall` removes both.
+- `make release` produces `dist/mandela-v<VERSION>.tar.gz`: the toolchain
+  tree (`src/`, `bootstrap/`, `spec/`, `tests/`, `bin/`, `Makefile`,
+  `install.sh`) plus the prebuilt native compiler for the host architecture.
+  The bootstrap layer stays in the package as the builder (code generation
+  for `mandela build`, the `run` interpreter, the fallback engine); front-end
+  checking no longer touches it once `mandela-bin` is built.
