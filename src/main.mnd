@@ -5,7 +5,7 @@ import checker
 import codegen
 from ast import Node, Token, Pair
 
-let VERSION: str = "1.8.0"
+let VERSION: str = "1.9.0"
 
 def dbg_pad(s: str, w: int) -> str:
     let mut out = s
@@ -154,6 +154,16 @@ def main_cli():
     if cmd != "lex" and cmd != "ast" and cmd != "check" and cmd != "build" and cmd != "deps":
         fatal("unknown command `" + cmd + "` (expected lex, ast, check, build or deps)")
     if cmd == "build":
+        let mut sdir = ""
+        let mut bi = 2
+        while bi < len(a):
+            if a[bi] == "--split-dir" and bi + 1 < len(a):
+                sdir = a[bi + 1]
+                bi = bi + 2
+            else:
+                bi = bi + 1
+        if sdir != "":
+            codegen.set_split_dir(sdir)
         codegen.emit_entry(a[1])
         exit(0)
     if cmd == "deps":

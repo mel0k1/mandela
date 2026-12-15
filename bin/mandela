@@ -230,6 +230,38 @@ cache_prune_check() {
     fi
 }
 
+wrapper_split_cc() {  # $1 = dir with prog.c + rt.h + rt.c + m_*.c; builds $1/prog
+    local d="$1" njobs crc=0 nsz p cf
+    njobs="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
+    case "${MANDELA_JOBS:-}" in
+        "") ;;
+        *) njobs="$MANDELA_JOBS" ;;
+    esac
+    case "$njobs" in ''|*[!0-9]*) njobs=2 ;; esac
+    [ "$njobs" -ge 1 ] || njobs=1
+    [ "$njobs" -le 8 ] || njobs=8
+    nsz="$(wc -c < "$d/prog.c" 2>/dev/null || echo 0)"
+    if [ "$njobs" -ge 2 ] && [ -f "$d/rt.c" ] && [ "$nsz" -ge "${MANDELA_SPLIT_MIN:-60000}" ] && ls "$d"/m_*.c >/dev/null 2>&1; then
+        for cf in "$d"/rt.c "$d"/m_*.c; do
+            [ -f "$cf" ] || continue
+            while [ "$(jobs -rp | wc -l)" -ge "$njobs" ]; do
+                wait -n || crc=1
+            done
+            "$CC_BIN" -O2 -c -o "${cf%.c}.o" "$cf" 2> "${cf%.c}.log" &
+        done
+        while [ "$(jobs -rp | wc -l)" -gt 0 ]; do
+            wait -n || crc=1
+        done
+        if [ "$crc" -ne 0 ]; then
+            cat "$d"/*.log 2>/dev/null >&2 || true
+            return 1
+        fi
+        "$CC_BIN" -O2 -o "$d/prog" "$d"/rt.o "$d"/m_*.o -lm 1>&2 || return 1
+        return 0
+    fi
+    "$CC_BIN" -O2 -o "$d/prog" "$d/prog.c" -lm 1>&2 || return 1
+}
+
 wrapper_check_manifest() {  # $1 = entry file; 0 = full hit without the compiler
     local d="$CACHE_DIR/check/manifests"
     local mf="$d/$(printf '%s' "$1" | sha256sum 2>/dev/null | awk '{print $1}')"
@@ -522,8 +554,8 @@ case "$cmd" in
             wrapper_check "$f"
             tmpd="$(mktemp -d "${TMPDIR:-/tmp}/.mandela_run.XXXXXX")"
             trap 'rm -rf "$tmpd"' EXIT
-            "$nb" build "$f" > "$tmpd/prog.c"
-            "$CC_BIN" -O2 -o "$tmpd/prog" "$tmpd/prog.c" -lm 1>&2 || {
+            "$nb" build "$f" --split-dir "$tmpd" >/dev/null
+            wrapper_split_cc "$tmpd" || {
                 echo "error: C compiler failed while building '$f'" >&2
                 exit 1
             }
@@ -639,7 +671,11 @@ case "$cmd" in
             wrapper_check "$f"
             tmpd="$(mktemp -d "${TMPDIR:-/tmp}/.mandela_build.XXXXXX")"
             trap 'rm -rf "$tmpd"' EXIT
-            "$nb" build "$f" > "$tmpd/prog.c"
+            if [ "$emit" = "bin" ]; then
+                "$nb" build "$f" --split-dir "$tmpd" >/dev/null
+            else
+                "$nb" build "$f" > "$tmpd/prog.c"
+            fi
             if [ "$emit" = "c" ]; then
                 case "$base" in
                     *.c) dst="$base" ;;
@@ -666,7 +702,7 @@ case "$cmd" in
                     exit 1
                 }
             else
-                "$CC_BIN" -O2 -o "$tmpd/prog" "$tmpd/prog.c" -lm 1>&2 || {
+                wrapper_split_cc "$tmpd" || {
                     echo "error: C compiler failed while building '$base'" >&2
                     exit 1
                 }
