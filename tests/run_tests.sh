@@ -346,6 +346,45 @@ else
 fi
 rm -rf /tmp/mnd_c18
 
+# v1.9: parallel C emission — big programs split into per-module TUs that cc
+# compiles concurrently; the single-TU output stays byte-identical
+rm -rf /tmp/mnd_c19 && mkdir -p /tmp/mnd_c19/split
+printf 'def twice(n: int) -> int:\n    return n + n\n' > /tmp/mnd_c19/x.mnd
+printf 'import x\n\nprint(x.twice(21))\n' > /tmp/mnd_c19/main.mnd
+"$ROOT/build/mandela-bin" build /tmp/mnd_c19/main.mnd > /tmp/mnd_c19/single.c
+"$ROOT/build/mandela-bin" build /tmp/mnd_c19/main.mnd --split-dir /tmp/mnd_c19/split >/dev/null
+if cmp -s /tmp/mnd_c19/single.c /tmp/mnd_c19/split/prog.c && [ -f /tmp/mnd_c19/split/rt.c ] && [ -f /tmp/mnd_c19/split/rt.h ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL v1.9 split emission (expected byte-identical prog.c plus rt.h/rt.c)"
+fi
+c19ok=1
+for c19f in /tmp/mnd_c19/split/rt.c /tmp/mnd_c19/split/m_*.c; do
+    "${CC:-cc}" -O2 -c -o "${c19f%.c}.o" "$c19f" 2>/dev/null || c19ok=0
+done
+if [ "$c19ok" = 1 ] && "${CC:-cc}" -O2 -o /tmp/mnd_c19/prog /tmp/mnd_c19/split/rt.o /tmp/mnd_c19/split/m_*.o -lm 2>/dev/null && [ "$(/tmp/mnd_c19/prog)" = "42" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL v1.9 split TUs (expected the compiled modules to link and print 42)"
+fi
+MANDELA_SPLIT_MIN=1 MANDELA_JOBS=1 "$ROOT/bin/mandela" build /tmp/mnd_c19/main.mnd -o /tmp/mnd_c19/p1 2>/dev/null
+if [ -x /tmp/mnd_c19/p1 ] && [ "$(/tmp/mnd_c19/p1)" = "42" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL v1.9 sequential build (expected MANDELA_JOBS=1 to produce a working binary)"
+fi
+MANDELA_SPLIT_MIN=1 MANDELA_JOBS=2 "$ROOT/bin/mandela" build /tmp/mnd_c19/main.mnd -o /tmp/mnd_c19/p2 2>/dev/null
+if [ -x /tmp/mnd_c19/p2 ] && [ "$(/tmp/mnd_c19/p2)" = "42" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL v1.9 parallel build (expected MANDELA_JOBS=2 to produce a working binary)"
+fi
+rm -rf /tmp/mnd_c19
+
 # panic tests: valid programs that trap at runtime; both the interpreter and
 # the native binary must exit 101 with the same deterministic message
 for f in "$ROOT"/tests/panic/*.mnd; do
@@ -482,8 +521,8 @@ if command -v "${CC:-cc}" >/dev/null 2>&1; then
     rm -rf "$sbdir"
 fi
 
-# v1.8: toolchain packaging — the version command answers on both engines
-if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.8"; then
+# v1.9: toolchain packaging — the version command answers on both engines
+if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.9"; then
     pass=$((pass + 1))
 else
     fail=$((fail + 1))

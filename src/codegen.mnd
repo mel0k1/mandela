@@ -375,6 +375,12 @@ let mut cg_bodies: list[str] = []
 let mut cg_gdecls: list[str] = []
 let mut cg_main: list[str] = []
 let mut cg_tmpn = 0
+let mut cg_body_ranges: list[str] = []
+let mut cg_lam_ranges: list[str] = []
+let mut cg_gdecl_ranges: list[str] = []
+let mut cg_split_dir = ""
+let mut cg_rt_types = ""
+let mut cg_rt_fns = ""
 def cg_new_scope() -> dict[str, str]:
     let mut d: dict[str, str] = {}
     return d
@@ -1425,7 +1431,9 @@ def cg_gen_init(uidx: int):
 
 def cg_generate() -> list[str]:
     for uidx in u_order:
+        let g0 = len(cg_gdecls)
         cg_collect(uidx)
+        push(cg_gdecl_ranges, str(uidx) + "|" + str(g0) + "|" + str(len(cg_gdecls) - g0))
     for uidx in u_order:
         cg_resolve_binds(uidx)
     cg_scan_instantiations()
@@ -1446,9 +1454,11 @@ def cg_generate() -> list[str]:
         fi = fi + 1
     for uidx in u_order:
         let u = u_units[uidx]
+        let g1 = len(cg_gdecls)
         if u.path != "" and u.dotted != "":
             push(cg_protos, "static void mnd_init_" + u.prefix + "(void);")
             push(cg_gdecls, "static int mnd_inited_" + u.prefix + " = 0;")
+        push(cg_gdecl_ranges, str(uidx) + "|" + str(g1) + "|" + str(len(cg_gdecls) - g1))
     for sname in cg_struct_order:
         let fields = cg_struct_fields[sname]
         let fcsv: list[str] = []
@@ -1510,18 +1520,32 @@ def cg_generate() -> list[str]:
         push(cg_tables, "static const MndStructDef " + defname + " = {\"" + display + "\", " + str(1 + maxar) + ", mnd_fld_" + defname + ", 0, mnd_mtab_" + defname + ", 1, mnd_vars_" + defname + ", mnd_vari_" + defname + ", " + str(len(vnames)) + "};")
     let mut mi = 0
     while mi < len(cg_m_nodes):
+        let b0 = len(cg_bodies)
+        let l0 = len(cg_lam_queue)
         cg_gen_fn(cg_m_units[mi], cg_m_nodes[mi], cg_m_snames[mi])
+        push(cg_body_ranges, str(cg_m_units[mi]) + "|" + str(b0) + "|" + str(len(cg_bodies) - b0))
+        push(cg_lam_ranges, str(cg_m_units[mi]) + "|" + str(l0) + "|" + str(len(cg_lam_queue) - l0))
         mi = mi + 1
     let mut fi = 0
     while fi < len(cg_fn_nodes):
+        let b1 = len(cg_bodies)
+        let l1 = len(cg_lam_queue)
         cg_gen_fn(cg_fn_units[fi], cg_fn_nodes[fi], "")
+        push(cg_body_ranges, str(cg_fn_units[fi]) + "|" + str(b1) + "|" + str(len(cg_bodies) - b1))
+        push(cg_lam_ranges, str(cg_fn_units[fi]) + "|" + str(l1) + "|" + str(len(cg_lam_queue) - l1))
         fi = fi + 1
     fi = 0
     while fi < len(cg_fn_nodes):
+        let b2 = len(cg_bodies)
         cg_gen_trampoline(cg_fn_units[fi], cg_fn_nodes[fi])
+        push(cg_body_ranges, str(cg_fn_units[fi]) + "|" + str(b2) + "|" + str(len(cg_bodies) - b2))
         fi = fi + 1
     for uidx in u_order:
+        let b3 = len(cg_bodies)
+        let l3 = len(cg_lam_queue)
         cg_gen_init(uidx)
+        push(cg_body_ranges, str(uidx) + "|" + str(b3) + "|" + str(len(cg_bodies) - b3))
+        push(cg_lam_ranges, str(uidx) + "|" + str(l3) + "|" + str(len(cg_lam_queue) - l3))
     let parts: list[str] = [cruntime.RUNTIME, ""]
     push(parts, "/* ---- generated program ---- */")
     for p in cg_protos:
@@ -1559,8 +1583,199 @@ def loaded_paths() -> list[str]:
             push(out, u.path)
     return out
 
+def cg_join_big(parts: list[str]) -> str:
+    let mut blocks: list[str] = []
+    let mut i = 0
+    while i < len(parts):
+        let mut stop = i + 256
+        if stop > len(parts):
+            stop = len(parts)
+        push(blocks, cg_join(cg_slice(parts, i, stop), "\n"))
+        i = stop
+    return cg_join(blocks, "\n")
+
+def set_split_dir(d: str):
+    cg_split_dir = d
+
+def cg_strip_line(ln: str) -> str:
+    if len(ln) >= 7 and substr(ln, 0, 7) == "static ":
+        return substr(ln, 7, len(ln))
+    return ln
+
+def cg_strip_statics(text: str) -> str:
+    let mut out: list[str] = []
+    for ln in split(text, "\n"):
+        push(out, cg_strip_line(ln))
+    return cg_join_big(out)
+
+def cg_rt_scan():
+    let lines = split(cruntime.RUNTIME, "\n")
+    let mut i0 = -1
+    let mut i = 0
+    while i < len(lines):
+        let ln = lines[i]
+        if i0 < 0 and len(ln) >= 7 and substr(ln, 0, 7) == "static " and substr(ln, len(ln) - 1, len(ln)) != ";":
+            i0 = i
+        i = i + 1
+    if i0 < 0:
+        cg_die("cannot locate the runtime split point")
+    let mut tl: list[str] = []
+    let mut fl: list[str] = []
+    let mut depth = 0
+    i = i0
+    while i < len(lines):
+        let ln = lines[i]
+        let d = len(split(ln, "{")) - len(split(ln, "}"))
+        if depth == 0 and len(ln) >= 8 and substr(ln, 0, 8) == "typedef ":
+            push(tl, ln)
+            let mut bal = d
+            while bal > 0:
+                i = i + 1
+                push(tl, lines[i])
+                bal = bal + len(split(lines[i], "{")) - len(split(lines[i], "}"))
+        else:
+            push(fl, ln)
+        depth = depth + d
+        i = i + 1
+    cg_rt_types = cg_join_big(cg_slice(lines, 0, i0)) + "\n" + cg_join_big(tl)
+    cg_rt_fns = cg_join_big(fl)
+
+def cg_rt_protos() -> str:
+    let mut out: list[str] = []
+    let lines = split(cg_rt_fns, "\n")
+    let mut i = 0
+    while i < len(lines):
+        let ln = lines[i]
+        if len(ln) >= 7 and substr(ln, 0, 7) == "static " and len(split(ln, "(")) > 1:
+            let mut text = ln
+            let mut done = 0
+            while done == 0:
+                let mut cut = -1
+                let mut ci = 0
+                while ci + 3 <= len(text):
+                    if substr(text, ci, 3) == ") {":
+                        cut = ci + 1
+                        ci = len(text)
+                    else:
+                        ci = ci + 1
+                if cut >= 0:
+                    push(out, substr(text, 7, cut - 7) + ";")
+                    done = 1
+                elif len(text) >= 9 and substr(text, len(text) - 2, len(text)) == " {":
+                    push(out, substr(text, 7, len(text) - 9) + ";")
+                    done = 1
+                elif len(text) >= 1 and substr(text, len(text) - 1, len(text)) == ";":
+                    done = 1
+                elif i + 1 < len(lines):
+                    i = i + 1
+                    text = text + " " + lines[i]
+                else:
+                    done = 1
+        i = i + 1
+    return cg_join_big(out)
+
+def cg_range_slice(buf: list[str], ranges: list[str], uidx: int) -> list[str]:
+    let mut out: list[str] = []
+    for r in ranges:
+        let p = split(r, "|")
+        if int(p[0]) == uidx:
+            let mut j = int(p[1])
+            let stop = j + int(p[2])
+            while j < stop:
+                push(out, buf[j])
+                j = j + 1
+    return out
+
+def cg_range_slice2(buf: list[list[str]], ranges: list[str], uidx: int) -> list[list[str]]:
+    let mut out: list[list[str]] = []
+    for r in ranges:
+        let p = split(r, "|")
+        if int(p[0]) == uidx:
+            let mut j = int(p[1])
+            let stop = j + int(p[2])
+            while j < stop:
+                push(out, buf[j])
+                j = j + 1
+    return out
+
+def cg_table_externs() -> str:
+    let mut out: list[str] = []
+    for t in cg_tables:
+        let head = split(t, " = {")[0]
+        push(out, "extern " + cg_strip_line(head) + ";")
+    return cg_join_big(out)
+
+def cg_emit_split(dir: str):
+    let parts = cg_generate()
+    cg_rt_scan()
+    write_file(dir + "/prog.c", cg_join_big(parts) + "\n")
+    let mut tl: list[str] = []
+    for ln in split(cg_rt_types, "\n"):
+        if ln != "static MndValue mnd_g_args;":
+            push(tl, ln)
+    let mut h: list[str] = []
+    push(h, cg_strip_statics(cg_join_big(tl)))
+    push(h, "")
+    push(h, "extern MndValue mnd_g_args;")
+    push(h, "")
+    push(h, cg_rt_protos())
+    push(h, "")
+    push(h, cg_strip_statics(cg_join_big(cg_protos)))
+    push(h, "")
+    push(h, cg_table_externs())
+    push(h, "")
+    for g in cg_gdecls:
+        if len(g) >= 18 and substr(g, 0, 18) == "static MndValue g_":
+            push(h, "extern " + cg_strip_line(g))
+    push(h, "")
+    write_file(dir + "/rt.h", cg_join_big(h) + "\n")
+    let mut c: list[str] = []
+    push(c, "#include \"rt.h\"")
+    push(c, "")
+    push(c, cg_strip_statics(cg_rt_fns))
+    push(c, "")
+    push(c, "MndValue mnd_g_args;")
+    push(c, "")
+    push(c, cg_strip_statics(cg_join_big(cg_tables)))
+    push(c, "")
+    write_file(dir + "/rt.c", cg_join_big(c) + "\n")
+    for uidx in u_order:
+        let u = u_units[uidx]
+        if u.path != "":
+            let mut name = "m_entry"
+            if u.dotted != "":
+                name = "m_" + substr(u.prefix, 0, len(u.prefix) - 2)
+            let mut lines: list[str] = []
+            push(lines, "#include \"rt.h\"")
+            push(lines, "")
+            for g in cg_range_slice(cg_gdecls, cg_gdecl_ranges, uidx):
+                if len(g) >= 18 and substr(g, 0, 18) == "static MndValue g_":
+                    push(lines, cg_strip_line(g))
+                else:
+                    push(lines, g)
+            push(lines, "")
+            for b in cg_range_slice(cg_bodies, cg_body_ranges, uidx):
+                push(lines, cg_strip_line(b))
+            push(lines, "")
+            for lam in cg_range_slice2(cg_lam_queue, cg_lam_ranges, uidx):
+                for ln in lam:
+                    push(lines, cg_strip_line(ln))
+            push(lines, "")
+            if u.dotted == "":
+                push(lines, "int main(int argc, char **argv) {")
+                push(lines, "    mnd_g_args = mnd_rt_args(argc, argv);")
+                for ln in cg_main:
+                    push(lines, "    " + ln)
+                push(lines, "    return 0;")
+                push(lines, "}")
+                push(lines, "")
+            write_file(dir + "/" + name + ".c", cg_join_big(lines) + "\n")
+
 def emit_entry(path: str):
     cg_load_entry(path)
+    if cg_split_dir != "":
+        cg_emit_split(cg_split_dir)
+        return
     let parts = cg_generate()
     for p in parts:
         print(p)
