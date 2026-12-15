@@ -923,6 +923,14 @@ long literals, `len()` loops in the checker and the codegen) drop from
 quadratic to linear scanning. The self-build profile before the change
 was 98.5% time in `mnd_str_clen` and `mnd_str_coff`.
 
+Since v1.11 string objects come from a private bump arena: the `MndStr`
+header and the byte buffer are carved from one-MiB chunks
+(`MndSArena`, 16-byte-aligned) instead of two malloc calls per string.
+This matches the runtime's never-free discipline for strings; the
+user-facing `arena` type keeps its own chunks and its explicit
+`arena_free()`. A self-build drops from 10.14M malloc calls to 0.48M
+and from 665 MiB to 599 MiB of peak RSS.
+
 In v0.8 the C backend compiles the whole import graph: each module is lowered
 once, its top-level names are placed under a module prefix (`err.die_parse`
 becomes `mnd_fn_err__die_parse`), and module top-level statements run in an
