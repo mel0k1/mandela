@@ -287,6 +287,36 @@ else
 fi
 rm -rf /tmp/mnd_c16 /tmp/mnd_c16b /tmp/mnd_c16_dbg
 
+# v1.7: manifest index — a warm check validates from stored hashes without
+# launching the compiler; any change falls back to the regular path
+rm -rf /tmp/mnd_c17 && mkdir -p /tmp/mnd_c17
+printf 'def sig(s: str) -> int:\n    return len(s)\n' > /tmp/mnd_c17/x.mnd
+printf 'def plain() -> int:\n    let dead = 1\n    return 7\n' > /tmp/mnd_c17/y.mnd
+printf 'import x\nimport y\n\nprint(x.sig("abc") + y.plain())\n' > /tmp/mnd_c17/main.mnd
+"$ROOT/bin/mandela" check /tmp/mnd_c17/main.mnd >/dev/null 2>&1
+if [ -n "$(ls "$MANDELA_CACHE/check/manifests" 2>/dev/null)" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL v1.7 manifest written (expected a snapshot in the cache)"
+fi
+c_out="$(MANDELA_DEBUG=1 "$ROOT/bin/mandela" check /tmp/mnd_c17/main.mnd 2>&1)"
+if printf '%s' "$c_out" | grep -q "^check: skipped 3 of 3 modules (manifest)$" && printf '%s' "$c_out" | grep -q "unused variable \`dead\`"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL v1.7 manifest hit (expected 3 of 3 with the warning replayed)"
+fi
+printf '# touched\n\ndef sig(s: str) -> int:\n    return len(s)\n' > /tmp/mnd_c17/x.mnd
+c_out="$(MANDELA_DEBUG=1 "$ROOT/bin/mandela" check /tmp/mnd_c17/main.mnd 2>&1)"
+if printf '%s' "$c_out" | grep -q "skipped 1 of 3 modules" && ! printf '%s' "$c_out" | grep -q "(manifest)"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL v1.7 manifest fallback (expected 1 of 3 without the manifest tag)"
+fi
+rm -rf /tmp/mnd_c17
+
 # panic tests: valid programs that trap at runtime; both the interpreter and
 # the native binary must exit 101 with the same deterministic message
 for f in "$ROOT"/tests/panic/*.mnd; do
@@ -423,8 +453,8 @@ if command -v "${CC:-cc}" >/dev/null 2>&1; then
     rm -rf "$sbdir"
 fi
 
-# v1.6: toolchain packaging — the version command answers on both engines
-if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.6"; then
+# v1.7: toolchain packaging — the version command answers on both engines
+if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.7"; then
     pass=$((pass + 1))
 else
     fail=$((fail + 1))

@@ -16,6 +16,10 @@ set -euo pipefail
 # skipped when its content and the content of its transitive dependencies
 # are unchanged; markers also store the module's warnings so the checker can
 # replay them, and are refreshed per unit even when a sibling fails.
+# v1.7: a successful check also writes a manifest (module list in load
+# order, content hashes, marker keys); when every file still hashes to its
+# manifest value and every marker exists, a repeat check replays warnings
+# and skips the compiler entirely.
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 ROOT="$(cd "$(dirname "$SELF")/.." && pwd)"
@@ -132,13 +136,100 @@ cache_deps_edges() {  # $1 = entry file; prints "parent dep" edges
 cache_prune_check() {
     local max=$(( (${MANDELA_CACHE_MAX:-400}) * 4 ))
     local entries n
-    entries="$(ls -1 "$CACHE_DIR/check" 2>/dev/null | grep -v '^\.' || true)"
+    entries="$(find "$CACHE_DIR/check" -maxdepth 1 -type f -printf '%T@ %f\n' 2>/dev/null | sort -k1,1n | awk '{print $2}' || true)"
     n="$(printf '%s\n' "$entries" | grep -c . || true)"
     if [ "$n" -gt "$max" ]; then
         printf '%s\n' "$entries" | tail -n "$((n - max))" | while IFS= read -r k; do
             rm -f "$CACHE_DIR/check/$k"
         done
     fi
+    entries="$(find "$CACHE_DIR/check/manifests" -maxdepth 1 -type f -printf '%T@ %f\n' 2>/dev/null | sort -k1,1n | awk '{print $2}' || true)"
+    n="$(printf '%s\n' "$entries" | grep -c . || true)"
+    if [ "$n" -gt "$max" ]; then
+        printf '%s\n' "$entries" | tail -n "$((n - max))" | while IFS= read -r k; do
+            rm -f "$CACHE_DIR/check/manifests/$k"
+        done
+    fi
+}
+
+wrapper_check_manifest() {  # $1 = entry file; 0 = full hit without the compiler
+    local d="$CACHE_DIR/check/manifests"
+    local mf="$d/$(printf '%s' "$1" | sha256sum 2>/dev/null | awk '{print $1}')"
+    [ -n "$mf" ] && [ -f "$mf" ] || return 1
+    local nb_sha line rest mpath msha mkey n=0 skipn=0
+    local seen_nb=0 seen_entry=0
+    nb_sha="$(file_sha "$NB")"
+    [ -n "$nb_sha" ] || return 1
+    local -a mpaths=() mkeys=()
+    while IFS= read -r line; do
+        case "$line" in
+            "nb "*)
+                [ "${line#nb }" = "$nb_sha" ] || return 1
+                seen_nb=1
+                ;;
+            "entry "*)
+                rest="${line#entry }"
+                msha="${rest##* }"
+                mpath="${rest% *}"
+                [ "$mpath" = "$1" ] || return 1
+                [ -f "$mpath" ] || return 1
+                [ "$(file_sha "$mpath")" = "$msha" ] || return 1
+                seen_entry=1
+                ;;
+            "mod "*)
+                rest="${line#mod }"
+                mkey="${rest##* }"
+                rest="${rest% *}"
+                msha="${rest##* }"
+                mpath="${rest% *}"
+                [ -f "$mpath" ] || return 1
+                [ "$(file_sha "$mpath")" = "$msha" ] || return 1
+                [ -f "$CACHE_DIR/check/$mkey" ] || return 1
+                mpaths+=("$mpath")
+                mkeys+=("$mkey")
+                n=$((n + 1))
+                skipn=$((skipn + 1))
+                ;;
+            *) return 1 ;;
+        esac
+    done < "$mf"
+    [ "$seen_nb" = "1" ] && [ "$seen_entry" = "1" ] || return 1
+    [ "$n" -gt 0 ] || return 1
+    local i
+    for i in "${!mpaths[@]}"; do
+        cat "$CACHE_DIR/check/${mkeys[$i]}" 2>/dev/null || true
+    done
+    if [ "${MANDELA_DEBUG:-0}" = "1" ]; then
+        echo "check: skipped $skipn of $n modules (manifest)" >&2
+    fi
+    return 0
+}
+
+cache_manifest_write() {  # $1 = entry file; snapshot after a passing check
+    local d="$CACHE_DIR/check/manifests"
+    mkdir -p "$d" 2>/dev/null || return 0
+    local mf="$d/$(printf '%s' "$1" | sha256sum 2>/dev/null | awk '{print $1}')"
+    [ -n "$mf" ] || return 0
+    local p pkey i
+    {
+        printf 'nb %s\n' "$(file_sha "$NB")"
+        printf 'entry %s %s\n' "$1" "$(file_sha "$1")"
+        while IFS= read -r p; do
+            [ -n "$p" ] || continue
+            pkey=""
+            for i in "${!paths[@]}"; do
+                if [ "${paths[$i]}" = "$p" ]; then
+                    pkey="${keys[$i]}"
+                    break
+                fi
+            done
+            if [ -z "$pkey" ]; then
+                rm -f "$mf"
+                return 0
+            fi
+            printf 'mod %s %s %s\n' "$p" "${hms[$i]}" "$pkey"
+        done <<< "$(cache_deps_for "$1")"
+    } > "$mf" 2>/dev/null || true
 }
 
 cache_check_mark() {  # $1 = module path, $2 = status, $3 = warnings body
@@ -154,6 +245,9 @@ wrapper_check() {  # $1 = entry file; edge-exact skips + warning replay
     local f="$1" rc=0 skipn=0
     local -a paths=() keys=() skipped=()
     local reportf=""
+    if cache_enabled && wrapper_check_manifest "$f"; then
+        return 0
+    fi
     if cache_enabled; then
         local nb_sha edges eline parent dep m d dd have dup iter i
         nb_sha="$(file_sha "$NB")"
@@ -172,7 +266,7 @@ wrapper_check() {  # $1 = entry file; edge-exact skips + warning replay
             MODSEEN["$dep"]=1
         done <<< "$edges"
         MODSEEN["$f"]=1
-        local -a mods=()
+        local -a mods=() hms=()
         for m in "${!MODSEEN[@]}"; do
             mods+=("$m")
         done
@@ -205,6 +299,7 @@ wrapper_check() {  # $1 = entry file; edge-exact skips + warning replay
         for m in "${mods[@]}"; do
             local hm block=""
             hm="$(file_sha "$m")"
+            hms+=("$hm")
             while IFS= read -r d; do
                 [ -n "$d" ] || continue
                 block="${block}module $d"$'\n'"sha $(file_sha "$d")"$'\n'
@@ -259,6 +354,9 @@ wrapper_check() {  # $1 = entry file; edge-exact skips + warning replay
         fi
         rm -f "$reportf"
         cache_prune_check
+        if [ "$rc" -eq 0 ]; then
+            cache_manifest_write "$f"
+        fi
     fi
     if [ -z "$reportf" ]; then
         "$NB" check "$f" && rc=0 || rc=$?
