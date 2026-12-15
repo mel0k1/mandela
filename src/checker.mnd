@@ -21,6 +21,7 @@ let mut c_declared: list[str] = []
 let mut c_tps: list[str] = []
 let mut c_lamdepth = 0
 let mut c_enums: list[EnumDef] = []
+let mut c_skip: list[str] = []
 
 def ck_builtins() -> list[str]:
     return ["print", "eprint", "len", "str", "int", "f64", "chr", "ord",
@@ -709,7 +710,10 @@ def ck_load_unit(dotted: str, path: str, line: int, col: int) -> ModRec:
     c_tps = []
     c_lamdepth = 0
     c_enums = []
-    ck_check_items(ast.xs)
+    if ck_in_list(c_skip, path):
+        ck_collect_items(ast.xs)
+    else:
+        ck_check_items(ast.xs)
     let mut rec = mk_modrec(dotted, path)
     rec.fns = c_funcs
     rec.structs = c_structs
@@ -854,7 +858,15 @@ def ck_unused_imports():
         if v.uses == 0 and (v.kind == "module" or v.kind == "import") and substr(v.name, 0, 1) != "_":
             push(c_warns, fmt_error("warning", "", "unused import `" + v.name + "`", v.line, v.col))
 
-def ck_check_items(items: list[Node]):
+# v1.5: a unit's check splits into collection (declarations, imports and
+# signatures, needed by dependents) and verification (function bodies). A
+# module listed in c_skip is only collected: its sources and all of its
+# dependencies are byte-identical to the last passing check, so re-running
+# the body checks would reproduce the same verdict.
+def set_skip(xs: list[str]):
+    c_skip = xs
+
+def ck_collect_items(items: list[Node]):
     c_declared = []
     for it in items:
         if it.tag == "import":
@@ -876,6 +888,8 @@ def ck_check_items(items: list[Node]):
     for it in items:
         if it.tag == "def":
             ck_collect_fn(it)
+
+def ck_verify_items(items: list[Node]):
     for it in items:
         if it.tag == "struct":
             for m in ck_find_struct(it.s1).methods:
@@ -886,6 +900,10 @@ def ck_check_items(items: list[Node]):
         elif it.tag != "struct" and it.tag != "enum" and it.tag != "import" and it.tag != "from":
             ck_stmt(it)
     ck_unused_imports()
+
+def ck_check_items(items: list[Node]):
+    ck_collect_items(items)
+    ck_verify_items(items)
 
 def check_program(ast: Node) -> int:
     c_funcs = []
@@ -906,7 +924,10 @@ def check_program(ast: Node) -> int:
     c_lamdepth = 0
     c_enums = []
     c_entry = err_cur_path()
-    ck_check_items(ast.xs)
+    if ck_in_list(c_skip, c_entry):
+        ck_collect_items(ast.xs)
+    else:
+        ck_check_items(ast.xs)
     for e in c_errs:
         eprint(e)
     if len(c_errs) == 0:

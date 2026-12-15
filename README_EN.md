@@ -9,8 +9,8 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.4%20build--cache-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-259%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v1.5%20incr--check-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-264%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -265,7 +265,7 @@ distribution together with the release toolchain (see the roadmap).
 ./bin/mandela ast file.mnd              # AST dump as s-expressions (debug)
 ```
 
-## v1.4 features
+## v1.5 features
 
 - Modules and packages: `import`, `import ... as`, `from ... import ...`;
   a module is a `.mnd` file, a package is a directory with or without
@@ -313,6 +313,15 @@ distribution together with the release toolchain (see the roadmap).
   when the entry file is untouched. The cache lives under `~/.cache/mandela`
   (up to 400 entries), `MANDELA_CACHE=off` disables it, `MANDELA_DEBUG=1`
   reports hits and misses
+- Incremental checking (v1.5): the checker re-checks only the modules that
+  changed. A marker in the cache records a module's content together with
+  every module loaded before it, so editing the entry file leaves its
+  imports cached, while editing an imported module re-checks its
+  dependents. Bodies of skipped functions are not re-verified, but their
+  interface stays visible to dependents. Invalidation is conservative: a
+  change to any earlier-loaded module re-checks everything after it.
+  Warnings of skipped modules are not repeated; `MANDELA_DEBUG=1` prints
+  the skip counter
 - Floating point `f64` (IEEE 754): literals `2.5`, `1.5e-3`, panic-free
   arithmetic (`inf`/`nan`), shortest round-trip printing, math built-ins
   `abs sqrt floor ceil round pow`, explicit `f64()`/`int()` conversions
@@ -357,11 +366,12 @@ distribution together with the release toolchain (see the roadmap).
 | v1.3 | Code generator written in Mandela itself: the compiler builds programs and itself without the Python layer |
 | v1.4 | Build cache: `run` reuses binaries keyed by a source hash, incremental builds |
 | v1.5 | Incremental checking: the checker re-checks only modules that changed |
+| v1.6 | Exact check invalidation from the dependency graph edges, cache warning replay |
 
 ## Development
 
 ```bash
-make test        # 259 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation), toolchain version, native-build parity and compiler self-build with fixed point
+make test        # 264 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation), incremental checking (skip counters), toolchain version, native-build parity and compiler self-build with fixed point
 ```
 
 Every positive test runs twice: on the interpreter and compiled — the output

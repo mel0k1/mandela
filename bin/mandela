@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Mandela v1.4 toolchain wrapper.
+# Mandela v1.5 toolchain wrapper.
 # Default engine: the self-built compiler (mandela-bin) with the code
 # generator written in Mandela itself — build and run need no Python at all.
 # The Python bootstrap layer stays as the fallback engine and as the builder
@@ -9,6 +9,9 @@ set -euo pipefail
 # v1.4: run and build go through a build cache keyed by a hash of the source
 # files (entry + every imported module), the compiler binary and the system
 # toolchain; unchanged sources execute the cached binary directly.
+# v1.5: the strict check is incremental — a module whose own content and all
+# modules loaded before it hash-match the last passing check is skipped by
+# the checker (its declarations are still collected for dependents).
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 ROOT="$(cd "$(dirname "$SELF")/.." && pwd)"
@@ -36,7 +39,7 @@ native_bin() {
 }
 
 usage() {
-    echo "Mandela v1.4"
+    echo "Mandela v1.5"
     echo "usage: mandela <run|check|build|deps|lex|ast|version> <file.mnd> [args...]"
     echo "       mandela build <file.mnd> [-o out] [--emit c|asm|bin]"
     echo "       mandela build --backend native <file.mnd> [-o out] [--arch x86-64|arm64]"
@@ -118,6 +121,73 @@ cache_deps_for() {  # $1 = entry file; prints module paths, empty on failure
     "$NB" deps "$1" 2>/dev/null || true
 }
 
+cache_prune_check() {
+    local max=$(( (${MANDELA_CACHE_MAX:-400}) * 4 ))
+    local entries n
+    entries="$(ls -1 "$CACHE_DIR/check" 2>/dev/null | grep -v '^\.' || true)"
+    n="$(printf '%s\n' "$entries" | grep -c . || true)"
+    if [ "$n" -gt "$max" ]; then
+        printf '%s\n' "$entries" | tail -n "$((n - max))" | while IFS= read -r k; do
+            rm -f "$CACHE_DIR/check/$k"
+        done
+    fi
+}
+
+wrapper_check() {  # $1 = entry file; skips modules whose cached check stands
+    local f="$1" rc=0 total=0 skipn=0
+    local -a paths=() keys=() skipped=()
+    if cache_enabled; then
+        local deps preds="" p ph key
+        deps="$(cache_deps_for "$f")"
+        mkdir -p "$CACHE_DIR/check" 2>/dev/null || true
+        if [ -n "$deps" ]; then
+            # loader post-order: a module's dependencies always precede it,
+            # so the predecessor block is a superset of its true inputs
+            while IFS= read -r p; do
+                [ -n "$p" ] || continue
+                ph="$(file_sha "$p")"
+                key="$(printf 'mandela-check-v1\nmodule %s\nsha %s\n%s' "$p" "$ph" "$preds" | sha256sum | awk '{print $1}')"
+                paths+=("$p")
+                keys+=("$key")
+                if [ -f "$CACHE_DIR/check/$key" ]; then
+                    skipped+=(1)
+                    skipn=$((skipn + 1))
+                else
+                    skipped+=(0)
+                fi
+                total=$((total + 1))
+                preds="${preds}module $p"$'\n'"sha $ph"$'\n'
+            done <<< "$deps"
+        fi
+    fi
+    if [ "$skipn" -gt 0 ]; then
+        local skipf i
+        skipf="$(mktemp "${TMPDIR:-/tmp}/.mandela_skip.XXXXXX")"
+        for i in "${!paths[@]}"; do
+            if [ "${skipped[$i]}" = "1" ]; then
+                printf '%s\n' "${paths[$i]}" >> "$skipf"
+            fi
+        done
+        "$NB" check "$f" --skip-file "$skipf" && rc=0 || rc=$?
+        rm -f "$skipf"
+    else
+        "$NB" check "$f" && rc=0 || rc=$?
+    fi
+    if [ "${MANDELA_DEBUG:-0}" = "1" ] && [ "$total" -gt 0 ]; then
+        echo "check: skipped $skipn of $total modules" >&2
+    fi
+    if [ "$rc" -eq 0 ] && [ "$total" -gt 0 ]; then
+        local i
+        for i in "${!paths[@]}"; do
+            if [ "${skipped[$i]}" = "0" ]; then
+                : > "$CACHE_DIR/check/${keys[$i]}"
+            fi
+        done
+        cache_prune_check
+    fi
+    return $rc
+}
+
 debug_line() {
     if [ "${MANDELA_DEBUG:-0}" = "1" ]; then
         echo "cache: $1" >&2
@@ -143,6 +213,11 @@ case "$cmd" in
         f="${1:-}"
         if [ -z "$f" ]; then usage; exit 1; fi
         if nb="$(native_bin)"; then
+            if [ "$cmd" = "check" ]; then
+                NB="$nb"
+                wrapper_check "$f"
+                exit $?
+            fi
             exec "$nb" "$cmd" "$f"
         fi
         exec python3 "$HOST" "$ENTRY" -- "$cmd" "$f"
@@ -177,7 +252,7 @@ case "$cmd" in
             fi
             debug_line "miss key=${key:-none}"
             # self-hosted pipeline: check, codegen, cc, store, execute.
-            "$nb" check "$f"
+            wrapper_check "$f"
             tmpd="$(mktemp -d "${TMPDIR:-/tmp}/.mandela_run.XXXXXX")"
             trap 'rm -rf "$tmpd"' EXIT
             "$nb" build "$f" > "$tmpd/prog.c"
@@ -284,7 +359,7 @@ case "$cmd" in
                 esac
             fi
             debug_line "miss key=${key:-none}"
-            "$nb" check "$f"
+            wrapper_check "$f"
             tmpd="$(mktemp -d "${TMPDIR:-/tmp}/.mandela_build.XXXXXX")"
             trap 'rm -rf "$tmpd"' EXIT
             "$nb" build "$f" > "$tmpd/prog.c"

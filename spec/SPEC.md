@@ -850,6 +850,19 @@ compiler itself — participates in the key, so a stale artifact cannot be
 served after any change to sources, compiler or toolchain. `MANDELA_DEBUG=1`
 prints `cache: hit|miss key=...` to stderr.
 
+Since v1.5 the strict check itself is incremental. The wrapper keys a
+per-module marker by the module path, its content hash and the hashes of
+every module loaded before it (loader post-order, a conservative superset
+of the module's real inputs). Modules with a live marker are handed to the
+checker in a skip file; the checker still parses them and collects their
+declarations for dependents, but does not re-run the body checks, so the
+verdict of the last passing check stands. Editing only the entry leaves
+its imports cached; editing any module re-checks everything loaded after
+it. Markers are written only for programs that passed, so a dirty module
+is always re-checked and its error re-reported. Warnings of skipped
+modules are not repeated. `MANDELA_DEBUG=1` prints the skip counter; with
+`MANDELA_CACHE=off` (or on the bootstrap engine) every check is full.
+
 In v0.8 the C backend compiles the whole import graph: each module is lowered
 once, its top-level names are placed under a module prefix (`err.die_parse`
 becomes `mnd_fn_err__die_parse`), and module top-level statements run in an
