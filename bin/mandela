@@ -96,6 +96,76 @@ cache_key() {  # $1 = entry file, $2 = deps (newline-separated module paths)
     } | sha256sum | awk '{print $1}'
 }
 
+wrapper_build_manifest() {  # $1 = entry file; prints the stored obj key on a full hit
+    local d="$CACHE_DIR/obj/manifests"
+    local mf="$d/$(printf '%s' "$1" | sha256sum 2>/dev/null | awk '{print $1}')"
+    [ -n "$mf" ] && [ -f "$mf" ] || return 1
+    local nb_sha cc_id line rest mpath msha mkey="" mdeps=""
+    local seen_nb=0 seen_cc=0 seen_entry=0 seen_key=0
+    nb_sha="$(file_sha "$NB")"
+    cc_id="$(stat -c '%n %s %Y' "$(command -v "$CC_BIN")" 2>/dev/null || echo "cc-unknown")"
+    [ -n "$nb_sha" ] || return 1
+    while IFS= read -r line; do
+        case "$line" in
+            "nb "*)
+                [ "${line#nb }" = "$nb_sha" ] || return 1
+                seen_nb=1
+                ;;
+            "cc "*)
+                [ "${line#cc }" = "$cc_id" ] || return 1
+                seen_cc=1
+                ;;
+            "key "*)
+                mkey="${line#key }"
+                seen_key=1
+                ;;
+            "entry "*)
+                rest="${line#entry }"
+                msha="${rest##* }"
+                mpath="${rest% *}"
+                [ "$mpath" = "$1" ] || return 1
+                [ -f "$mpath" ] || return 1
+                [ "$(file_sha "$mpath")" = "$msha" ] || return 1
+                seen_entry=1
+                ;;
+            "mod "*)
+                rest="${line#mod }"
+                msha="${rest##* }"
+                mpath="${rest% *}"
+                [ -f "$mpath" ] || return 1
+                [ "$(file_sha "$mpath")" = "$msha" ] || return 1
+                mdeps="${mdeps}${mpath}"$'\n'
+                ;;
+            *) return 1 ;;
+        esac
+    done < "$mf"
+    [ "$seen_nb" = "1" ] && [ "$seen_cc" = "1" ] && [ "$seen_entry" = "1" ] && [ "$seen_key" = "1" ] || return 1
+    [ -n "$mkey" ] || return 1
+    printf '%s\n' "$mkey"
+    printf '%s' "$mdeps"
+}
+
+cache_manifest_write_build() {  # $1 = entry file, $2 = obj key
+    [ -n "${CACHE_DEPS:-}" ] || return 0
+    local d="$CACHE_DIR/obj/manifests"
+    mkdir -p "$d" 2>/dev/null || return 0
+    local mf="$d/$(printf '%s' "$1" | sha256sum 2>/dev/null | awk '{print $1}')"
+    [ -n "$mf" ] || return 0
+    local nb_sha cc_id p
+    nb_sha="$(file_sha "$NB")"
+    cc_id="$(stat -c '%n %s %Y' "$(command -v "$CC_BIN")" 2>/dev/null || echo "cc-unknown")"
+    {
+        printf 'nb %s\n' "$nb_sha"
+        printf 'cc %s\n' "$cc_id"
+        printf 'entry %s %s\n' "$1" "$(file_sha "$1")"
+        printf 'key %s\n' "$2"
+        while IFS= read -r p; do
+            [ -n "$p" ] || continue
+            printf 'mod %s %s\n' "$p" "$(file_sha "$p")"
+        done <<< "$CACHE_DEPS"
+    } > "$mf" 2>/dev/null || true
+}
+
 cache_store() {  # $1 = key, $2 = dir with prog.c and prog
     local staging
     staging="$CACHE_DIR/obj/.staging.$$"
@@ -111,16 +181,24 @@ cache_store() {  # $1 = key, $2 = dir with prog.c and prog
     } > "$staging/meta"
     mv "$staging" "$CACHE_DIR/obj/$1" 2>/dev/null || rm -rf "$staging"
     cache_prune
+    cache_manifest_write_build "$CACHE_ENTRY" "$1"
 }
 
 cache_prune() {
     local max="${MANDELA_CACHE_MAX:-400}"
     local entries n
-    entries="$(ls -1 "$CACHE_DIR/obj" 2>/dev/null | grep -v '^\.' || true)"
+    entries="$(find "$CACHE_DIR/obj" -maxdepth 1 -mindepth 1 ! -name manifests -printf '%T@ %f\n' 2>/dev/null | sort -k1,1n | awk '{print $2}' || true)"
     n="$(printf '%s\n' "$entries" | grep -c . || true)"
     if [ "$n" -gt "$max" ]; then
         printf '%s\n' "$entries" | tail -n "$((n - max))" | while IFS= read -r k; do
             rm -rf "$CACHE_DIR/obj/$k"
+        done
+    fi
+    entries="$(find "$CACHE_DIR/obj/manifests" -maxdepth 1 -type f -printf '%T@ %f\n' 2>/dev/null | sort -k1,1n | awk '{print $2}' || true)"
+    n="$(printf '%s\n' "$entries" | grep -c . || true)"
+    if [ "$n" -gt "$max" ]; then
+        printf '%s\n' "$entries" | tail -n "$((n - max))" | while IFS= read -r k; do
+            rm -f "$CACHE_DIR/obj/manifests/$k"
         done
     fi
 }
@@ -419,15 +497,25 @@ case "$cmd" in
             NB="$nb"
             CACHE_ENTRY="$f"
             key=""
+            mflag=""
             if cache_enabled; then
-                CACHE_DEPS="$(cache_deps_for "$f")"
-                if [ -n "$CACHE_DEPS" ]; then
-                    key="$(cache_key "$f" "$CACHE_DEPS")"
-                    if [ -x "$CACHE_DIR/obj/$key/prog" ]; then
-                        debug_line "hit key=$key"
-                        exec "$CACHE_DIR/obj/$key/prog" "$@"
+                blist="$(wrapper_build_manifest "$f")" || blist=""
+                key="${blist%%$'\n'*}"
+                if [ -n "$key" ]; then
+                    mflag=" (manifest)"
+                    CACHE_DEPS="${blist#*$'\n'}"
+                    [ "$CACHE_DEPS" != "$blist" ] || CACHE_DEPS=""
+                else
+                    CACHE_DEPS="$(cache_deps_for "$f")"
+                    if [ -n "$CACHE_DEPS" ]; then
+                        key="$(cache_key "$f" "$CACHE_DEPS")"
                     fi
                 fi
+                if [ -n "$key" ] && [ -x "$CACHE_DIR/obj/$key/prog" ]; then
+                    debug_line "hit key=$key$mflag"
+                    exec "$CACHE_DIR/obj/$key/prog" "$@"
+                fi
+                mflag=""
             fi
             debug_line "miss key=${key:-none}"
             # self-hosted pipeline: check, codegen, cc, store, execute.
@@ -490,10 +578,19 @@ case "$cmd" in
             NB="$nb"
             CACHE_ENTRY="$f"
             key=""
+            mflag=""
             if cache_enabled; then
-                CACHE_DEPS="$(cache_deps_for "$f")"
-                if [ -n "$CACHE_DEPS" ]; then
-                    key="$(cache_key "$f" "$CACHE_DEPS")"
+                blist="$(wrapper_build_manifest "$f")" || blist=""
+                key="${blist%%$'\n'*}"
+                if [ -n "$key" ]; then
+                    mflag=" (manifest)"
+                    CACHE_DEPS="${blist#*$'\n'}"
+                    [ "$CACHE_DEPS" != "$blist" ] || CACHE_DEPS=""
+                else
+                    CACHE_DEPS="$(cache_deps_for "$f")"
+                    if [ -n "$CACHE_DEPS" ]; then
+                        key="$(cache_key "$f" "$CACHE_DEPS")"
+                    fi
                 fi
             fi
             if [ -n "$key" ]; then
@@ -504,7 +601,7 @@ case "$cmd" in
                             *) dst="$base.c" ;;
                         esac
                         if [ -e "$CACHE_DIR/obj/$key/prog.c" ]; then
-                            debug_line "hit key=$key"
+                            debug_line "hit key=$key$mflag"
                             cp "$CACHE_DIR/obj/$key/prog.c" "$dst"
                             exit 0
                         fi
@@ -515,7 +612,7 @@ case "$cmd" in
                             *) p="$base.s" ;;
                         esac
                         if [ -e "$CACHE_DIR/obj/$key/prog.c" ]; then
-                            debug_line "hit key=$key (asm)"
+                            debug_line "hit key=$key$mflag (asm)"
                             command -v "$CC_BIN" >/dev/null 2>&1 || {
                                 echo "error: cannot find a C compiler (\`$CC_BIN\`); set \$CC" >&2
                                 exit 1
@@ -529,7 +626,7 @@ case "$cmd" in
                         ;;
                     bin)
                         if [ -x "$CACHE_DIR/obj/$key/prog" ]; then
-                            debug_line "hit key=$key"
+                            debug_line "hit key=$key$mflag"
                             cp "$CACHE_DIR/obj/$key/prog" "$base"
                             chmod +x "$base"
                             exit 0
@@ -537,6 +634,7 @@ case "$cmd" in
                         ;;
                 esac
             fi
+            mflag=""
             debug_line "miss key=${key:-none}"
             wrapper_check "$f"
             tmpd="$(mktemp -d "${TMPDIR:-/tmp}/.mandela_build.XXXXXX")"
