@@ -9,8 +9,8 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.8%20build--manifest-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-276%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v1.9%20parallel--cc-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-280%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -265,7 +265,7 @@ distribution together with the release toolchain (see the roadmap).
 ./bin/mandela ast file.mnd              # AST dump as s-expressions (debug)
 ```
 
-## v1.8 features
+## v1.9 features
 
 - Modules and packages: `import`, `import ... as`, `from ... import ...`;
   a module is a `.mnd` file, a package is a directory with or without
@@ -345,6 +345,13 @@ distribution together with the release toolchain (see the roadmap).
   right away, without launching the compiler even to compute the key. Any
   change to a file, the compiler or cc falls back to the regular path with
   a fresh key, and a successful build rewrites the manifest
+- Parallel per-module C emission (v1.9): a large program is split into
+  translation units: rt.h with the types and prototypes, rt.c with the
+  runtime and the struct tables, one file per module. The wrapper compiles
+  them with a pool of cc processes (MANDELA_JOBS, up to 8) and links the
+  objects. The single prog.c stays byte-identical, so the `--emit c` cache
+  is unchanged; small programs keep the single cc invocation, and the size
+  threshold is MANDELA_SPLIT_MIN
 - Floating point `f64` (IEEE 754): literals `2.5`, `1.5e-3`, panic-free
   arithmetic (`inf`/`nan`), shortest round-trip printing, math built-ins
   `abs sqrt floor ceil round pow`, explicit `f64()`/`int()` conversions
@@ -393,11 +400,12 @@ distribution together with the release toolchain (see the roadmap).
 | v1.7 | Cache manifest index: hits without launching the compiler |
 | v1.8 | Build-cache manifest index: run/build hits without launching the compiler |
 | v1.9 | Parallel per-module C emission: faster cold builds |
+| v1.10 | Profiling and speeding up the compiler's serial phase (lexer, parser, checker, emission) |
 
 ## Development
 
 ```bash
-make test        # 276 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), toolchain version, native-build parity and compiler self-build with fixed point
+make test        # 280 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), toolchain version, native-build parity and compiler self-build with fixed point
 ```
 
 Every positive test runs twice: on the interpreter and compiled — the output

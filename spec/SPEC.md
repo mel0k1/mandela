@@ -900,6 +900,18 @@ successful build rewrites the manifest through cache_store, and a valid
 manifest with a missing obj entry rebuilds using the manifest's dep list
 without re-spawning deps.
 
+Since v1.9 the compiler can also emit a split form: `mandela build
+f --split-dir DIR` writes prog.c (byte-identical to the single-TU output),
+rt.h (the runtime type section, prototypes of every runtime and generated
+function, extern declarations of the struct tables and cross-module
+globals), rt.c (runtime definitions, mnd_g_args, the tables) and one
+m_<module>.c per unit holding its globals, bodies and lambdas, plus
+main() in the entry file. The wrapper compiles these units with a pool of
+cc processes (MANDELA_JOBS, capped at 8) and links them; small programs
+keep the single-TU cc path below MANDELA_SPLIT_MIN bytes (default 60000).
+The wrapper owns the split directory; the plain build output is unchanged
+byte for byte.
+
 In v0.8 the C backend compiles the whole import graph: each module is lowered
 once, its top-level names are placed under a module prefix (`err.die_parse`
 becomes `mnd_fn_err__die_parse`), and module top-level statements run in an
