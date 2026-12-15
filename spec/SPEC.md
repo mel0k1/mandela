@@ -878,6 +878,16 @@ when a sibling failed. Skip lines are "path|warnfile" pairs. Unit verdicts
 are conservative when a dependency fails inside the unit's own check
 window: such a unit is marked failed and re-checked later.
 
+Since v1.7 a passing check also writes a manifest,
+`$CACHE_DIR/check/manifests/<sha256 of entry path>`: the compiler binary
+hash, the entry path and content hash, and one "mod path content_sha
+marker_key" line per module in loader post-order. On the next check the
+wrapper re-hashes the files and verifies marker existence; when everything
+matches it replays the stored warnings in load order and skips the
+compiler entirely (the debug line ends with "(manifest)"). Any change to
+a file, the compiler binary or the cache falls back to the regular path,
+which rewrites the manifest on success; a failing check writes none.
+
 In v0.8 the C backend compiles the whole import graph: each module is lowered
 once, its top-level names are placed under a module prefix (`err.die_parse`
 becomes `mnd_fn_err__die_parse`), and module top-level statements run in an
