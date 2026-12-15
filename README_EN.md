@@ -9,8 +9,8 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.7%20manifest--index-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-273%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v1.8%20build--manifest-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-276%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -265,7 +265,7 @@ distribution together with the release toolchain (see the roadmap).
 ./bin/mandela ast file.mnd              # AST dump as s-expressions (debug)
 ```
 
-## v1.7 features
+## v1.8 features
 
 - Modules and packages: `import`, `import ... as`, `from ... import ...`;
   a module is a `.mnd` file, a package is a directory with or without
@@ -338,6 +338,13 @@ distribution together with the release toolchain (see the roadmap).
   warnings are replayed from the markers right in the wrapper and the
   compiler never starts. Any change to a file, the compiler or the cache
   falls back to the regular path, which rewrites the manifest afterwards
+- Build-cache manifest index (v1.8): the same trick for run and build.
+  After a successful build the wrapper stores a snapshot next to the obj
+  key: compiler and cc hashes, the entry and every dependency, plus the key
+  itself. A repeat run re-hashes the files and executes the cached binary
+  right away, without launching the compiler even to compute the key. Any
+  change to a file, the compiler or cc falls back to the regular path with
+  a fresh key, and a successful build rewrites the manifest
 - Floating point `f64` (IEEE 754): literals `2.5`, `1.5e-3`, panic-free
   arithmetic (`inf`/`nan`), shortest round-trip printing, math built-ins
   `abs sqrt floor ceil round pow`, explicit `f64()`/`int()` conversions
@@ -385,11 +392,12 @@ distribution together with the release toolchain (see the roadmap).
 | v1.6 | Exact check invalidation from the dependency graph edges, cache warning replay |
 | v1.7 | Cache manifest index: hits without launching the compiler |
 | v1.8 | Build-cache manifest index: run/build hits without launching the compiler |
+| v1.9 | Parallel per-module C emission: faster cold builds |
 
 ## Development
 
 ```bash
-make test        # 273 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), toolchain version, native-build parity and compiler self-build with fixed point
+make test        # 276 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), toolchain version, native-build parity and compiler self-build with fixed point
 ```
 
 Every positive test runs twice: on the interpreter and compiled — the output

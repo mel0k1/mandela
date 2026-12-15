@@ -888,6 +888,18 @@ compiler entirely (the debug line ends with "(manifest)"). Any change to
 a file, the compiler binary or the cache falls back to the regular path,
 which rewrites the manifest on success; a failing check writes none.
 
+Since v1.8 the build cache keeps its own manifest,
+`$CACHE_DIR/obj/manifests/<sha256 of entry path>`: the compiler binary
+hash, the cc identity, the entry path and content hash, the stored obj key
+and one "mod path content_sha" line per dependency in load order. A run or
+build re-hashes the files first; when everything matches it reuses the
+stored obj key and skips the compiler entirely, executing the cached
+binary or copying the cached C (the debug hit line ends with
+"(manifest)"). Any change falls back to the regular key computation, a
+successful build rewrites the manifest through cache_store, and a valid
+manifest with a missing obj entry rebuilds using the manifest's dep list
+without re-spawning deps.
+
 In v0.8 the C backend compiles the whole import graph: each module is lowered
 once, its top-level names are placed under a module prefix (`err.die_parse`
 becomes `mnd_fn_err__die_parse`), and module top-level statements run in an
