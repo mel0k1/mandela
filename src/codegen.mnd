@@ -175,6 +175,7 @@ let mut u_units: list[CGUnit] = []
 let mut u_order: list[int] = []
 let mut u_loading: list[str] = []
 let mut u_by_path: dict[str, int] = {}
+let mut u_edges: list[str] = []
 let mut u_entry_dir = ""
 
 # Bind values are encoded strings; a leading uppercase letter marks the kind.
@@ -318,6 +319,8 @@ def cg_load(dotted: str, path: str, line: int, col: int) -> int:
     let prog = parser.parse(toks)
     let idx = cg_register_unit(dotted, path)
     u_by_path[key] = idx
+    if len(u_loading) > 0:
+        push(u_edges, u_units[u_by_path[u_loading[len(u_loading) - 1]]].path + " " + path)
     push(u_loading, key)
     let prev_file = cg_cur_file
     cg_cur_file = path
@@ -1544,6 +1547,9 @@ def cg_generate() -> list[str]:
 
 def load_entry(path: str):
     cg_load_entry(path)
+
+def loaded_edges() -> list[str]:
+    return u_edges
 
 def loaded_paths() -> list[str]:
     let mut out: list[str] = []

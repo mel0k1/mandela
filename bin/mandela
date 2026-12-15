@@ -12,6 +12,10 @@ set -euo pipefail
 # v1.5: the strict check is incremental — a module whose own content and all
 # modules loaded before it hash-match the last passing check is skipped by
 # the checker (its declarations are still collected for dependents).
+# v1.6: keys use the dependency graph instead of load order — a module is
+# skipped when its content and the content of its transitive dependencies
+# are unchanged; markers also store the module's warnings so the checker can
+# replay them, and are refreshed per unit even when a sibling fails.
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 ROOT="$(cd "$(dirname "$SELF")/.." && pwd)"
@@ -121,6 +125,10 @@ cache_deps_for() {  # $1 = entry file; prints module paths, empty on failure
     "$NB" deps "$1" 2>/dev/null || true
 }
 
+cache_deps_edges() {  # $1 = entry file; prints "parent dep" edges
+    "$NB" deps "$1" --edges 2>/dev/null || true
+}
+
 cache_prune_check() {
     local max=$(( (${MANDELA_CACHE_MAX:-400}) * 4 ))
     local entries n
@@ -133,57 +141,130 @@ cache_prune_check() {
     fi
 }
 
-wrapper_check() {  # $1 = entry file; skips modules whose cached check stands
-    local f="$1" rc=0 total=0 skipn=0
-    local -a paths=() keys=() skipped=()
-    if cache_enabled; then
-        local deps preds="" p ph key
-        deps="$(cache_deps_for "$f")"
-        mkdir -p "$CACHE_DIR/check" 2>/dev/null || true
-        if [ -n "$deps" ]; then
-            # loader post-order: a module's dependencies always precede it,
-            # so the predecessor block is a superset of its true inputs
-            while IFS= read -r p; do
-                [ -n "$p" ] || continue
-                ph="$(file_sha "$p")"
-                key="$(printf 'mandela-check-v1\nmodule %s\nsha %s\n%s' "$p" "$ph" "$preds" | sha256sum | awk '{print $1}')"
-                paths+=("$p")
-                keys+=("$key")
-                if [ -f "$CACHE_DIR/check/$key" ]; then
-                    skipped+=(1)
-                    skipn=$((skipn + 1))
-                else
-                    skipped+=(0)
-                fi
-                total=$((total + 1))
-                preds="${preds}module $p"$'\n'"sha $ph"$'\n'
-            done <<< "$deps"
+cache_check_mark() {  # $1 = module path, $2 = status, $3 = warnings body
+    local i
+    for i in "${!paths[@]}"; do
+        if [ "${paths[$i]}" = "$1" ] && [ "$2" = "ok" ] && [ "${skipped[$i]}" = "0" ]; then
+            printf '%s' "$3" > "$CACHE_DIR/check/${keys[$i]}"
         fi
-    fi
-    if [ "$skipn" -gt 0 ]; then
-        local skipf i
-        skipf="$(mktemp "${TMPDIR:-/tmp}/.mandela_skip.XXXXXX")"
-        for i in "${!paths[@]}"; do
-            if [ "${skipped[$i]}" = "1" ]; then
-                printf '%s\n' "${paths[$i]}" >> "$skipf"
+    done
+}
+
+wrapper_check() {  # $1 = entry file; edge-exact skips + warning replay
+    local f="$1" rc=0 skipn=0
+    local -a paths=() keys=() skipped=()
+    local reportf=""
+    if cache_enabled; then
+        local nb_sha edges eline parent dep m d dd have dup iter i
+        nb_sha="$(file_sha "$NB")"
+        mkdir -p "$CACHE_DIR/check" 2>/dev/null || true
+        declare -A DEPSOF=()
+        declare -A MODSEEN=()
+        declare -A TC=()
+        edges="$(cache_deps_edges "$f")"
+        while IFS= read -r eline; do
+            [ -n "$eline" ] || continue
+            parent="${eline%% *}"
+            dep="${eline#* }"
+            [ -n "$parent" ] && [ -n "$dep" ] && [ "$dep" != "$eline" ] || continue
+            DEPSOF["$parent"]="${DEPSOF[$parent]:-} $dep"
+            MODSEEN["$parent"]=1
+            MODSEEN["$dep"]=1
+        done <<< "$edges"
+        MODSEEN["$f"]=1
+        local -a mods=()
+        for m in "${!MODSEEN[@]}"; do
+            mods+=("$m")
+        done
+        # transitive closure to a fixpoint; edges are acyclic (the loader
+        # rejects circular imports) but the iteration cap keeps it bounded
+        for m in "${mods[@]}"; do
+            TC["$m"]="${DEPSOF[$m]:-}"
+        done
+        local changed=1
+        iter=0
+        while [ "$changed" = "1" ] && [ "$iter" -lt 100 ]; do
+            changed=0
+            iter=$((iter + 1))
+            for m in "${mods[@]}"; do
+                for d in ${TC[$m]}; do
+                    for dd in ${TC[$d]}; do
+                        dup=0
+                        for have in ${TC[$m]}; do
+                            [ "$have" = "$dd" ] && dup=1
+                        done
+                        if [ "$dup" = "0" ]; then
+                            TC["$m"]="${TC[$m]} $dd"
+                            changed=1
+                        fi
+                    done
+                done
+            done
+        done
+        # key v2: compiler identity + module content + transitive dep contents
+        for m in "${mods[@]}"; do
+            local hm block=""
+            hm="$(file_sha "$m")"
+            while IFS= read -r d; do
+                [ -n "$d" ] || continue
+                block="${block}module $d"$'\n'"sha $(file_sha "$d")"$'\n'
+            done <<< "$(printf '%s\n' ${TC[$m]} | LC_ALL=C sort)"
+            paths+=("$m")
+            keys+=("$(printf 'mandela-check-v2\nnb %s\nmodule %s\nsha %s\n%s' "$nb_sha" "$m" "$hm" "$block" | sha256sum | awk '{print $1}')")
+            if [ -f "$CACHE_DIR/check/${keys[${#keys[@]}-1]}" ]; then
+                skipped+=(1)
+                skipn=$((skipn + 1))
+            else
+                skipped+=(0)
             fi
         done
-        "$NB" check "$f" --skip-file "$skipf" && rc=0 || rc=$?
-        rm -f "$skipf"
-    else
+        total="${#mods[@]}"
+        reportf="$(mktemp "${TMPDIR:-/tmp}/.mandela_report.XXXXXX")"
+        if [ "$skipn" -gt 0 ]; then
+            local skipf
+            skipf="$(mktemp "${TMPDIR:-/tmp}/.mandela_skip.XXXXXX")"
+            for i in "${!paths[@]}"; do
+                if [ "${skipped[$i]}" = "1" ]; then
+                    printf '%s|%s\n' "${paths[$i]}" "$CACHE_DIR/check/${keys[$i]}" >> "$skipf"
+                fi
+            done
+            "$NB" check "$f" --skip-file "$skipf" --report > "$reportf" && rc=0 || rc=$?
+            rm -f "$skipf"
+        else
+            "$NB" check "$f" --report > "$reportf" && rc=0 || rc=$?
+        fi
+        # refresh markers from the per-unit report; skipped modules keep
+        # their stored warnings, dirty units get no marker
+        local cur="" curst="" curbody="" rrest rline
+        while IFS= read -r rline; do
+            case "$rline" in
+                "=== "*)
+                    if [ -n "$cur" ]; then
+                        cache_check_mark "$cur" "$curst" "$curbody"
+                    fi
+                    rrest="${rline#=== }"
+                    curst="${rrest##* }"
+                    cur="${rrest% *}"
+                    curbody=""
+                    ;;
+                *)
+                    if [ -n "$cur" ]; then
+                        curbody="${curbody}${rline}"$'\n'
+                    fi
+                    ;;
+            esac
+        done < "$reportf"
+        if [ -n "$cur" ]; then
+            cache_check_mark "$cur" "$curst" "$curbody"
+        fi
+        rm -f "$reportf"
+        cache_prune_check
+    fi
+    if [ -z "$reportf" ]; then
         "$NB" check "$f" && rc=0 || rc=$?
     fi
-    if [ "${MANDELA_DEBUG:-0}" = "1" ] && [ "$total" -gt 0 ]; then
+    if [ "${MANDELA_DEBUG:-0}" = "1" ] && [ -n "${total:-}" ] && [ "$total" -gt 0 ]; then
         echo "check: skipped $skipn of $total modules" >&2
-    fi
-    if [ "$rc" -eq 0 ] && [ "$total" -gt 0 ]; then
-        local i
-        for i in "${!paths[@]}"; do
-            if [ "${skipped[$i]}" = "0" ]; then
-                : > "$CACHE_DIR/check/${keys[$i]}"
-            fi
-        done
-        cache_prune_check
     fi
     return $rc
 }
@@ -226,9 +307,9 @@ case "$cmd" in
         f="${1:-}"
         if [ -z "$f" ]; then usage; exit 1; fi
         if nb="$(native_bin)"; then
-            exec "$nb" deps "$f"
+            exec "$nb" deps "$f" "${@:2}"
         fi
-        exec python3 "$HOST" "$ENTRY" -- deps "$f"
+        exec python3 "$HOST" "$ENTRY" -- deps "$f" "${@:2}"
         ;;
     run)
         f="${1:-}"

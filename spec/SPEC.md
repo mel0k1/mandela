@@ -863,6 +863,21 @@ is always re-checked and its error re-reported. Warnings of skipped
 modules are not repeated. `MANDELA_DEBUG=1` prints the skip counter; with
 `MANDELA_CACHE=off` (or on the bootstrap engine) every check is full.
 
+Since v1.6 the check cache is keyed by the dependency graph instead of load
+order. `mandela deps <file> --edges` prints one "parent dep" line per
+resolved import; the wrapper closes the graph transitively and keys each
+module's marker by the sha256 of the compiler binary, the module path, its
+own content hash and the content hashes of its transitive dependencies
+(sorted). Editing a module re-checks exactly its dependents; unrelated
+modules stay cached. Markers store the module's warnings, and the checker
+replays them for skipped modules, so repeated checks print the same
+diagnostics. The checker also accepts `--report`, which prints a per-unit
+"=== path ok|fail" section with warnings to stdout; the wrapper refreshes
+markers from it per unit, so a module that passed keeps its marker even
+when a sibling failed. Skip lines are "path|warnfile" pairs. Unit verdicts
+are conservative when a dependency fails inside the unit's own check
+window: such a unit is marked failed and re-checked later.
+
 In v0.8 the C backend compiles the whole import graph: each module is lowered
 once, its top-level names are placed under a module prefix (`err.die_parse`
 becomes `mnd_fn_err__die_parse`), and module top-level statements run in an
