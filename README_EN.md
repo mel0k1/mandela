@@ -9,8 +9,8 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.3%20self--codegen-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-254%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v1.4%20build--cache-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-259%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -265,7 +265,7 @@ distribution together with the release toolchain (see the roadmap).
 ./bin/mandela ast file.mnd              # AST dump as s-expressions (debug)
 ```
 
-## v1.3 features
+## v1.4 features
 
 - Modules and packages: `import`, `import ... as`, `from ... import ...`;
   a module is a `.mnd` file, a package is a directory with or without
@@ -306,6 +306,13 @@ distribution together with the release toolchain (see the roadmap).
   copy, that copy rebuilds the compiler with no python, and stage 2's C must
   match stage 1 byte for byte (fixed point). `run` now compiles and executes
   the binary; the pure interpreter remains under `MANDALA_BOOTSTRAP=1`
+- Build cache (v1.4): `run` and `build` reuse artifacts keyed by a sha256 of
+  the entry file, every imported module, the compiler binary and the system
+  `cc`. A repeat run of an unchanged program executes the cached binary in
+  ~15 ms instead of ~2 s; editing an imported module changes the key even
+  when the entry file is untouched. The cache lives under `~/.cache/mandela`
+  (up to 400 entries), `MANDELA_CACHE=off` disables it, `MANDELA_DEBUG=1`
+  reports hits and misses
 - Floating point `f64` (IEEE 754): literals `2.5`, `1.5e-3`, panic-free
   arithmetic (`inf`/`nan`), shortest round-trip printing, math built-ins
   `abs sqrt floor ceil round pow`, explicit `f64()`/`int()` conversions
@@ -349,11 +356,12 @@ distribution together with the release toolchain (see the roadmap).
 | v1.2 | Release toolchain: the self-built compiler as the default front-end engine, install.sh with self-build at install time, release package; bootstrap remains the builder and fallback engine |
 | v1.3 | Code generator written in Mandela itself: the compiler builds programs and itself without the Python layer |
 | v1.4 | Build cache: `run` reuses binaries keyed by a source hash, incremental builds |
+| v1.5 | Incremental checking: the checker re-checks only modules that changed |
 
 ## Development
 
 ```bash
-make test        # 254 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, toolchain version, native-build parity and compiler self-build with fixed point
+make test        # 259 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation), toolchain version, native-build parity and compiler self-build with fixed point
 ```
 
 Every positive test runs twice: on the interpreter and compiled — the output

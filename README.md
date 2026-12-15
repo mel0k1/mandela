@@ -9,8 +9,8 @@
 [English](README_EN.md) | Русский
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.3%20self--codegen-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-254%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v1.4%20build--cache-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-259%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -258,16 +258,17 @@ error[E0061]: this function takes 2 arguments but 1 arguments were supplied
 ## CLI
 
 ```bash
-./bin/mandela run file.mnd [args...]    # проверить и выполнить (интерпретатор)
-./bin/mandela build file.mnd [-o out]   # проверить и собрать нативный бинарь
-./bin/mandela build file.mnd --emit c   # дамп промежуточного представления
-./bin/mandela build file.mnd --emit asm # ассемблерный листинг
+./bin/mandela run file.mnd [args...]    # собрать и выполнить; кэш делает повтор мгновенным
+./bin/mandela build file.mnd [-o out]   # проверить и собрать нативный бинарь (кэш)
+./bin/mandela build file.mnd --emit c   # дамп C-представления (кэшируется)
+./bin/mandela build file.mnd --emit asm # ассемблерный листинг из кэшированного C
 ./bin/mandela check file.mnd            # только строгая проверка
+./bin/mandela deps file.mnd             # список модулей для сборки (основа ключа кэша)
 ./bin/mandela lex file.mnd              # дамп токенов (отладка)
 ./bin/mandela ast file.mnd              # дамп AST в s-выражениях (отладка)
 ```
 
-## Возможности v1.3
+## Возможности v1.4
 
 - Модули и пакеты: `import`, `import ... as`, `from ... import ...`;
   модуль это файл `.mnd`, пакет это каталог с `__init__.mnd` или без него
@@ -307,6 +308,13 @@ error[E0061]: this function takes 2 arguments but 1 arguments were supplied
   пересобирает компилятор уже без python, и C второй ступени обязан
   совпасть с первой байт-в-байт (фикспоинт). `run` теперь компилирует и
   исполняет бинарь; чистый интерпретатор остаётся под `MANDALA_BOOTSTRAP=1`
+- Сборочный кэш (v1.4): `run` и `build` переиспользуют артефакты по ключу,
+  это sha256 входного файла, каждого импортируемого модуля, бинаря
+  компилятора и системного `cc`. Повторный запуск неизменённой программы
+  исполняет кэшированный бинарь за ~15 мс вместо ~2 с; правка
+  импортируемого модуля меняет ключ, даже если входной файл не тронут.
+  Кэш живёт в `~/.cache/mandela` (до 400 записей), отключается через
+  `MANDELA_CACHE=off`, диагностика попаданий: `MANDELA_DEBUG=1`
 - Числа с плавающей точкой `f64` (IEEE 754): литералы `2.5`, `1.5e-3`,
   арифметика без паник (`inf`/`nan`), кратчайший round-trip вывод,
   математика `abs sqrt floor ceil round pow`, явные конверсии `f64()`/`int()`
@@ -350,11 +358,12 @@ error[E0061]: this function takes 2 arguments but 1 arguments were supplied
 | v1.2 | Релизный тулчейн: самосборный компилятор как дефолтный движок фронтенда, install.sh с самосборкой при установке, релизный пакет; bootstrap остаётся сборщиком и запасным движком |
 | v1.3 | Кодогенератор на самом Mandela: компилятор собирает программы и себя без Python-слоя |
 | v1.4 | Сборочный кэш: `run` переиспользует бинари по хэшу исходников, инкрементальные сборки |
+| v1.5 | Инкрементальная проверка: чекер перепроверяет только изменённые модули |
 
 ## Разработка
 
 ```bash
-make test        # 254 теста: позитивные (пайплайн и интерпретатор), негативные, паники, модули, дженерики, функции первого класса, enum и match, Result и `?`, юникод и коллекции, версия тулчейна, паритет нативной сборки и самосборка компилятора с фикспоинтом
+make test        # 259 тестов: позитивные (пайплайн и интерпретатор), негативные, паники, модули, дженерики, функции первого класса, enum и match, Result и `?`, юникод и коллекции, сборочный кэш (попадание, инвалидация по зависимости), версия тулчейна, паритет нативной сборки и самосборка компилятора с фикспоинтом
 ```
 
 Каждый позитивный тест прогоняется дважды: интерпретатором и в скомпилированном

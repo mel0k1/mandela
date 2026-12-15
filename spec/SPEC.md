@@ -836,6 +836,20 @@ interpreter executes the program directly. The test suite keeps the two
 engines honest: every positive test runs on both, and the compiler's own
 rebuild must reproduce its C byte for byte.
 
+Since v1.4, `run` and `build` consult a build cache before touching the
+pipeline. The key is a sha256 over: the entry path, the content hash of every
+module the loader loads for the entry (`mandela deps <file>` prints the list
+in loader order), the compiler binary hash and version, and the system
+toolchain identity (`cc` path, size, mtime). A hit executes the cached
+binary (`run`) or installs it into the output path (`build`); `--emit c` and
+`--emit asm` are served from the cached C source. The cache lives under
+`$MANDELA_CACHE` (default `~/.cache/mandela/obj/<key>/{prog.c,prog,meta}`),
+keeps at most `MANDELA_CACHE_MAX` entries (default 400) and is disabled by
+`MANDELA_CACHE=off` or `MANDALA_BOOTSTRAP=1`. Every input — including the
+compiler itself — participates in the key, so a stale artifact cannot be
+served after any change to sources, compiler or toolchain. `MANDELA_DEBUG=1`
+prints `cache: hit|miss key=...` to stderr.
+
 In v0.8 the C backend compiles the whole import graph: each module is lowered
 once, its top-level names are placed under a module prefix (`err.die_parse`
 becomes `mnd_fn_err__die_parse`), and module top-level statements run in an

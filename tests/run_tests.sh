@@ -5,6 +5,11 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 pass=0
 fail=0
 
+# the suite uses a scratch build cache so it never pollutes the developer's
+# ~/.cache/mandela; the cache legs below reuse it
+export MANDELA_CACHE="$(mktemp -d /tmp/mandela_cache.XXXXXX)"
+trap 'rm -rf "$MANDELA_CACHE"' EXIT
+
 # v1.3: the default run path compiles through the self-hosted pipeline and
 # executes the binary; every positive test must print the expected output
 for f in "$ROOT"/tests/pos/*.mnd; do
@@ -120,6 +125,51 @@ if command -v "${CC:-cc}" >/dev/null 2>&1; then
         rm -f "$bin"
     done
 fi
+
+# v1.4: build cache — unchanged sources execute the cached binary directly,
+# and editing an imported module invalidates the key even when the entry is
+# untouched
+rm -rf /tmp/mnd_c14 && mkdir -p /tmp/mnd_c14
+printf 'def tag() -> str:\n    return "one"\n' > /tmp/mnd_c14/utils.mnd
+printf 'import utils\n\nprint(utils.tag())\n' > /tmp/mnd_c14/main.mnd
+c_out="$(MANDELA_DEBUG=1 "$ROOT/bin/mandela" run /tmp/mnd_c14/main.mnd 2>/tmp/mnd_c14_dbg)"
+if [ "$c_out" = "one" ] && grep -q "^cache: miss" /tmp/mnd_c14_dbg; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL cache first run (expected miss): $(cat /tmp/mnd_c14_dbg 2>/dev/null)"
+fi
+printf 'def tag() -> str:\n    return "two"\n' > /tmp/mnd_c14/utils.mnd
+c_out="$(MANDELA_DEBUG=1 "$ROOT/bin/mandela" run /tmp/mnd_c14/main.mnd 2>/tmp/mnd_c14_dbg)"
+if [ "$c_out" = "two" ] && grep -q "^cache: miss" /tmp/mnd_c14_dbg; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL cache dep invalidation (expected miss with new output): $(cat /tmp/mnd_c14_dbg 2>/dev/null)"
+fi
+c_out="$(MANDELA_DEBUG=1 "$ROOT/bin/mandela" run /tmp/mnd_c14/main.mnd 2>/tmp/mnd_c14_dbg)"
+if [ "$c_out" = "two" ] && grep -q "^cache: hit" /tmp/mnd_c14_dbg; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL cache repeat run (expected hit): $(cat /tmp/mnd_c14_dbg 2>/dev/null)"
+fi
+MANDELA_DEBUG=1 "$ROOT/bin/mandela" build /tmp/mnd_c14/main.mnd -o /tmp/mnd_c14/app 2>/tmp/mnd_c14_dbg
+MANDELA_DEBUG=1 "$ROOT/bin/mandela" build /tmp/mnd_c14/main.mnd -o /tmp/mnd_c14/app 2>/tmp/mnd_c14_dbg
+if [ "$(/tmp/mnd_c14/app)" = "two" ] && grep -q "^cache: hit" /tmp/mnd_c14_dbg; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL cache incremental build (expected hit and working binary)"
+fi
+MANDELA_DEBUG=1 "$ROOT/bin/mandela" build /tmp/mnd_c14/main.mnd --emit c -o /tmp/mnd_c14/app.c 2>/tmp/mnd_c14_dbg
+if grep -q "^cache: hit" /tmp/mnd_c14_dbg && grep -q 'mnd_str_lit("two", 3)' /tmp/mnd_c14/app.c; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL cache emit c (expected hit with cached source)"
+fi
+rm -rf /tmp/mnd_c14 /tmp/mnd_c14_dbg
 
 # panic tests: valid programs that trap at runtime; both the interpreter and
 # the native binary must exit 101 with the same deterministic message
@@ -257,8 +307,8 @@ if command -v "${CC:-cc}" >/dev/null 2>&1; then
     rm -rf "$sbdir"
 fi
 
-# v1.3: toolchain packaging — the version command answers on both engines
-if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.3"; then
+# v1.4: toolchain packaging — the version command answers on both engines
+if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.4"; then
     pass=$((pass + 1))
 else
     fail=$((fail + 1))
