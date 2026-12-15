@@ -233,7 +233,7 @@ struct MndValue {
     } u;
 };
 
-struct MndStr { int64_t len; char *data; };
+struct MndStr { int64_t len; char *data; int64_t clen; int64_t hci; int64_t hoff; };
 struct MndList { int64_t len; int64_t cap; MndValue *items; };
 
 struct MndArena {
@@ -360,6 +360,9 @@ static MndStr *mnd_str_new(const char *data, int64_t len) {
     s->data = mnd_alloc((size_t)len + 1);
     if (len > 0) memcpy(s->data, data, (size_t)len);
     s->data[len] = 0;
+    s->clen = -1;
+    s->hci = 0;
+    s->hoff = 0;
     return s;
 }
 
@@ -371,6 +374,9 @@ static MndStr *mnd_str_alloc(int64_t len) {
     s->len = len;
     s->data = mnd_alloc((size_t)len + 1);
     s->data[len] = 0;
+    s->clen = -1;
+    s->hci = 0;
+    s->hoff = 0;
     return s;
 }
 
@@ -1024,21 +1030,35 @@ static int64_t mnd_utf8_seq(unsigned char c) {
 }
 
 static int64_t mnd_str_clen(MndStr *s) {
-    int64_t n = 0;
-    int64_t i = 0;
-    while (i < s->len) {
-        i += mnd_utf8_seq((unsigned char)s->data[i]);
-        n++;
+    if (s->clen < 0) {
+        int64_t n = s->hci;
+        int64_t i = s->hoff;
+        while (i < s->len) {
+            i += mnd_utf8_seq((unsigned char)s->data[i]);
+            n++;
+        }
+        s->clen = n;
     }
-    return n;
+    return s->clen;
 }
 
 static int64_t mnd_str_coff(MndStr *s, int64_t k) {
-    int64_t i = 0;
-    int64_t ci = 0;
+    int64_t i;
+    int64_t ci;
+    if (k >= s->hci) {
+        i = s->hoff;
+        ci = s->hci;
+    } else {
+        i = 0;
+        ci = 0;
+    }
     while (i < s->len && ci < k) {
         i += mnd_utf8_seq((unsigned char)s->data[i]);
         ci++;
+    }
+    if (ci == k && k >= s->hci) {
+        s->hci = k;
+        s->hoff = i;
     }
     return i;
 }
@@ -1181,7 +1201,7 @@ static int64_t mnd_str_find(MndStr *s, MndStr *sub) {
     if (sub->len > s->len) return -1;
     for (int64_t i = 0; i + sub->len <= s->len; i++) {
         if (memcmp(s->data + i, sub->data, (size_t)sub->len) == 0) {
-            return mnd_str_clen(&(MndStr){i, s->data});
+            return mnd_str_clen(&(MndStr){i, s->data, -1, 0, 0});
         }
     }
     return -1;
