@@ -997,6 +997,18 @@ exactly the strings the cache canonicalizes, therefore compare in one
 step. Instrumented mnd_str_new time falls from 85ms to 76ms and check
 on a self-build falls from 0.151s to 0.142s.
 
+Since v1.18 string literals longer than four bytes are interned by
+content in the runtime: repeated evaluation of the same literal returns
+one canonical MndStr, strings up to four bytes keep sharing the
+litcache with substr slices so short literals and short slices stay
+pointer-identical, and the lexer emits the keyword list element itself
+as the value of a keyword token instead of a fresh slice. Both sides of
+the token comparisons in the parser are therefore canonical, and string
+equality collapses to pointer identity for keywords and operators
+alike. Instrumented mnd_str_new calls fall from 2.93 million to 2.81
+million and its time from 76ms to 66ms; total check wall time stays
+flat.
+
 In v0.8 the C backend compiles the whole import graph: each module is lowered
 once, its top-level names are placed under a module prefix (`err.die_parse`
 becomes `mnd_fn_err__die_parse`), and module top-level statements run in an
