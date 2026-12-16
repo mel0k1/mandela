@@ -989,6 +989,14 @@ parity, and to jump between escapes while decoding; instrumented
 lx_string time falls from 152ms to 86ms and check on a self-build falls
 from 0.179s to 0.150s.
 
+Since v1.17 the literal cache covers strings up to four bytes and
+insertion stops once the table holds three quarters of its slots, so a
+miss never pays a full probe sweep. String equality checks pointer
+identity before comparing lengths and bytes; interned keys, which are
+exactly the strings the cache canonicalizes, therefore compare in one
+step. Instrumented mnd_str_new time falls from 85ms to 76ms and check
+on a self-build falls from 0.151s to 0.142s.
+
 In v0.8 the C backend compiles the whole import graph: each module is lowered
 once, its top-level names are placed under a module prefix (`err.die_parse`
 becomes `mnd_fn_err__die_parse`), and module top-level statements run in an
