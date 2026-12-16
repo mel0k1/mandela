@@ -1,0 +1,11 @@
+let s = "hello мир мир"
+print(s.find_from("мир", 0))
+print(s.find_from("мир", 6))
+print(s.find_from("мир", 7))
+print(s.find_from("мир", 99))
+print(s.find_from("x", 0))
+print(s.find_from("мир", -5))
+print(s.find_from("", 3))
+print(s.find_from("l", 2))
+print(s.find_from("и", 7))
+print(s.find_from("р", 6))

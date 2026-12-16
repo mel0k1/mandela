@@ -57,52 +57,48 @@ def lx_decode(raw: str, line: int, col: int) -> str:
     let mut k = 0
     let mut seg = 0
     while k < n:
-        if raw[k] == "\\":
-            out = out + substr(raw, seg, k - seg)
-            let e = raw[k + 1]
-            if e == "n":
-                out = out + "\n"
-            elif e == "t":
-                out = out + "\t"
-            elif e == "r":
-                out = out + "\r"
-            elif e == "0":
-                out = out + "\0"
-            elif e == "\"":
-                out = out + "\""
-            elif e == "\\":
-                out = out + "\\"
-            else:
-                die_parse("invalid escape sequence `\\" + e + "`", line, col)
-            k = k + 2
-            seg = k
+        let q = raw.find_from("\\", k)
+        if q < 0:
+            break
+        out = out + substr(raw, seg, q - seg)
+        let e = raw[q + 1]
+        if e == "n":
+            out = out + "\n"
+        elif e == "t":
+            out = out + "\t"
+        elif e == "r":
+            out = out + "\r"
+        elif e == "0":
+            out = out + "\0"
+        elif e == "\"":
+            out = out + "\""
+        elif e == "\\":
+            out = out + "\\"
         else:
-            k = k + 1
+            die_parse("invalid escape sequence `\\" + e + "`", line, col)
+        k = q + 2
+        seg = k
     return out + substr(raw, seg, n - seg)
 
 def lx_string(st: LexState, s: str, j: int, line: int, col: int) -> int:
-    let n = len(s)
     let mut k = j + 1
-    while k < n:
-        let c = s[k]
-        if c == "\"":
-            let raw = substr(s, j + 1, k - j - 1)
+    while true:
+        let q = s.find_from("\"", k)
+        if q < 0:
+            die_parse("unterminated string literal", line, col)
+        let mut bs = 0
+        let mut p = q - 1
+        while p >= j + 1 and s[p] == "\\":
+            bs = bs + 1
+            p = p - 1
+        if bs % 2 == 0:
+            let raw = substr(s, j + 1, q - j - 1)
             if raw.contains("\\"):
                 lx_emit(st, "str", lx_decode(raw, line, col), line, col)
             else:
                 lx_emit(st, "str", raw, line, col)
-            return k + 1
-        if c == "\\":
-            if k + 1 >= n:
-                die_parse("unterminated string literal", line, col)
-            let e = s[k + 1]
-            if e == "n" or e == "t" or e == "r" or e == "0" or e == "\"" or e == "\\":
-                k = k + 2
-            else:
-                die_parse("invalid escape sequence `\\" + e + "`", line, col)
-        else:
-            k = k + 1
-    die_parse("unterminated string literal", line, col)
+            return q + 1
+        k = q + 1
 
 def lx_line(st: LexState, content: str, basecol: int):
     let line = st.line

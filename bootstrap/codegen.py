@@ -1353,6 +1353,27 @@ static MndValue mnd_sm_find(MndValue recv, int64_t n, const MndValue *args) {
     return mnd_int_v(mnd_str_find(recv.u.s, args[0].u.s));
 }
 
+static MndValue mnd_sm_find_from(MndValue recv, int64_t n, const MndValue *args) {
+    mnd_m_arity("find_from", 2, n);
+    if (args[0].tag != MND_STR || args[1].tag != MND_INT)
+        mnd_panic("find_from() expects a `str` and an `int` argument");
+    MndStr *s = recv.u.s;
+    MndStr *sub = args[0].u.s;
+    int64_t start = args[1].u.i;
+    if (start < 0) start = 0;
+    if (start > mnd_str_clen(s)) return mnd_int_v(-1);
+    int64_t boff = mnd_str_coff(s, start);
+    if (sub->len == 0) return mnd_int_v(start);
+    if (boff + sub->len > s->len) return mnd_int_v(-1);
+    for (int64_t i = boff; i + sub->len <= s->len; i++) {
+        if (memcmp(s->data + i, sub->data, (size_t)sub->len) == 0) {
+            if (i == boff) return mnd_int_v(start);
+            return mnd_int_v(start + mnd_str_clen(&(MndStr){i - boff, s->data + boff, -1, 0, 0}));
+        }
+    }
+    return mnd_int_v(-1);
+}
+
 static MndValue mnd_sm_substr(MndValue recv, int64_t n, const MndValue *args) {
     if (n != 2) {
         char msg[160];
@@ -1428,7 +1449,7 @@ static const MndMethodEntry mnd_str_methods[] = {
     {"upper", mnd_sm_upper}, {"lower", mnd_sm_lower}, {"trim", mnd_sm_trim},
     {"split", mnd_sm_split}, {"contains", mnd_sm_contains},
     {"starts_with", mnd_sm_starts_with}, {"ends_with", mnd_sm_ends_with},
-    {"replace", mnd_sm_replace}, {"find", mnd_sm_find},
+    {"replace", mnd_sm_replace}, {"find", mnd_sm_find}, {"find_from", mnd_sm_find_from},
     {"substr", mnd_sm_substr}, {"repeat", mnd_sm_repeat}, {"chars", mnd_sm_chars},
 };
 
