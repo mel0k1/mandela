@@ -375,6 +375,36 @@ static MndValue mnd_call_value(MndValue f, const char *name, int64_t n,
 }
 
 static MndStr *mnd_str_new(const char *data, int64_t len) {
+    if (len <= 2) {
+        static MndStr *litcache[1024];
+        uint64_t h = 5381;
+        for (int64_t i = 0; i < len; i++) h = h * 33 + (unsigned char)data[i];
+        h = h * 33 + (uint64_t)len;
+        int64_t slot = (int64_t)(h % 1024);
+        int p;
+        for (p = 0; p < 24; p++) {
+            MndStr *e = litcache[slot];
+            if (e == NULL) break;
+            if (e->len == len && memcmp(e->data, data, (size_t)len) == 0) return e;
+            slot = (slot + 1) % 1024;
+        }
+        if (litcache[slot] == NULL) {
+            MndStr *s = mnd_alloc(sizeof(MndStr));
+            s->len = len;
+            s->data = mnd_alloc((size_t)len + 1);
+            if (len > 0) memcpy(s->data, data, (size_t)len);
+            s->data[len] = 0;
+            int64_t cl = 0;
+            for (int64_t i2 = 0; i2 < len; i2++) {
+                if (((unsigned char)data[i2] & 0xC0) != 0x80) cl++;
+            }
+            s->clen = cl;
+            s->hci = 0;
+            s->hoff = 0;
+            litcache[slot] = s;
+            return s;
+        }
+    }
     MndStr *s = mnd_alloc(sizeof(MndStr));
     s->len = len;
     s->data = mnd_alloc((size_t)len + 1);
@@ -1065,6 +1095,7 @@ static int64_t mnd_str_clen(MndStr *s) {
 static int64_t mnd_str_coff(MndStr *s, int64_t k) {
     int64_t i;
     int64_t ci;
+    if (k == s->clen && s->clen >= 0) return s->len;
     if (k >= s->hci) {
         i = s->hoff;
         ci = s->hci;
