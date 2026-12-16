@@ -9,7 +9,7 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.13%20bulk--lexer-orange.svg)]()
+[![Stage](https://img.shields.io/badge/stage-v1.14%20hot--path-orange.svg)]()
 [![Tests](https://img.shields.io/badge/tests-281%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
@@ -265,7 +265,7 @@ distribution together with the release toolchain (see the roadmap).
 ./bin/mandela ast file.mnd              # AST dump as s-expressions (debug)
 ```
 
-## v1.13 features
+## v1.14 features
 
 - Modules and packages: `import`, `import ... as`, `from ... import ...`;
   a module is a `.mnd` file, a package is a directory with or without
@@ -385,6 +385,15 @@ distribution together with the release toolchain (see the roadmap).
   the real costs: 3.54M string allocations instead of 3.89M, 595K
   concatenations instead of 683K, and check on a self-build dropped
   from 0.295s to 0.276s
+- Parser and checker hot path (v1.14): finding a function signature
+  scanned the whole declared list with a string comparison per step,
+  scope and keyword lookups compared strings without a length prefilter,
+  and the builtin list was rebuilt on every call. Signatures now live in
+  a dict that is lazily rebuilt after every list mutation, name lookups
+  compare lengths first, and p_at tests the token kind before the
+  empty-value sentinel. String comparisons dropped from 3.85M to 3.02M,
+  string allocations from 3.54M to 3.41M, and the minimum check time on
+  a self-build fell from 0.276s to 0.263s
 - Floating point `f64` (IEEE 754): literals `2.5`, `1.5e-3`, panic-free
   arithmetic (`inf`/`nan`), shortest round-trip printing, math built-ins
   `abs sqrt floor ceil round pow`, explicit `f64()`/`int()` conversions
@@ -437,12 +446,13 @@ distribution together with the release toolchain (see the roadmap).
 | v1.11 | String arena: remove millions of small mallocs in the VM |
 | v1.12 | One arena for the remaining VM objects (lists, dicts, AST nodes) |
 | v1.13 | Bulk lexer tokenization: literals and identifiers cut with one substr instead of per-character concatenation |
-| v1.14 | Parser and checker hot path: cut index_get and eq calls |
+| v1.14 | Checker signature dict with lazy rebuild, length prefilters in name lookups, p_at reorder |
+| v1.15 | Lexer: cut per-character reads in lx_line with byte search or bulk classification |
 
 ## Development
 
 ```bash
-make test        # 281 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, toolchain version, native-build parity and compiler self-build with fixed point
+make test        # 281 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, checker signature dict, toolchain version, native-build parity and compiler self-build with fixed point
 ```
 
 Every positive test runs twice: on the interpreter and compiled — the output
