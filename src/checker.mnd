@@ -1782,7 +1782,7 @@ def ck_str_methods() -> list[list[str]]:
     return [["upper", "str"], ["lower", "str"], ["trim", "str"],
             ["split", "list[str]", "str"], ["contains", "bool", "str"],
             ["starts_with", "bool", "str"], ["ends_with", "bool", "str"],
-            ["replace", "str", "str", "str"], ["find", "int", "str"],
+            ["replace", "str", "str", "str"], ["find", "int", "str"], ["find_from", "int", "str", "int"],
             ["substr", "str", "int", "int"], ["repeat", "str", "int"],
             ["chars", "list[str]"]]
 

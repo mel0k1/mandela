@@ -1721,6 +1721,18 @@ def sm_find(s, args):
     return s.find(args[0])
 
 
+def sm_find_from(s, args):
+    m_arity(args, 2, "find_from")
+    if not isinstance(args[0], str) or not isinstance(args[1], int):
+        raise Panic("find_from() expects a `str` and an `int` argument")
+    start = args[1]
+    if start < 0:
+        start = 0
+    if start > len(s):
+        return -1
+    return s.find(args[0], start)
+
+
 def sm_substr(s, args):
     return bi_substr([s] + list(args), None)
 
@@ -1741,7 +1753,7 @@ def sm_chars(s, args):
 STR_METHODS = {
     "upper": sm_upper, "lower": sm_lower, "trim": sm_trim, "split": sm_split,
     "contains": sm_contains, "starts_with": sm_starts_with,
-    "ends_with": sm_ends_with, "replace": sm_replace, "find": sm_find,
+    "ends_with": sm_ends_with, "replace": sm_replace, "find": sm_find, "find_from": sm_find_from,
     "substr": sm_substr, "repeat": sm_repeat, "chars": sm_chars,
 }
 
