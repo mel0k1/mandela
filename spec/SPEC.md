@@ -939,6 +939,19 @@ on real malloc is a user-facing arena chunk, because `arena_free()`
 releases it with `free()`. A self-build makes 612 malloc calls (475K in
 v1.11, 10.14M in v1.10) and peaks at 595 MiB of RSS.
 
+Since v1.13 the lexer builds tokens in bulk: a string literal is
+scanned to its closing quote and cut out with one `substr`, literals
+containing escapes are decoded from the segments between escape
+sequences, and identifiers are cut with one `substr` after an end scan
+instead of per-character concatenation; the keyword list became a
+module constant. Escape validation stays in the scan, so `die_parse`
+messages and positions are unchanged. An honest rdtsc profile (without
+the -pg per-call overhead) showed the hint-based char-to-byte walks
+from v1.10 are already amortized to a few milliseconds per check, so
+this iteration targets allocation and concatenation traffic instead: a
+self-build makes 3.54M string allocations (down from 3.89M) and 595K
+concatenations (down from 683K), and check drops from 0.295s to 0.276s.
+
 In v0.8 the C backend compiles the whole import graph: each module is lowered
 once, its top-level names are placed under a module prefix (`err.die_parse`
 becomes `mnd_fn_err__die_parse`), and module top-level statements run in an
