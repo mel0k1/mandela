@@ -9,7 +9,7 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.16%20find--from-orange.svg)]()
+[![Stage](https://img.shields.io/badge/stage-v1.17%20intern--equality-orange.svg)]()
 [![Tests](https://img.shields.io/badge/tests-281%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
@@ -265,7 +265,7 @@ distribution together with the release toolchain (see the roadmap).
 ./bin/mandela ast file.mnd              # AST dump as s-expressions (debug)
 ```
 
-## v1.16 features
+## v1.17 features
 
 - Modules and packages: `import`, `import ... as`, `from ... import ...`;
   a module is a `.mnd` file, a package is a directory with or without
@@ -415,6 +415,16 @@ distribution together with the release toolchain (see the roadmap).
   looks a couple of characters back, and escape decoding jumps from
   escape to escape. Instrumented lx_string time fell from 152ms to
   86ms, and check on a self-build fell from 0.179s to 0.150s
+- Four-byte intern cache and an equality fast path (v1.17): string
+  canonicalization only covered strings up to two bytes, so three- and
+  four-byte literals such as "str", "true" and "==" were allocated
+  fresh on every occurrence and compared byte by byte. The cache now
+  covers strings up to four bytes, insertion stops at three quarters of
+  the table so misses never pay long probe chains, and string equality
+  checks pointer identity first: interned keys compare in one step,
+  everything else goes through length and bytes. Instrumented
+  mnd_str_new time fell from 85ms to 76ms, and check on a self-build
+  fell from 0.151s to 0.142s
 - Floating point `f64` (IEEE 754): literals `2.5`, `1.5e-3`, panic-free
   arithmetic (`inf`/`nan`), shortest round-trip printing, math built-ins
   `abs sqrt floor ceil round pow`, explicit `f64()`/`int()` conversions
@@ -470,12 +480,13 @@ distribution together with the release toolchain (see the roadmap).
 | v1.14 | Checker signature dict with lazy rebuild, length prefilters in name lookups, p_at reorder |
 | v1.15 | Runtime intern cache for short strings, keyword length buckets, inlined character classification |
 | v1.16 | find_from with a char offset, lexer jumps to quotes and between escapes |
-| v1.17 | Intern cache up to four bytes, p_at dispatch by key length |
+| v1.17 | Intern cache up to four bytes, equality fast path on pointer identity |
+| v1.18 | Interning token values in the lexer, pointer comparisons for long keywords |
 
 ## Development
 
 ```bash
-make test        # 281 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, short string interning, find_from method, toolchain version, native-build parity and compiler self-build with fixed point
+make test        # 281 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, short string interning, find_from method, equality fast path, toolchain version, native-build parity and compiler self-build with fixed point
 ```
 
 Every positive test runs twice: on the interpreter and compiled — the output
