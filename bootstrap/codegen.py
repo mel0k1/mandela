@@ -285,32 +285,29 @@ static void mnd_panic(const char *msg) {
     exit(101);
 }
 
+/* v1.12: one bump arena for every VM allocation: strings, lists, dicts,
+ * struct instances, fn pairs and AST nodes. They are immutable or never
+ * freed, so a single malloc per chunk replaces per-object malloc calls;
+ * the only exception is the user-facing arena, whose chunks are released
+ * by arena_free() and stay on real malloc. */
+typedef struct MndChunk MndChunk;
+struct MndChunk { MndChunk *next; int64_t used; int64_t cap; char data[]; };
+static MndChunk *mnd_chunks = NULL;
+
 static void *mnd_alloc(size_t n) {
-    void *p = malloc(n ? n : 1);
-    if (p == NULL) mnd_panic("out of memory");
-    return p;
-}
-
-/* v1.11: strings are immutable and the VM never frees them, so string
- * headers and byte buffers come from a bump arena: one malloc per chunk
- * instead of two per string. */
-typedef struct MndSArena MndSArena;
-struct MndSArena { MndSArena *next; int64_t used; int64_t cap; char data[]; };
-static MndSArena *mnd_str_arena = NULL;
-
-static void *mnd_salloc(int64_t n) {
-    n = (n + 15) & ~(int64_t)15;
-    if (mnd_str_arena == NULL || mnd_str_arena->cap - mnd_str_arena->used < n) {
-        int64_t cap = n > 1048576 ? n : 1048576;
-        MndSArena *c = (MndSArena *)malloc((size_t)(sizeof(MndSArena) + cap));
+    int64_t k = ((int64_t)n + 15) & ~(int64_t)15;
+    if (k == 0) k = 16;
+    if (mnd_chunks == NULL || mnd_chunks->cap - mnd_chunks->used < k) {
+        int64_t cap = k > 1048576 ? k : 1048576;
+        MndChunk *c = (MndChunk *)malloc((size_t)(sizeof(MndChunk) + (size_t)cap));
         if (c == NULL) mnd_panic("out of memory");
-        c->next = mnd_str_arena;
+        c->next = mnd_chunks;
         c->used = 0;
         c->cap = cap;
-        mnd_str_arena = c;
+        mnd_chunks = c;
     }
-    void *p = mnd_str_arena->data + mnd_str_arena->used;
-    mnd_str_arena->used += n;
+    void *p = mnd_chunks->data + mnd_chunks->used;
+    mnd_chunks->used += k;
     return p;
 }
 
@@ -378,9 +375,9 @@ static MndValue mnd_call_value(MndValue f, const char *name, int64_t n,
 }
 
 static MndStr *mnd_str_new(const char *data, int64_t len) {
-    MndStr *s = mnd_salloc(sizeof(MndStr));
+    MndStr *s = mnd_alloc(sizeof(MndStr));
     s->len = len;
-    s->data = mnd_salloc((size_t)len + 1);
+    s->data = mnd_alloc((size_t)len + 1);
     if (len > 0) memcpy(s->data, data, (size_t)len);
     s->data[len] = 0;
     s->clen = -1;
@@ -393,9 +390,9 @@ static MndStr *mnd_str_new(const char *data, int64_t len) {
  * the caller fills ->data. mnd_str_new("", n) would memcpy n bytes out of
  * the one-byte empty literal and read past it for large n. */
 static MndStr *mnd_str_alloc(int64_t len) {
-    MndStr *s = mnd_salloc(sizeof(MndStr));
+    MndStr *s = mnd_alloc(sizeof(MndStr));
     s->len = len;
-    s->data = mnd_salloc((size_t)len + 1);
+    s->data = mnd_alloc((size_t)len + 1);
     s->data[len] = 0;
     s->clen = -1;
     s->hci = 0;
@@ -1461,7 +1458,8 @@ static void *mnd_arena_alloc(MndArena *ar, size_t n) {
     if (ar->left < (int64_t)n) {
         size_t csz = (size_t)1 << 20;
         if (n > csz) csz = n;
-        char *chunk = mnd_alloc(csz);
+        char *chunk = (char *)malloc(csz);
+        if (chunk == NULL) mnd_panic("out of memory");
         if (ar->nchunks == ar->ccap) {
             ar->ccap = ar->ccap ? ar->ccap * 2 : 8;
             char **nc = mnd_alloc(sizeof(char *) * (size_t)ar->ccap);
