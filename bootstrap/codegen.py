@@ -1114,7 +1114,12 @@ static int64_t mnd_str_clen(MndStr *s) {
         int64_t n = s->hci;
         int64_t i = s->hoff;
         while (i < s->len) {
-            i += mnd_utf8_seq((unsigned char)s->data[i]);
+            unsigned char c = (unsigned char)s->data[i];
+            if (c < 0x80) {
+                i++;
+            } else {
+                i += mnd_utf8_seq(c);
+            }
             n++;
         }
         s->clen = n;
@@ -1125,6 +1130,10 @@ static int64_t mnd_str_clen(MndStr *s) {
 static int64_t mnd_str_coff(MndStr *s, int64_t k) {
     int64_t i;
     int64_t ci;
+    /* clen equal to the byte length means pure ASCII: char index and byte
+     * offset coincide, no walk and no hint update. Clamps mirror the walk
+     * behavior for out-of-range k. */
+    if (s->clen == s->len) return k < 0 ? 0 : (k <= s->len ? k : s->len);
     if (k == s->clen && s->clen >= 0) return s->len;
     if (k >= s->hci) {
         i = s->hoff;
@@ -1145,6 +1154,19 @@ static int64_t mnd_str_coff(MndStr *s, int64_t k) {
 }
 
 static MndValue mnd_str_char(MndStr *s, int64_t k) {
+    if (s->clen == s->len && k >= 0 && k < s->len) {
+        /* Pure ASCII, so char index k is the byte offset. The per-byte
+         * table returns the canonical one-byte instance, created through
+         * mnd_str_new so it matches the litcache canonical. */
+        static MndStr *chartab[256];
+        unsigned char b = (unsigned char)s->data[k];
+        MndStr *e = chartab[b];
+        if (e == NULL) {
+            e = mnd_str_new((const char *)s->data + k, 1);
+            chartab[b] = e;
+        }
+        return mnd_ptr_v(MND_STR, e);
+    }
     int64_t off = mnd_str_coff(s, k);
     if (off >= s->len) mnd_panic_index(mnd_str_clen(s), k);
     int64_t n = mnd_utf8_seq((unsigned char)s->data[off]);
@@ -1172,9 +1194,14 @@ static MndValue mnd_index_get(MndValue base, MndValue key) {
     }
     if (base.tag == MND_NIL) mnd_panic("null pointer access");
     if (base.tag == MND_STR) {
-        int64_t cl = mnd_str_clen(base.u.s);
-        if (i < 0 || i >= cl) mnd_panic_index(cl, i);
-        return mnd_str_char(base.u.s, i);
+        MndStr *s = base.u.s;
+        if (s->clen < 0) {
+            int64_t cl = mnd_str_clen(s);
+            if (i < 0 || i >= cl) mnd_panic_index(cl, i);
+        } else if (i < 0 || i >= s->clen) {
+            mnd_panic_index(s->clen, i);
+        }
+        return mnd_str_char(s, i);
     }
     if (base.tag == MND_LIST) {
         if (i < 0 || i >= base.u.l->len) mnd_panic_index(base.u.l->len, i);
@@ -1421,6 +1448,13 @@ static MndValue mnd_sm_substr(MndValue recv, int64_t n, const MndValue *args) {
     int64_t cl = mnd_str_clen(s);
     if (start > cl) return mnd_str_lit("", 0);
     if (ln > cl - start) ln = cl - start;
+    if (s->clen == s->len) {
+        /* ASCII: char offsets are byte offsets, and a slice of an ASCII
+         * string is ASCII, so its clen is known without a walk. */
+        MndStr *r = mnd_str_new(s->data + start, ln);
+        if (r->clen < 0) r->clen = ln;
+        return mnd_ptr_v(MND_STR, r);
+    }
     int64_t boff = mnd_str_coff(s, start);
     int64_t bend = mnd_str_coff(s, start + ln);
     return mnd_ptr_v(MND_STR, mnd_str_new(s->data + boff, bend - boff));

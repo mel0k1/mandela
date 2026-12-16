@@ -1019,6 +1019,20 @@ literal uses an inline digit range test instead of a helper call.
 Instrumented lx_line time falls from 235ms to 217ms and check on a
 self-build falls from 0.138s to 0.131s.
 
+Since v1.20 a string whose cached char count equals its byte length is
+treated as pure ASCII: char indexes are byte offsets, so indexing
+bounds-checks against the cached count and reads the byte directly,
+returning the canonical one-byte instance from a 256-slot table whose
+entries are created through mnd_str_new to match the litcache canonical.
+substr copies the byte range without walking and marks its result
+ASCII, the char-offset walk clamps out-of-range indexes exactly as the
+old walk did, and the char-count walk inlines the range test for bytes
+below 0x80. The emission phase, which indexes large accumulated ASCII
+strings, got 4.8 times faster: building the compiler from its own
+sources falls from 1.14s to 0.235s, instrumented mnd_str_coff time in
+build mode falls from 1145ms to 0.1ms, and check on a self-build falls
+from 0.135s to 0.129s.
+
 In v0.8 the C backend compiles the whole import graph: each module is lowered
 once, its top-level names are placed under a module prefix (`err.die_parse`
 becomes `mnd_fn_err__die_parse`), and module top-level statements run in an
