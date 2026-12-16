@@ -432,7 +432,34 @@ static MndStr *mnd_str_alloc(int64_t len) {
     return s;
 }
 
+/* Compile-time literals are a bounded, program-defined set, so they are
+ * interned by content: repeated evaluation of the same literal returns one
+ * canonical MndStr instead of allocating, and comparisons against token
+ * values canonicalized the same way collapse to pointer equality. Strings
+ * up to four bytes delegate to mnd_str_new so literals, substr slices and
+ * token fragments share the litcache canonical instance. */
 static MndValue mnd_str_lit(const char *z, int64_t n) {
+    if (n <= 4) return mnd_ptr_v(MND_STR, mnd_str_new(z, n));
+    static MndStr *litab[4096];
+    static int licount = 0;
+    uint64_t h = 5381;
+    for (int64_t i = 0; i < n; i++) h = h * 33 + (unsigned char)z[i];
+    h = h * 33 + (uint64_t)n;
+    int64_t slot = (int64_t)(h % 4096);
+    int p;
+    for (p = 0; p < 32; p++) {
+        MndStr *e = litab[slot];
+        if (e == NULL) break;
+        if (e->len == n && memcmp(e->data, z, (size_t)n) == 0)
+            return mnd_ptr_v(MND_STR, e);
+        slot = (slot + 1) % 4096;
+    }
+    if (litab[slot] == NULL && licount < 3072) {
+        MndStr *s = mnd_str_new(z, n);
+        litab[slot] = s;
+        licount++;
+        return mnd_ptr_v(MND_STR, s);
+    }
     return mnd_ptr_v(MND_STR, mnd_str_new(z, n));
 }
 
