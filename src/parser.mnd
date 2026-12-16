@@ -15,9 +15,7 @@ def p_next() -> Token:
 
 def p_at(kind: str, val: str) -> bool:
     let t = p_toks[p_i]
-    if val == "":
-        return t.kind == kind
-    return t.kind == kind and t.val == val
+    return t.kind == kind and (val == "" or t.val == val)
 
 def p_eat(kind: str, val: str) -> Token:
     if p_at(kind, val):
@@ -51,9 +49,7 @@ def p_expect(kind: str, val: str, what: str) -> Token:
 
 def p_at2(off: int, kind: str, val: str) -> bool:
     let t = p_toks[p_i + off]
-    if val == "":
-        return t.kind == kind
-    return t.kind == kind and t.val == val
+    return t.kind == kind and (val == "" or t.val == val)
 
 def parse(toks: list[Token]) -> Node:
     p_toks = toks

@@ -4,6 +4,8 @@ import lexer
 import parser
 
 let mut c_funcs: list[FnSig] = []
+let mut c_fns_map: dict[str, FnSig] = {}
+let mut c_fns_map_n = -1
 let mut c_structs: list[StructDef] = []
 let mut c_errs: list[str] = []
 let mut c_warns: list[str] = []
@@ -25,24 +27,30 @@ let mut c_skip: list[str] = []
 let mut c_skipwarn: list[str] = []
 let mut c_report = false
 
-def ck_builtins() -> list[str]:
-    return ["print", "eprint", "len", "str", "int", "f64", "chr", "ord",
-            "push", "pop", "split", "substr", "read_file", "write_file",
-            "file_exists", "dir_exists", "args", "fatal", "exit", "range",
-            "alloc", "arena_new", "arena_alloc", "arena_free", "ptr_len",
-            "is_null", "abs", "sqrt", "floor", "ceil", "round", "pow",
-            "map", "filter", "sort", "Ok", "Err", "Result"]
+let CK_BUILTINS = ["print", "eprint", "len", "str", "int", "f64", "chr", "ord",
+                   "push", "pop", "split", "substr", "read_file", "write_file",
+                   "file_exists", "dir_exists", "args", "fatal", "exit", "range",
+                   "alloc", "arena_new", "arena_alloc", "arena_free", "ptr_len",
+                   "is_null", "abs", "sqrt", "floor", "ceil", "round", "pow",
+                   "map", "filter", "sort", "Ok", "Err", "Result"]
 
 def ck_is_builtin(name: str) -> bool:
-    for b in ck_builtins():
-        if b == name:
+    for b in CK_BUILTINS:
+        if len(b) == len(name) and b == name:
             return true
     return false
 
 def ck_find_fn(name: str) -> FnSig:
-    for f in c_funcs:
-        if f.name == name:
-            return f
+    if c_fns_map_n != len(c_funcs):
+        c_fns_map = {}
+        let mut i = 0
+        while i < len(c_funcs):
+            let f = c_funcs[i]
+            c_fns_map[f.name] = f
+            i = i + 1
+        c_fns_map_n = len(c_funcs)
+    if c_fns_map.has(name):
+        return c_fns_map[name]
     return nil
 
 def ck_find_struct(name: str) -> StructDef:
@@ -496,8 +504,9 @@ def ck_lookup(name: str) -> Binding:
         let sc = c_scopes[si]
         let mut i = len(sc) - 1
         while i >= 0:
-            if sc[i].name == name:
-                return sc[i]
+            let b = sc[i]
+            if len(b.name) == len(name) and b.name == name:
+                return b
             i = i - 1
         si = si - 1
     return nil
@@ -700,6 +709,7 @@ def ck_load_unit(dotted: str, path: str, line: int, col: int) -> ModRec:
                          err_cur_lines())
     err_set_source(path, lines)
     c_funcs = []
+    c_fns_map_n = -1
     c_structs = []
     c_enums = []
     c_scopes = [ck_new_scope()]
@@ -741,6 +751,7 @@ def ck_load_unit(dotted: str, path: str, line: int, col: int) -> ModRec:
             push(rec.lets, mk_letsig(v.name, v.ty))
     push(c_mods, rec)
     c_funcs = saved.fns
+    c_fns_map_n = -1
     c_structs = saved.structs
     c_enums = saved.enums
     c_scopes = saved.scopes
@@ -845,6 +856,7 @@ def ck_do_from(node: Node):
         if f != nil:
             if ck_bind_name(bind, f.ret, "import", node.line, node.col):
                 push(c_funcs, mk_fnsig(bind, f.ptypes, f.ret, f.tps))
+                c_fns_map_n = -1
             continue
         let st = ck_mod_struct(rec, name)
         if st != nil:
@@ -949,6 +961,7 @@ def ck_check_items(items: list[Node]):
 
 def check_program(ast: Node) -> int:
     c_funcs = []
+    c_fns_map_n = -1
     c_structs = []
     c_errs = []
     c_warns = []
@@ -1054,6 +1067,7 @@ def ck_collect_fn(d: Node):
     if d.s2 != "" and not ck_valid_type(d.s2):
         ck_bad_type(d.s2, d.line, d.col)
     push(c_funcs, mk_fnsig(name, ptypes, d.s2, d.tps))
+    c_fns_map_n = -1
     c_tps = []
 
 def ck_collect_method(sname: str, sd: StructDef, m: Node):
