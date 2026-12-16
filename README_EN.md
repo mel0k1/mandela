@@ -9,7 +9,7 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.17%20intern--equality-orange.svg)]()
+[![Stage](https://img.shields.io/badge/stage-v1.18%20token--interning-orange.svg)]()
 [![Tests](https://img.shields.io/badge/tests-281%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
@@ -265,7 +265,7 @@ distribution together with the release toolchain (see the roadmap).
 ./bin/mandela ast file.mnd              # AST dump as s-expressions (debug)
 ```
 
-## v1.17 features
+## v1.18 features
 
 - Modules and packages: `import`, `import ... as`, `from ... import ...`;
   a module is a `.mnd` file, a package is a directory with or without
@@ -425,6 +425,19 @@ distribution together with the release toolchain (see the roadmap).
   everything else goes through length and bytes. Instrumented
   mnd_str_new time fell from 85ms to 76ms, and check on a self-build
   fell from 0.151s to 0.142s
+- Literal interning and canonical token values (v1.18): long string
+  literals were allocated fresh on every evaluation, so a literal lived
+  for one call and comparing a token value against a keyword literal
+  walked the bytes. The runtime gained an intern table for literals
+  longer than four bytes: repeated evaluation of the same literal
+  returns one canonical instance, short literals keep sharing the
+  litcache with substr slices. The lexer now emits the keyword list
+  element itself as the value of a keyword token instead of a fresh
+  slice, so both sides of the parser comparisons are canonical and
+  equality for short operators and long keywords alike collapses to a
+  pointer check. Instrumented mnd_str_new calls fell from 2.93 million
+  to 2.81 million and their time from 76ms to 66ms, while total check
+  wall time stayed flat
 - Floating point `f64` (IEEE 754): literals `2.5`, `1.5e-3`, panic-free
   arithmetic (`inf`/`nan`), shortest round-trip printing, math built-ins
   `abs sqrt floor ceil round pow`, explicit `f64()`/`int()` conversions
@@ -482,11 +495,12 @@ distribution together with the release toolchain (see the roadmap).
 | v1.16 | find_from with a char offset, lexer jumps to quotes and between escapes |
 | v1.17 | Intern cache up to four bytes, equality fast path on pointer identity |
 | v1.18 | Interning token values in the lexer, pointer comparisons for long keywords |
+| v1.19 | Byte-class dispatch for lx_line, jumps instead of char-by-char scanning |
 
 ## Development
 
 ```bash
-make test        # 281 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, short string interning, find_from method, equality fast path, toolchain version, native-build parity and compiler self-build with fixed point
+make test        # 281 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, string and literal interning, find_from method, equality fast path, toolchain version, native-build parity and compiler self-build with fixed point
 ```
 
 Every positive test runs twice: on the interpreter and compiled — the output
