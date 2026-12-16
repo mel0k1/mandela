@@ -964,6 +964,19 @@ instrumentation shows 3.02M string comparisons (down from 3.85M) and
 3.41M string allocations (down from 3.54M); the minimum check time on a
 self-build drops from 0.276s to 0.263s.
 
+Since v1.15 the runtime interns strings of up to two bytes in a
+1024-slot hash table inside mnd_str_new: a string in the language is
+immutable and never freed, so every evaluation of a short literal or a
+single-character read returns a shared object instead of a fresh
+allocation; the cached char length counts UTF-8 lead bytes, so
+multi-byte characters keep correct lengths and indexing. The lexer
+keeps keywords in length buckets inside a dict, inlines the character
+classification into its scan loops, and reads the indent once per line;
+the char-offset cache in the runtime also short-circuits end-of-string
+lookups so tail substrings never poison it. String comparisons drop
+from 3.02M to 2.59M and len calls from 1.56M to 0.667M on a self-build;
+check falls from 0.263s to 0.180s and build from 1.216s to 1.122s.
+
 In v0.8 the C backend compiles the whole import graph: each module is lowered
 once, its top-level names are placed under a module prefix (`err.die_parse`
 becomes `mnd_fn_err__die_parse`), and module top-level statements run in an

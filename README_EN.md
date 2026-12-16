@@ -9,7 +9,7 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.14%20hot--path-orange.svg)]()
+[![Stage](https://img.shields.io/badge/stage-v1.15%20intern--cache-orange.svg)]()
 [![Tests](https://img.shields.io/badge/tests-281%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
@@ -265,7 +265,7 @@ distribution together with the release toolchain (see the roadmap).
 ./bin/mandela ast file.mnd              # AST dump as s-expressions (debug)
 ```
 
-## v1.14 features
+## v1.15 features
 
 - Modules and packages: `import`, `import ... as`, `from ... import ...`;
   a module is a `.mnd` file, a package is a directory with or without
@@ -394,6 +394,17 @@ distribution together with the release toolchain (see the roadmap).
   empty-value sentinel. String comparisons dropped from 3.85M to 3.02M,
   string allocations from 3.54M to 3.41M, and the minimum check time on
   a self-build fell from 0.276s to 0.263s
+- Lexer and literal hot path (v1.15): keyword lookup walked a 26-word
+  list for every identifier, character classification called helper
+  functions per sign, and indent counting read each character twice.
+  Keywords now sit in length buckets inside a dict, sign tests are
+  inlined into the scan loops, and the indent reads a character once.
+  The main change is in the runtime: strings of up to two bytes are
+  interned in a 1024-slot table, and since a string in the language is
+  immutable and never freed, evaluating a short literal no longer
+  allocates memory again. String comparisons dropped from 3.02M to
+  2.59M, len calls from 1.56M to 0.67M, check on a self-build fell from
+  0.263s to 0.180s, and build from 1.216s to 1.122s
 - Floating point `f64` (IEEE 754): literals `2.5`, `1.5e-3`, panic-free
   arithmetic (`inf`/`nan`), shortest round-trip printing, math built-ins
   `abs sqrt floor ceil round pow`, explicit `f64()`/`int()` conversions
@@ -447,12 +458,13 @@ distribution together with the release toolchain (see the roadmap).
 | v1.12 | One arena for the remaining VM objects (lists, dicts, AST nodes) |
 | v1.13 | Bulk lexer tokenization: literals and identifiers cut with one substr instead of per-character concatenation |
 | v1.14 | Checker signature dict with lazy rebuild, length prefilters in name lookups, p_at reorder |
-| v1.15 | Lexer: cut per-character reads in lx_line with byte search or bulk classification |
+| v1.15 | Runtime intern cache for short strings, keyword length buckets, inlined character classification |
+| v1.16 | Lexer: offset-aware find for quote jumps without string slices |
 
 ## Development
 
 ```bash
-make test        # 281 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, checker signature dict, toolchain version, native-build parity and compiler self-build with fixed point
+make test        # 281 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, short string interning, toolchain version, native-build parity and compiler self-build with fixed point
 ```
 
 Every positive test runs twice: on the interpreter and compiled — the output
