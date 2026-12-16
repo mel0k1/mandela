@@ -556,8 +556,8 @@ if command -v "${CC:-cc}" >/dev/null 2>&1; then
     rm -rf "$sbdir"
 fi
 
-# v1.18: toolchain packaging — the version command answers on both engines
-if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.18"; then
+# v1.19: toolchain packaging — the version command answers on both engines
+if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.19"; then
     pass=$((pass + 1))
 else
     fail=$((fail + 1))

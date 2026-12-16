@@ -9,7 +9,7 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.18%20token--interning-orange.svg)]()
+[![Stage](https://img.shields.io/badge/stage-v1.19%20lexer--dispatch-orange.svg)]()
 [![Tests](https://img.shields.io/badge/tests-281%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
@@ -265,7 +265,7 @@ distribution together with the release toolchain (see the roadmap).
 ./bin/mandela ast file.mnd              # AST dump as s-expressions (debug)
 ```
 
-## v1.18 features
+## v1.19 features
 
 - Modules and packages: `import`, `import ... as`, `from ... import ...`;
   a module is a `.mnd` file, a package is a directory with or without
@@ -438,6 +438,19 @@ distribution together with the release toolchain (see the roadmap).
   pointer check. Instrumented mnd_str_new calls fell from 2.93 million
   to 2.81 million and their time from 76ms to 66ms, while total check
   wall time stayed flat
+- Symbol-class dispatch for lx_line (v1.19): the operator chain ran in
+  an unlucky order, brackets and punctuation were tested last, and
+  two-character operators were detected with a substr slice that was
+  allocated for every minus, equals, exclamation mark, less-than and
+  greater-than before anyone knew whether the operator was
+  two-character at all. Brackets and punctuation are now tested first,
+  the second character is read straight from the line, the slice is
+  created only after a two-character operator is confirmed, a lone
+  exclamation mark is separated and falls into the same unexpected
+  character diagnostics, and the lx_is_digit calls in the exponent tail
+  are replaced with an inline range test. Instrumented lx_line time
+  fell from 235ms to 217ms, and check on a self-build fell from
+  0.138s to 0.131s
 - Floating point `f64` (IEEE 754): literals `2.5`, `1.5e-3`, panic-free
   arithmetic (`inf`/`nan`), shortest round-trip printing, math built-ins
   `abs sqrt floor ceil round pow`, explicit `f64()`/`int()` conversions
@@ -495,12 +508,13 @@ distribution together with the release toolchain (see the roadmap).
 | v1.16 | find_from with a char offset, lexer jumps to quotes and between escapes |
 | v1.17 | Intern cache up to four bytes, equality fast path on pointer identity |
 | v1.18 | Interning token values in the lexer, pointer comparisons for long keywords |
-| v1.19 | Byte-class dispatch for lx_line, jumps instead of char-by-char scanning |
+| v1.19 | Symbol-class dispatch for lx_line, jumps instead of char-by-char scanning |
+| v1.20 | Byte-level fast path for indexing and slicing ASCII strings in the runtime |
 
 ## Development
 
 ```bash
-make test        # 281 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, string and literal interning, find_from method, equality fast path, toolchain version, native-build parity and compiler self-build with fixed point
+make test        # 281 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, string and literal interning, find_from method, equality fast path, lexer dispatch, toolchain version, native-build parity and compiler self-build with fixed point
 ```
 
 Every positive test runs twice: on the interpreter and compiled — the output
