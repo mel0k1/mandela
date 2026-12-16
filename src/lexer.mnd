@@ -1,14 +1,13 @@
 from ast import Token, LexState, Indent
 from err import die_parse
 
-def lx_keywords() -> list[str]:
-    return ["def", "return", "if", "elif", "else", "while", "for", "in", "let",
-            "mut", "true", "false", "nil", "and", "or", "not", "break", "continue",
-            "struct", "unsafe", "import", "from", "as",
-            "match", "case", "enum"]
+let LX_KEYWORDS = ["def", "return", "if", "elif", "else", "while", "for", "in", "let",
+                   "mut", "true", "false", "nil", "and", "or", "not", "break", "continue",
+                   "struct", "unsafe", "import", "from", "as",
+                   "match", "case", "enum"]
 
 def lx_is_kw(w: str) -> bool:
-    for k in lx_keywords():
+    for k in LX_KEYWORDS:
         if k == w:
             return true
     return false
@@ -44,41 +43,56 @@ def lx_last_indent(st: LexState) -> int:
 def lx_emit(st: LexState, kind: str, val: str, line: int, col: int):
     push(st.toks, Token{kind: kind, val: val, line: line, col: col})
 
+def lx_decode(raw: str, line: int, col: int) -> str:
+    let n = len(raw)
+    let mut out = ""
+    let mut k = 0
+    let mut seg = 0
+    while k < n:
+        if raw[k] == "\\":
+            out = out + substr(raw, seg, k - seg)
+            let e = raw[k + 1]
+            if e == "n":
+                out = out + "\n"
+            elif e == "t":
+                out = out + "\t"
+            elif e == "r":
+                out = out + "\r"
+            elif e == "0":
+                out = out + "\0"
+            elif e == "\"":
+                out = out + "\""
+            elif e == "\\":
+                out = out + "\\"
+            else:
+                die_parse("invalid escape sequence `\\" + e + "`", line, col)
+            k = k + 2
+            seg = k
+        else:
+            k = k + 1
+    return out + substr(raw, seg, n - seg)
+
 def lx_string(st: LexState, s: str, j: int, line: int, col: int) -> int:
     let n = len(s)
     let mut k = j + 1
-    let mut out = ""
-    let mut chunk = ""
     while k < n:
         let c = s[k]
         if c == "\"":
-            out = out + chunk
-            lx_emit(st, "str", out, line, col)
+            let raw = substr(s, j + 1, k - j - 1)
+            if raw.contains("\\"):
+                lx_emit(st, "str", lx_decode(raw, line, col), line, col)
+            else:
+                lx_emit(st, "str", raw, line, col)
             return k + 1
         if c == "\\":
             if k + 1 >= n:
                 die_parse("unterminated string literal", line, col)
             let e = s[k + 1]
-            if e == "n":
-                chunk = chunk + "\n"
-            elif e == "t":
-                chunk = chunk + "\t"
-            elif e == "r":
-                chunk = chunk + "\r"
-            elif e == "0":
-                chunk = chunk + "\0"
-            elif e == "\"":
-                chunk = chunk + "\""
-            elif e == "\\":
-                chunk = chunk + "\\"
+            if e == "n" or e == "t" or e == "r" or e == "0" or e == "\"" or e == "\\":
+                k = k + 2
             else:
                 die_parse("invalid escape sequence `\\" + e + "`", line, col)
-            k = k + 2
         else:
-            chunk = chunk + c
-            if len(chunk) >= 4096:
-                out = out + chunk
-                chunk = ""
             k = k + 1
     die_parse("unterminated string literal", line, col)
 
@@ -116,18 +130,21 @@ def lx_line(st: LexState, content: str, basecol: int):
                     lx_emit(st, "int", substr(content, j, k - j), line, col)
                     j = k
             elif lx_is_ident_start(c):
-                let mut w = ""
-                while j < n and lx_is_ident_char(content[j]):
-                    w = w + content[j]
-                    j = j + 1
+                let mut k = j
+                while k < n and lx_is_ident_char(content[k]):
+                    k = k + 1
+                let w = substr(content, j, k - j)
                 if lx_is_kw(w):
                     lx_emit(st, "kw", w, line, col)
                 else:
                     lx_emit(st, "id", w, line, col)
+                j = k
             elif c == "\"":
                 j = lx_string(st, content, j, line, col)
             else:
-                let two = substr(content, j, 2)
+                let mut two = ""
+                if c == "-" or c == "=" or c == "!" or c == "<" or c == ">":
+                    two = substr(content, j, 2)
                 if two == "->" or two == "==" or two == "!=" or two == "<=" or two == ">=":
                     lx_emit(st, "op", two, line, col)
                     j = j + 2
