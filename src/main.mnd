@@ -5,7 +5,7 @@ import checker
 import codegen
 from ast import Node, Token, Pair
 
-let VERSION: str = "1.19.0"
+let VERSION: str = "1.20.0"
 
 def dbg_pad(s: str, w: int) -> str:
     let mut out = s

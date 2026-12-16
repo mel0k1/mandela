@@ -9,7 +9,7 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.19%20lexer--dispatch-orange.svg)]()
+[![Stage](https://img.shields.io/badge/stage-v1.20%20ascii--fastpath-orange.svg)]()
 [![Tests](https://img.shields.io/badge/tests-281%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
@@ -265,7 +265,7 @@ distribution together with the release toolchain (see the roadmap).
 ./bin/mandela ast file.mnd              # AST dump as s-expressions (debug)
 ```
 
-## v1.19 features
+## v1.20 features
 
 - Modules and packages: `import`, `import ... as`, `from ... import ...`;
   a module is a `.mnd` file, a package is a directory with or without
@@ -451,6 +451,21 @@ distribution together with the release toolchain (see the roadmap).
   are replaced with an inline range test. Instrumented lx_line time
   fell from 235ms to 217ms, and check on a self-build fell from
   0.138s to 0.131s
+- Byte-level fast path for indexing and slicing ASCII strings (v1.20):
+  reading one character went through a char-count call on every access,
+  a coff walk computing the sequence length for every byte, and building
+  the one-byte result through the literal cache hash. When a string's
+  char count is known and equals its byte length, the string is pure
+  ASCII, the char index is the byte offset, and reading a character
+  becomes a direct lookup in a 256-slot table whose canonical instance
+  is created through mnd_str_new, so pointer comparisons survive. substr
+  goes direct and marks its slice ASCII, the char-offset walk clamps
+  out-of-range indexes exactly as before, and the char-count walk
+  inlines the range test for bytes below 0x80. The C emission phase,
+  which indexes large accumulated ASCII strings, got 4.8 times faster:
+  building the compiler from its own sources fell from 1.14s to 0.235s,
+  instrumented mnd_str_coff time in build mode fell from 1145ms to
+  0.1ms, and check fell from 0.135s to 0.129s
 - Floating point `f64` (IEEE 754): literals `2.5`, `1.5e-3`, panic-free
   arithmetic (`inf`/`nan`), shortest round-trip printing, math built-ins
   `abs sqrt floor ceil round pow`, explicit `f64()`/`int()` conversions
@@ -510,11 +525,12 @@ distribution together with the release toolchain (see the roadmap).
 | v1.18 | Interning token values in the lexer, pointer comparisons for long keywords |
 | v1.19 | Symbol-class dispatch for lx_line, jumps instead of char-by-char scanning |
 | v1.20 | Byte-level fast path for indexing and slicing ASCII strings in the runtime |
+| v1.21 | Counting chars when a concatenation result is created instead of lazily warming clen |
 
 ## Development
 
 ```bash
-make test        # 281 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, string and literal interning, find_from method, equality fast path, lexer dispatch, toolchain version, native-build parity and compiler self-build with fixed point
+make test        # 281 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, string and literal interning, find_from method, equality fast path, lexer dispatch, byte-level ASCII fast path, toolchain version, native-build parity and compiler self-build with fixed point
 ```
 
 Every positive test runs twice: on the interpreter and compiled — the output
