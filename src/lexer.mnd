@@ -8,7 +8,7 @@ let LX_KEYWORDS = ["def", "return", "if", "elif", "else", "while", "for", "in", 
 
 def lx_is_kw(w: str) -> bool:
     for k in LX_KEYWORDS:
-        if k == w:
+        if len(k) == len(w) and k == w:
             return true
     return false
 
