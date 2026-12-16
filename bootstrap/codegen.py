@@ -375,8 +375,9 @@ static MndValue mnd_call_value(MndValue f, const char *name, int64_t n,
 }
 
 static MndStr *mnd_str_new(const char *data, int64_t len) {
-    if (len <= 2) {
+    if (len <= 4) {
         static MndStr *litcache[1024];
+        static int litcount = 0;
         uint64_t h = 5381;
         for (int64_t i = 0; i < len; i++) h = h * 33 + (unsigned char)data[i];
         h = h * 33 + (uint64_t)len;
@@ -388,7 +389,7 @@ static MndStr *mnd_str_new(const char *data, int64_t len) {
             if (e->len == len && memcmp(e->data, data, (size_t)len) == 0) return e;
             slot = (slot + 1) % 1024;
         }
-        if (litcache[slot] == NULL) {
+        if (litcache[slot] == NULL && litcount < 768) {
             MndStr *s = mnd_alloc(sizeof(MndStr));
             s->len = len;
             s->data = mnd_alloc((size_t)len + 1);
@@ -402,6 +403,7 @@ static MndStr *mnd_str_new(const char *data, int64_t len) {
             s->hci = 0;
             s->hoff = 0;
             litcache[slot] = s;
+            litcount++;
             return s;
         }
     }
@@ -824,6 +826,7 @@ static int mnd_eq(MndValue a, MndValue b) {
     case MND_INT: return a.u.i == b.u.i;
     case MND_FLOAT: return a.u.f == b.u.f;
     case MND_STR:
+        if (a.u.s == b.u.s) return 1;
         return a.u.s->len == b.u.s->len &&
                memcmp(a.u.s->data, b.u.s->data, (size_t)a.u.s->len) == 0;
     case MND_LIST:
