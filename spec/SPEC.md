@@ -952,6 +952,18 @@ this iteration targets allocation and concatenation traffic instead: a
 self-build makes 3.54M string allocations (down from 3.89M) and 595K
 concatenations (down from 683K), and check drops from 0.295s to 0.276s.
 
+Since v1.14 the checker resolves function signatures through a lazily
+rebuilt dict. The map invalidates at every mutation of the signature
+list (declaration, import binding, module save and restore) and
+rebuilds on the next lookup, so finding a function costs one hash
+instead of a scan with a string comparison per entry; duplicate names
+still fail with E0428 before reaching the list. Scope lookups, keyword
+checks and builtin checks compare lengths before strings, and the
+parser tests the token kind before the empty-value sentinel. Self-build
+instrumentation shows 3.02M string comparisons (down from 3.85M) and
+3.41M string allocations (down from 3.54M); the minimum check time on a
+self-build drops from 0.276s to 0.263s.
+
 In v0.8 the C backend compiles the whole import graph: each module is lowered
 once, its top-level names are placed under a module prefix (`err.die_parse`
 becomes `mnd_fn_err__die_parse`), and module top-level statements run in an
