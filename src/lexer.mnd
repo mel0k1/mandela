@@ -8,13 +8,13 @@ let LX_KW_BY_LEN: dict[int, list[str]] = {2: ["if", "in", "as", "or"],
                                           6: ["return", "struct", "unsafe", "import"],
                                           8: ["continue"]}
 
-def lx_is_kw(w: str) -> bool:
+def lx_kw_canon(w: str) -> str:
     let n = len(w)
     if LX_KW_BY_LEN.has(n):
         for k in LX_KW_BY_LEN[n]:
             if k == w:
-                return true
-    return false
+                return k
+    return ""
 
 def lx_is_digit(c: str) -> bool:
     return c >= "0" and c <= "9"
@@ -121,8 +121,9 @@ def lx_line(st: LexState, content: str, basecol: int):
                     else:
                         break
                 let w = substr(content, j, k - j)
-                if lx_is_kw(w):
-                    lx_emit(st, "kw", w, line, col)
+                let kw = lx_kw_canon(w)
+                if kw != "":
+                    lx_emit(st, "kw", kw, line, col)
                 else:
                     lx_emit(st, "id", w, line, col)
                 j = k
