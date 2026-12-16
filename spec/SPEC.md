@@ -931,6 +931,14 @@ user-facing `arena` type keeps its own chunks and its explicit
 `arena_free()`. A self-build drops from 10.14M malloc calls to 0.48M
 and from 665 MiB to 599 MiB of peak RSS.
 
+Since v1.12 the same bump arena serves every VM allocation: lists,
+dicts, struct instances, fn pairs, buffers and AST nodes join the
+string objects from v1.11, and the separate string-arena entry point is
+gone; `mnd_alloc` itself is the arena. The only allocation that stays
+on real malloc is a user-facing arena chunk, because `arena_free()`
+releases it with `free()`. A self-build makes 612 malloc calls (475K in
+v1.11, 10.14M in v1.10) and peaks at 595 MiB of RSS.
+
 In v0.8 the C backend compiles the whole import graph: each module is lowered
 once, its top-level names are placed under a module prefix (`err.die_parse`
 becomes `mnd_fn_err__die_parse`), and module top-level statements run in an

@@ -9,7 +9,7 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.11%20string--arena-orange.svg)]()
+[![Stage](https://img.shields.io/badge/stage-v1.12%20one--arena-orange.svg)]()
 [![Tests](https://img.shields.io/badge/tests-281%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
@@ -265,7 +265,7 @@ distribution together with the release toolchain (see the roadmap).
 ./bin/mandela ast file.mnd              # AST dump as s-expressions (debug)
 ```
 
-## v1.11 features
+## v1.12 features
 
 - Modules and packages: `import`, `import ... as`, `from ... import ...`;
   a module is a `.mnd` file, a package is a directory with or without
@@ -367,6 +367,12 @@ distribution together with the release toolchain (see the roadmap).
   headers and buffers 16-byte aligned. Malloc calls dropped to 0.48M,
   peak RSS fell from 665 MiB to 599 MiB, and check on a self-build
   dropped from 0.38s to 0.31s
+- One arena for every VM object (v1.12): the bump allocator that served
+  strings since v1.11 now serves lists, dicts, struct instances, AST
+  nodes and fn values too. The only exception is the user-facing arena:
+  its chunks are released by arena_free() and stay on real malloc. A
+  compiler self-build makes 612 malloc calls, down from 475K in v1.11
+  and 10.14M in v1.10; peak RSS is 595 MiB, down from 665
 - Floating point `f64` (IEEE 754): literals `2.5`, `1.5e-3`, panic-free
   arithmetic (`inf`/`nan`), shortest round-trip printing, math built-ins
   `abs sqrt floor ceil round pow`, explicit `f64()`/`int()` conversions
@@ -418,11 +424,12 @@ distribution together with the release toolchain (see the roadmap).
 | v1.10 | Profiling and speeding up the compiler's serial phase (lexer, parser, checker, emission) |
 | v1.11 | String arena: remove millions of small mallocs in the VM |
 | v1.12 | One arena for the remaining VM objects (lists, dicts, AST nodes) |
+| v1.13 | Lexer on a char iterator: remove the remaining coff walks behind s[i] |
 
 ## Development
 
 ```bash
-make test        # 281 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, toolchain version, native-build parity and compiler self-build with fixed point
+make test        # 281 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, toolchain version, native-build parity and compiler self-build with fixed point
 ```
 
 Every positive test runs twice: on the interpreter and compiled — the output
