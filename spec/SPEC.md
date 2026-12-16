@@ -977,6 +977,18 @@ lookups so tail substrings never poison it. String comparisons drop
 from 3.02M to 2.59M and len calls from 1.56M to 0.667M on a self-build;
 check falls from 0.263s to 0.180s and build from 1.216s to 1.122s.
 
+Since v1.16 s.find_from(sub, start) searches for sub from the char
+offset start and returns the absolute char index of the first match or
+-1; a negative start is treated as zero, an empty sub yields start, and
+a start beyond the string yields -1. The search is byte-level inside
+the runtime, valid UTF-8 sequences self-synchronize so a match always
+lands on a char boundary, and the char index comes from counting lead
+bytes up to the hit. The lexer uses it to jump straight to the closing
+quote of a string literal while counting preceding backslashes for
+parity, and to jump between escapes while decoding; instrumented
+lx_string time falls from 152ms to 86ms and check on a self-build falls
+from 0.179s to 0.150s.
+
 In v0.8 the C backend compiles the whole import graph: each module is lowered
 once, its top-level names are placed under a module prefix (`err.die_parse`
 becomes `mnd_fn_err__die_parse`), and module top-level statements run in an

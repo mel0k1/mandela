@@ -9,7 +9,7 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.15%20intern--cache-orange.svg)]()
+[![Stage](https://img.shields.io/badge/stage-v1.16%20find--from-orange.svg)]()
 [![Tests](https://img.shields.io/badge/tests-281%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
@@ -265,7 +265,7 @@ distribution together with the release toolchain (see the roadmap).
 ./bin/mandela ast file.mnd              # AST dump as s-expressions (debug)
 ```
 
-## v1.15 features
+## v1.16 features
 
 - Modules and packages: `import`, `import ... as`, `from ... import ...`;
   a module is a `.mnd` file, a package is a directory with or without
@@ -405,6 +405,16 @@ distribution together with the release toolchain (see the roadmap).
   allocates memory again. String comparisons dropped from 3.02M to
   2.59M, len calls from 1.56M to 0.67M, check on a self-build fell from
   0.263s to 0.180s, and build from 1.216s to 1.122s
+- find_from and lexer jumps (v1.16): substring search only worked from
+  the start of a string, so jumping to the closing quote required
+  slicing the line remainder and escape decoding walked the text
+  character by character. The new s.find_from(sub, start) method
+  searches from a char offset and returns the absolute char index or
+  -1, with a negative offset treated as zero. A string literal now
+  jumps to its closing quote in one call, the backslash parity check
+  looks a couple of characters back, and escape decoding jumps from
+  escape to escape. Instrumented lx_string time fell from 152ms to
+  86ms, and check on a self-build fell from 0.179s to 0.150s
 - Floating point `f64` (IEEE 754): literals `2.5`, `1.5e-3`, panic-free
   arithmetic (`inf`/`nan`), shortest round-trip printing, math built-ins
   `abs sqrt floor ceil round pow`, explicit `f64()`/`int()` conversions
@@ -459,12 +469,13 @@ distribution together with the release toolchain (see the roadmap).
 | v1.13 | Bulk lexer tokenization: literals and identifiers cut with one substr instead of per-character concatenation |
 | v1.14 | Checker signature dict with lazy rebuild, length prefilters in name lookups, p_at reorder |
 | v1.15 | Runtime intern cache for short strings, keyword length buckets, inlined character classification |
-| v1.16 | Lexer: offset-aware find for quote jumps without string slices |
+| v1.16 | find_from with a char offset, lexer jumps to quotes and between escapes |
+| v1.17 | Intern cache up to four bytes, p_at dispatch by key length |
 
 ## Development
 
 ```bash
-make test        # 281 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, short string interning, toolchain version, native-build parity and compiler self-build with fixed point
+make test        # 281 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, short string interning, find_from method, toolchain version, native-build parity and compiler self-build with fixed point
 ```
 
 Every positive test runs twice: on the interpreter and compiled — the output
