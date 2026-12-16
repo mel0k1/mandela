@@ -412,7 +412,14 @@ static MndStr *mnd_str_new(const char *data, int64_t len) {
     s->data = mnd_alloc((size_t)len + 1);
     if (len > 0) memcpy(s->data, data, (size_t)len);
     s->data[len] = 0;
-    s->clen = -1;
+    /* Char count is computed eagerly at creation: for interned literals it
+     * runs once per distinct literal, and it lets ASCII-ness flow through
+     * concatenation without any later walk. */
+    int64_t cl = 0;
+    for (int64_t i2 = 0; i2 < len; i2++) {
+        if (((unsigned char)data[i2] & 0xC0) != 0x80) cl++;
+    }
+    s->clen = cl;
     s->hci = 0;
     s->hoff = 0;
     return s;
@@ -909,6 +916,10 @@ static MndValue mnd_add(MndValue l, MndValue r) {
         MndStr *s = mnd_str_alloc(l.u.s->len + r.u.s->len);
         if (l.u.s->len > 0) memcpy(s->data, l.u.s->data, (size_t)l.u.s->len);
         if (r.u.s->len > 0) memcpy(s->data + l.u.s->len, r.u.s->data, (size_t)r.u.s->len);
+        /* ASCII flows through concatenation: two ASCII inputs make the
+         * result ASCII with no walk at all. Non-ASCII results keep the
+         * lazy count, so huge accumulated strings never get rescanned. */
+        if (l.u.s->clen == l.u.s->len && r.u.s->clen == r.u.s->len) s->clen = s->len;
         return mnd_ptr_v(MND_STR, s);
     }
     if (l.tag == MND_PTR && r.tag == MND_INT) return mnd_ptr_off(l.u.pt, r.u.i);
@@ -1284,6 +1295,9 @@ static MndValue mnd_sm_upper(MndValue recv, int64_t n, const MndValue *args) {
     MndStr *s = recv.u.s;
     MndStr *r = mnd_str_alloc(s->len);
     for (int64_t i = 0; i < s->len; i++) r->data[i] = (char)toupper((unsigned char)s->data[i]);
+    /* The byte-wise transform keeps every non-ASCII byte unchanged, so the
+     * char count carries over exactly. */
+    if (s->clen >= 0) r->clen = s->clen;
     return mnd_ptr_v(MND_STR, r);
 }
 
@@ -1292,6 +1306,7 @@ static MndValue mnd_sm_lower(MndValue recv, int64_t n, const MndValue *args) {
     MndStr *s = recv.u.s;
     MndStr *r = mnd_str_alloc(s->len);
     for (int64_t i = 0; i < s->len; i++) r->data[i] = (char)tolower((unsigned char)s->data[i]);
+    if (s->clen >= 0) r->clen = s->clen;
     return mnd_ptr_v(MND_STR, r);
 }
 
@@ -1309,6 +1324,7 @@ static int64_t mnd_str_find(MndStr *s, MndStr *sub) {
     if (sub->len > s->len) return -1;
     for (int64_t i = 0; i + sub->len <= s->len; i++) {
         if (memcmp(s->data + i, sub->data, (size_t)sub->len) == 0) {
+            if (s->clen == s->len) return i;
             return mnd_str_clen(&(MndStr){i, s->data, -1, 0, 0});
         }
     }
@@ -1473,6 +1489,7 @@ static MndValue mnd_sm_repeat(MndValue recv, int64_t n, const MndValue *args) {
     if (k <= 0) return mnd_str_lit("", 0);
     MndStr *r = mnd_str_alloc(s->len * k);
     for (int64_t i = 0; i < k; i++) memcpy(r->data + i * s->len, s->data, (size_t)s->len);
+    if (s->clen == s->len) r->clen = r->len;
     return mnd_ptr_v(MND_STR, r);
 }
 

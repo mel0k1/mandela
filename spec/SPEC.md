@@ -1033,6 +1033,16 @@ sources falls from 1.14s to 0.235s, instrumented mnd_str_coff time in
 build mode falls from 1145ms to 0.1ms, and check on a self-build falls
 from 0.135s to 0.129s.
 
+Since v1.21 the char count is known when a string is created: mnd_str_new
+counts chars eagerly so an interned literal is scanned once for its whole
+life, ASCII-ness flows through concatenation, repeat and the byte-wise
+upper and lower (two ASCII inputs yield a result with clen ready and no
+walk), while non-ASCII results keep the lazy count so huge accumulated
+strings are never recounted on every concatenation. Instrumented
+mnd_str_clen time in build mode falls from 56ms to 6.6ms and building
+the compiler from its own sources falls from 0.236s to 0.198s; check
+stays flat.
+
 In v0.8 the C backend compiles the whole import graph: each module is lowered
 once, its top-level names are placed under a module prefix (`err.die_parse`
 becomes `mnd_fn_err__die_parse`), and module top-level statements run in an
