@@ -1,0 +1,5 @@
+print("ab\"cd\"ef")
+print("back\\slash")
+print("tab\there")
+print("end\\")
+print(len("a\0b"))

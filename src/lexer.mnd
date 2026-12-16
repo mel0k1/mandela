@@ -1,15 +1,19 @@
 from ast import Token, LexState, Indent
 from err import die_parse
 
-let LX_KEYWORDS = ["def", "return", "if", "elif", "else", "while", "for", "in", "let",
-                   "mut", "true", "false", "nil", "and", "or", "not", "break", "continue",
-                   "struct", "unsafe", "import", "from", "as",
-                   "match", "case", "enum"]
+let LX_KW_BY_LEN: dict[int, list[str]] = {2: ["if", "in", "as", "or"],
+                                          3: ["def", "for", "let", "mut", "nil", "and", "not"],
+                                          4: ["elif", "else", "true", "from", "case", "enum"],
+                                          5: ["while", "false", "break", "match"],
+                                          6: ["return", "struct", "unsafe", "import"],
+                                          8: ["continue"]}
 
 def lx_is_kw(w: str) -> bool:
-    for k in LX_KEYWORDS:
-        if len(k) == len(w) and k == w:
-            return true
+    let n = len(w)
+    if LX_KW_BY_LEN.has(n):
+        for k in LX_KW_BY_LEN[n]:
+            if k == w:
+                return true
     return false
 
 def lx_is_digit(c: str) -> bool:
@@ -24,13 +28,17 @@ def lx_is_ident_char(c: str) -> bool:
 def lx_strip_indent(s: str) -> Indent:
     let mut i = 0
     let mut width = 0
-    while i < len(s) and (s[i] == " " or s[i] == "\t"):
-        if s[i] == " ":
+    let n = len(s)
+    while i < n:
+        let c = s[i]
+        if c == " ":
             width = width + 1
-        else:
+        elif c == "\t":
             width = width + 4
+        else:
+            break
         i = i + 1
-    return Indent{rest: substr(s, i, len(s) - i), cut: i, width: width}
+    return Indent{rest: substr(s, i, n - i), cut: i, width: width}
 
 def lx_last_kind(st: LexState) -> str:
     if len(st.toks) == 0:
@@ -108,14 +116,36 @@ def lx_line(st: LexState, content: str, basecol: int):
             break
         else:
             let col = basecol + j + 1
-            if lx_is_digit(c):
+            if (c >= "a" and c <= "z") or (c >= "A" and c <= "Z") or c == "_":
                 let mut k = j
-                while k < n and lx_is_digit(content[k]):
-                    k = k + 1
+                while k < n:
+                    let d = content[k]
+                    if (d >= "a" and d <= "z") or (d >= "A" and d <= "Z") or d == "_" or (d >= "0" and d <= "9"):
+                        k = k + 1
+                    else:
+                        break
+                let w = substr(content, j, k - j)
+                if lx_is_kw(w):
+                    lx_emit(st, "kw", w, line, col)
+                else:
+                    lx_emit(st, "id", w, line, col)
+                j = k
+            elif c >= "0" and c <= "9":
+                let mut k = j
+                while k < n:
+                    let d = content[k]
+                    if d >= "0" and d <= "9":
+                        k = k + 1
+                    else:
+                        break
                 if k + 1 < n and content[k] == "." and lx_is_digit(content[k + 1]):
                     k = k + 1
-                    while k < n and lx_is_digit(content[k]):
-                        k = k + 1
+                    while k < n:
+                        let d2 = content[k]
+                        if d2 >= "0" and d2 <= "9":
+                            k = k + 1
+                        else:
+                            break
                     if k < n and (content[k] == "e" or content[k] == "E"):
                         let mut m2 = k + 1
                         if m2 < n and (content[m2] == "+" or content[m2] == "-"):
@@ -129,16 +159,6 @@ def lx_line(st: LexState, content: str, basecol: int):
                 else:
                     lx_emit(st, "int", substr(content, j, k - j), line, col)
                     j = k
-            elif lx_is_ident_start(c):
-                let mut k = j
-                while k < n and lx_is_ident_char(content[k]):
-                    k = k + 1
-                let w = substr(content, j, k - j)
-                if lx_is_kw(w):
-                    lx_emit(st, "kw", w, line, col)
-                else:
-                    lx_emit(st, "id", w, line, col)
-                j = k
             elif c == "\"":
                 j = lx_string(st, content, j, line, col)
             else:
