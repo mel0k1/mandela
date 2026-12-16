@@ -1009,6 +1009,16 @@ alike. Instrumented mnd_str_new calls fall from 2.93 million to 2.81
 million and its time from 76ms to 66ms; total check wall time stays
 flat.
 
+Since v1.19 the main lexer scan dispatches by symbol class in frequency
+order: brackets and punctuation are tested first, the second character
+of a potential two-character operator is read directly from the line
+and the substr slice is created only once the two-character operator is
+confirmed, a lone exclamation mark is separated and reaches the same
+unexpected character diagnostics, and the exponent tail of a float
+literal uses an inline digit range test instead of a helper call.
+Instrumented lx_line time falls from 235ms to 217ms and check on a
+self-build falls from 0.138s to 0.131s.
+
 In v0.8 the C backend compiles the whole import graph: each module is lowered
 once, its top-level names are placed under a module prefix (`err.die_parse`
 becomes `mnd_fn_err__die_parse`), and module top-level statements run in an
