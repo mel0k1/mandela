@@ -9,8 +9,8 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.26%20syslib-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-281%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v1.28%20python--free%20bootstrap-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-339%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -44,8 +44,11 @@ cd mandela
 ./hello
 ```
 
-No extra dependencies: the bootstrap engine ships with the repository. For
-`build` you additionally need any system compiler (`cc`, `gcc`, `clang`).
+For the first run python3 is enough (the reference interpreter ships with the
+repository). Since v1.28 `make bootstrap` and installation need no python at
+all: the C seed in `bootstrap/stage0.c` compiles the compiler itself, only a
+system `cc` is required. `run` and `build` go through the self-built compiler;
+pure interpretation stays available via `MANDALA_BOOTSTRAP=1`.
 
 ## Example
 
@@ -237,35 +240,46 @@ goes through the same checks as any other Mandela code:
                 ▼
         check passed?
                 │
-      ┌─────────┴──────────┐
-      ▼                    ▼
-┌────────────────┐   ┌────────────────────────┐
-│ bootstrap/     │   │ bootstrap/codegen.py   │
-│ mandela.py     │   │ AST → IR → cc -O2      │
-│ interpreter    │   │ native binary          │
-└────────────────┘   └────────────────────────┘
- run: instant start   build: machine code
- and debugging
+      ┌─────────┼──────────────┐
+      ▼         ▼              ▼
+┌────────────┐ ┌──────────────┐ ┌────────────────────┐
+│bootstrap/  │ │ src/         │ │ bootstrap/         │
+│mandela.py  │ │ codegen.mnd  │ │ stage0.c (C seed)  │
+│interpreter │ │ AST → C → cc │ │ compiles src itself│
+└────────────┘ └──────────────┘ └────────────────────┘
+ run with       build and run   building the compiler
+ MANDALA_       by default      without python (v1.28)
+ BOOTSTRAP=1
 ```
 
-`bootstrap/mandela.py` is the minimal interpreter host the compiler runs on
-until it builds itself. `mandela build src/main.mnd` checks and compiles the
-compiler into a native binary with its own backend; the host leaves the
-distribution together with the release toolchain (see the roadmap).
+The code generator is written in Mandela and lives inside the compiler
+itself (`src/codegen.mnd`): the compiler builds programs and itself into
+native code, and python takes no part in the build pipeline.
+`bootstrap/mandela.py` is the reference interpreter: every positive test
+runs through it a second time, and `make reference` checks its C against
+the seed's byte for byte. `bootstrap/stage0.c` (v1.28) is the C seed that
+closes the build: an interpreter for the very subset of Mandela the
+compiler is written in; it runs `src/main.mnd`, the compiler emits C, and
+`cc` builds the first native binary — `make bootstrap` works without
+python3. The compiler then rebuilds itself, and stage 2's C must match the
+seed's byte for byte (fixed point). A fresh clone goes through the same
+path via `bin/mandela`: without a binary, the wrapper builds one through
+the seed on first use.
 
 ## CLI
 
 ```bash
-./bin/mandela run file.mnd [args...]    # check and execute (interpreter)
-./bin/mandela build file.mnd [-o out]   # check and build a native binary
-./bin/mandela build file.mnd --emit c   # dump the intermediate representation
-./bin/mandela build file.mnd --emit asm # assembly listing
-./bin/mandela check file.mnd            # strict check only
+./bin/mandela run file.mnd [args...]    # build and execute; the cache makes repeats instant
+./bin/mandela build file.mnd [-o out]   # check and build a native binary (cached)
+./bin/mandela build file.mnd --emit c   # dump the C representation (cached)
+./bin/mandela build file.mnd --emit asm # assembly listing from the cached C
+./bin/mandela check file.mnd            # strict check; unchanged modules come from the cache
+./bin/mandela deps file.mnd             # build modules; --edges prints import edges
 ./bin/mandela lex file.mnd              # token dump (debug)
 ./bin/mandela ast file.mnd              # AST dump as s-expressions (debug)
 ```
 
-## v1.27 features
+## v1.28 features
 
 - Modules and packages: `import`, `import ... as`, `from ... import ...`;
   a module is a `.mnd` file, a package is a directory with or without
@@ -558,6 +572,20 @@ distribution together with the release toolchain (see the roadmap).
   over stdio with diagnostics carrying the code, message and position;
   a syntax error in a document never kills the server (the check runs
   in a child `check --json-errors` process)
+- Python-free bootstrap (v1.28): `bootstrap/stage0.c` is a C seed — an
+  interpreter for the subset of Mandela the compiler itself is written
+  in. `make bootstrap` builds the compiler without python3: the seed
+  compiles `src/` to C, `cc` builds the binary, and the compiler
+  rebuilds itself with the C required to match byte for byte (fixed
+  point). The emitted C is identical from the seed, the reference
+  python interpreter and the self-built compiler. The wrapper on a
+  fresh clone builds its binary through the seed on first use;
+  `make reference` checks the reference against the seed; installation
+  needs only `cc`. The seed covers the language core (modules, structs
+  with methods, enums and match, closures with the same capture
+  analysis, python-like ordered dict iteration, UTF-32 strings, i64
+  wrap-around, python-repr floats) plus the whole IO/system set;
+  threads and FFI stay out of it — they live in the native toolchain
 
 ## Roadmap
 
@@ -599,6 +627,7 @@ distribution together with the release toolchain (see the roadmap).
 | v1.25 | Threads over pthreads: spawn/join with deep copies, per-thread arenas, Mutex and Atomic |
 | v1.26 | System library: time, environment, processes with pipes, directory and file metadata, bytes for FFI |
 | v1.27 | Tooling: mandela fmt, mandela test with the assert module, a minimal LSP |
+| v1.28 | Python-free bootstrap: the stage0 C seed compiles the compiler to C itself, make bootstrap without python3, make reference cross-checks the seed, the wrapper self-builds on a fresh clone |
 
 ## Language roadmap
 
@@ -626,18 +655,31 @@ Tooling shipped in v1.27: `mandela fmt`, `mandela test` with the
 assert module, and a minimal LSP that keeps compiler diagnostics alive
 in the editor.
 
-The map closes at v1.28, and the next frontier after it is the
-toolchain itself: detach the bootstrap from Python completely, so
-`make bootstrap` works without python3. The path: a minimal stage0 in
-C that compiles the compiler from src on its own (C emission plus cc)
-or produces stage1 through the direct machine-code backend; Python
-stays in the repository only as the reference interpreter and the
-fallback engine.
+Tooling shipped in v1.27: `mandela fmt`, `mandela test` with the
+assert module, and a minimal LSP that keeps compiler diagnostics alive
+in the editor.
+
+The map is closed in v1.28: `bootstrap/stage0.c` is a C seed — an
+interpreter for the subset of Mandela the compiler itself is written
+in. It runs `src/main.mnd`, the compiler emits C, and `cc` builds the
+first native binary — `make bootstrap` works without python3, the
+compiler rebuilds itself, and stage 2's C matches the seed's byte for
+byte. `make reference` adds the agreement leg: the reference python
+interpreter must emit the same C. Python stays in the repository as the
+reference engine (the second run of every positive test, `run` under
+`MANDALA_BOOTSTRAP=1`), but no build or install step needs it.
+
+The next frontier is the v1.29 limitation cleanup: lists and dicts
+shared between threads (today the spawn boundary deep-copies them) and
+`ptr[T]` across the FFI boundary (today only int, f64, bool, str and
+bytes cross it). Beyond that — the idea of a stage0 written in Mandela
+itself: a seed compiled by the compiler's own compiler.
 
 ## Development
 
 ```bash
-make test        # 336 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, string and literal interning, find_from method, equality fast path, lexer dispatch, byte-level ASCII fast path, char count at creation, balanced escape decoding, FFI and extern declarations, threads over pthreads, system library and bytes, formatter, test runner and a minimal LSP, toolchain version, native-build parity and compiler self-build with fixed point
+make test        # 339 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, string and literal interning, find_from method, equality fast path, lexer dispatch, byte-level ASCII fast path, char count at creation, balanced escape decoding, FFI and extern declarations, threads over pthreads, system library and bytes, formatter, test runner and a minimal LSP, toolchain version, native-build parity, compiler self-build with fixed point and the python-free bootstrap (seed byte parity, reference agreement, wrapper self-build)
+make reference   # the reference python interpreter must emit the same C as the seed
 ```
 
 Every positive test runs twice: on the interpreter and compiled — the output
@@ -647,12 +689,17 @@ binary abort with the same message and exit code 101.
 Repository layout:
 
 ```text
-bin/mandela          CLI
-bootstrap/mandela.py bootstrap engine (interpreter + module loader)
-bootstrap/codegen.py code generation backend
+bin/mandela          CLI (default engine: the self-built mandela-bin)
+Makefile             bootstrap / reference / test / install / release / version
+install.sh           install to PREFIX, self-build at install time (cc only)
+bootstrap/stage0.c   C seed: interpreter for the compiler-source subset,
+                     builds the first mandela-bin without python (v1.28)
+bootstrap/mandela.py reference interpreter (second test engine, fallback)
+bootstrap/codegen.py reference code generator (build fallback without a binary)
 bootstrap/native.py  direct machine-code backend (x86-64/ARM64)
-src/*.mnd            the Mandela compiler (modules: err ast lexer parser checker main)
-spec/SPEC.md         language specification v1.3
+src/*.mnd            the Mandela compiler (modules: err ast lexer parser checker
+                     codegen cruntime main); the codegen lowers AST to C itself
+spec/SPEC.md         language specification (§22 - python-free bootstrap)
 examples/            example programs
 tests/               positive, negative, panic, module and native tests
 ```

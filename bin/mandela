@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Mandela v1.5 toolchain wrapper.
+# Mandela toolchain wrapper.
 # Default engine: the self-built compiler (mandela-bin) with the code
 # generator written in Mandela itself — build and run need no Python at all.
-# The Python bootstrap layer stays as the fallback engine and as the builder
-# that produces the first mandela-bin (MANDALA_BOOTSTRAP=1 forces it).
 # v1.4: run and build go through a build cache keyed by a hash of the source
 # files (entry + every imported module), the compiler binary and the system
 # toolchain; unchanged sources execute the cached binary directly.
@@ -20,6 +18,12 @@ set -euo pipefail
 # order, content hashes, marker keys); when every file still hashes to its
 # manifest value and every marker exists, a repeat check replays warnings
 # and skips the compiler entirely.
+# v1.28: python-free bootstrap. A missing mandela-bin is self-built with
+# nothing but cc: the C seed (bootstrap/stage0.c, a hand-written
+# interpreter for the compiler-source subset of Mandela) compiles the
+# compiler source to C and cc builds the binary. The Python layer
+# (bootstrap/mandela.py) is now only the reference engine — the fallback
+# below and the tests (MANDALA_BOOTSTRAP=1 forces it).
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 ROOT="$(cd "$(dirname "$SELF")/.." && pwd)"
@@ -29,9 +33,25 @@ MANDALA_SELF=""
 HOST="$ROOT/bootstrap/mandela.py"
 CODEGEN="$ROOT/bootstrap/codegen.py"
 NATIVE="$ROOT/bootstrap/native.py"
+STAGE0_SRC="$ROOT/bootstrap/stage0.c"
 ENTRY="$ROOT/src/main.mnd"
 CC_BIN="${CC:-cc}"
 LINKARGS=""
+
+# builds build/mandela-bin from source through the C seed; python-free
+selfbuild_bin() {
+    command -v "$CC_BIN" >/dev/null 2>&1 || return 1
+    [ -f "$STAGE0_SRC" ] || return 1
+    local tmpd
+    tmpd="$(mktemp -d "${TMPDIR:-/tmp}/.mandela_selfbuild.XXXXXX")" || return 1
+    mkdir -p "$ROOT/build" || { rm -rf "$tmpd"; return 1; }
+    "$CC_BIN" -O2 -o "$tmpd/stage0" "$STAGE0_SRC" -lm 1>&2 || { rm -rf "$tmpd"; return 1; }
+    "$tmpd/stage0" "$ENTRY" -- build "$ENTRY" > "$tmpd/mandela.c" || { rm -rf "$tmpd"; return 1; }
+    "$CC_BIN" -O2 -o "$ROOT/build/mandela-bin.new" "$tmpd/mandela.c" -lm 1>&2 || { rm -rf "$tmpd"; return 1; }
+    mv "$ROOT/build/mandela-bin.new" "$ROOT/build/mandela-bin"
+    rm -rf "$tmpd"
+    return 0
+}
 
 native_bin() {
     if [ -n "${MANDALA_BIN:-}" ] && [ -x "$MANDALA_BIN" ]; then
@@ -47,7 +67,10 @@ native_bin() {
             return 0
         fi
     done
-    return 1
+    # v1.28: a fresh checkout builds its own compiler with cc only
+    selfbuild_bin || return 1
+    [ -x "$ROOT/build/mandela-bin" ] || return 1
+    printf '%s\n' "$ROOT/build/mandela-bin"
 }
 
 usage() {
@@ -504,7 +527,7 @@ case "$cmd" in
         if nb="$(native_bin)"; then
             exec "$nb" version
         fi
-        echo "Mandela v1.4 (bootstrap hosting; run 'make bootstrap' to self-build the compiler)"
+        echo "Mandela (no compiler binary; needs cc or python3 to self-build)"
         exit 0
         ;;
     check|lex|ast)
