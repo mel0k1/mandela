@@ -9,7 +9,9 @@ import copy
 import ctypes
 import math
 import os
+import subprocess
 import sys
+import time
 import threading
 
 
@@ -173,6 +175,178 @@ class PyThread:
 
     def __deepcopy__(self, memo):
         return self
+
+
+class PyBytes:
+    __slots__ = ("buf",)
+
+    def __init__(self, buf):
+        self.buf = buf
+
+    def __eq__(self, other):
+        return isinstance(other, PyBytes) and self.buf == other.buf
+
+    def __hash__(self):
+        return hash(bytes(self.buf))
+
+    def __deepcopy__(self, memo):
+        return PyBytes(bytearray(self.buf))
+
+
+def _bytes_arg(v, who):
+    if not isinstance(v, PyBytes):
+        raise Panic("%s expects bytes" % who)
+    return v
+
+
+def bi_now_millis(args, ip):
+    return int(time.time() * 1000)
+
+
+def bi_mono_millis(args, ip):
+    return int(time.monotonic() * 1000)
+
+
+def bi_env_get(args, ip):
+    v = one_arg(args, "env_get()")
+    if not isinstance(v, str):
+        raise Panic("env_get expects a str")
+    return os.getenv(v, "")
+
+
+def bi_env_set(args, ip):
+    if len(args) != 2 or not isinstance(args[0], str) \
+            or not isinstance(args[1], str):
+        raise Panic("env_set expects two strings")
+    os.environ[args[0]] = args[1]
+    return None
+
+
+def _argv_list(v, who):
+    if not isinstance(v, list) or not v or \
+            not all(isinstance(x, str) for x in v):
+        raise Panic(who)
+    return v
+
+
+def bi_exec(args, ip):
+    return subprocess.run(_argv_list(one_arg(args, "exec()"),
+                                     "exec expects a non-empty list of strings"),
+                          check=False).returncode
+
+
+def bi_exec_capture(args, ip):
+    argv = _argv_list(one_arg(args, "exec_capture()"),
+                      "exec_capture expects a non-empty list of strings")
+    raw = subprocess.run(argv, check=False,
+                         stdout=subprocess.PIPE).stdout
+    # the C runtime turns the captured bytes into a str up to the first NUL
+    return raw.split(b"\x00")[0].decode("utf-8", "replace")
+
+
+def bi_list_dir(args, ip):
+    v = one_arg(args, "list_dir()")
+    if not isinstance(v, str):
+        raise Panic("list_dir expects a str")
+    try:
+        names = os.listdir(v)
+    except OSError:
+        raise Panic("list_dir: cannot open directory `%s`" % v)
+    return sorted(names)
+
+
+def bi_file_size(args, ip):
+    v = one_arg(args, "file_size()")
+    if not isinstance(v, str):
+        raise Panic("file_size expects a str")
+    try:
+        return os.stat(v).st_size
+    except OSError:
+        return -1
+
+
+def bi_rename_file(args, ip):
+    if len(args) != 2 or not isinstance(args[0], str) \
+            or not isinstance(args[1], str):
+        raise Panic("rename_file expects two str paths")
+    try:
+        os.rename(args[0], args[1])
+        return True
+    except OSError:
+        return False
+
+
+def bi_remove_file(args, ip):
+    v = one_arg(args, "remove_file()")
+    if not isinstance(v, str):
+        raise Panic("remove_file expects a str path")
+    # remove() on the C side drops files and empty directories alike
+    try:
+        os.remove(v)
+        return True
+    except OSError:
+        pass
+    try:
+        os.rmdir(v)
+        return True
+    except OSError:
+        return False
+
+
+def bi_bytes_new(args, ip):
+    if len(args) != 2 or not is_int(args[0]) or not is_int(args[1]):
+        raise Panic("bytes_new() expects two ints")
+    n, fill = args
+    if n < 0:
+        raise Panic("bytes length must not be negative")
+    if fill < 0 or fill > 255:
+        raise Panic("byte value must be in 0..255")
+    return PyBytes(bytearray([fill]) * n)
+
+
+def bi_bytes_len(args, ip):
+    return len(_bytes_arg(one_arg(args, "bytes_len()"), "bytes_len").buf)
+
+
+def bi_bytes_get(args, ip):
+    if len(args) != 2:
+        raise Panic("bytes_get() expects two arguments")
+    b = _bytes_arg(args[0], "bytes_get")
+    if not is_int(args[1]):
+        raise Panic("bytes_get() expects an int index")
+    i = args[1]
+    if i < 0 or i >= len(b.buf):
+        raise Panic("index out of bounds: the len is %d but the index is %d"
+                    % (len(b.buf), i))
+    return b.buf[i]
+
+
+def bi_bytes_set(args, ip):
+    if len(args) != 3:
+        raise Panic("bytes_set() expects three arguments")
+    b = _bytes_arg(args[0], "bytes_set")
+    if not is_int(args[1]) or not is_int(args[2]):
+        raise Panic("bytes_set() expects int index and value")
+    i, val = args[1], args[2]
+    if i < 0 or i >= len(b.buf):
+        raise Panic("index out of bounds: the len is %d but the index is %d"
+                    % (len(b.buf), i))
+    if val < 0 or val > 255:
+        raise Panic("byte value must be in 0..255")
+    b.buf[i] = val
+    return None
+
+
+def bi_str_to_bytes(args, ip):
+    v = one_arg(args, "str_to_bytes()")
+    if not isinstance(v, str):
+        raise Panic("str_to_bytes expects a str")
+    return PyBytes(bytearray(v.encode("utf-8")))
+
+
+def bi_bytes_to_str(args, ip):
+    b = _bytes_arg(one_arg(args, "bytes_to_str()"), "bytes_to_str")
+    return b.buf.decode("utf-8", "replace")
 
 
 def _spawn_arg(a):
@@ -1424,6 +1598,8 @@ def format_value(v, nested=False):
         return v
     if isinstance(v, list):
         return "[" + ", ".join(format_value(x, True) for x in v) + "]"
+    if isinstance(v, PyBytes):
+        return "bytes[" + ", ".join(str(x) for x in v.buf) + "]"
     if isinstance(v, tuple) and len(v) == 3 and isinstance(v[1], list):
         return "<fn>"
     if isinstance(v, MStruct) and getattr(v.sd, "is_enum", False):
@@ -2066,6 +2242,14 @@ BUILTINS = {
     "mutex_unlock": bi_mutex_unlock,
     "atomic_new": bi_atomic_new, "atomic_add": bi_atomic_add,
     "atomic_get": bi_atomic_get, "atomic_set": bi_atomic_set,
+    "now_millis": bi_now_millis, "mono_millis": bi_mono_millis,
+    "env_get": bi_env_get, "env_set": bi_env_set,
+    "exec": bi_exec, "exec_capture": bi_exec_capture,
+    "list_dir": bi_list_dir, "file_size": bi_file_size,
+    "rename_file": bi_rename_file, "remove_file": bi_remove_file,
+    "bytes_new": bi_bytes_new, "bytes_len": bi_bytes_len,
+    "bytes_get": bi_bytes_get, "bytes_set": bi_bytes_set,
+    "str_to_bytes": bi_str_to_bytes, "bytes_to_str": bi_bytes_to_str,
 }
 
 
@@ -2573,6 +2757,7 @@ class Interp:
             self._ext_lib = ctypes.CDLL(None)
         fn = getattr(self._ext_lib, name)
         cargs = []
+        bytes_args = []
         for i, t in enumerate(pts):
             v = args[i]
             if t == "str":
@@ -2580,6 +2765,15 @@ class Interp:
                     raise Panic("FFI: argument %d of `%s` must be str"
                                 % (i + 1, name))
                 cargs.append(v.encode("utf-8"))
+            elif t == "bytes":
+                if not isinstance(v, PyBytes):
+                    raise Panic("FFI: argument %d of `%s` must be bytes"
+                                % (i + 1, name))
+                # a writable char* buffer: the C side may fill it, so the
+                # content is copied back into the caller's bytes afterwards
+                cb = ctypes.create_string_buffer(bytes(v.buf))
+                cargs.append(cb)
+                bytes_args.append((v, cb))
             elif t == "f64":
                 cargs.append(ctypes.c_double(v))
             elif t == "bool":
@@ -2599,6 +2793,8 @@ class Interp:
         else:
             fn.restype = ctypes.c_longlong
         r = fn(*cargs)
+        for v, cb in bytes_args:
+            v.buf[:] = cb.raw[:len(v.buf)]
         # C-side stdio is buffered independently of Python's sys.stdout; a
         # libc function that writes (puts, printf) would otherwise interleave
         # out of order with the interpreter's own print output.

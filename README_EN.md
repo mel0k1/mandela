@@ -9,7 +9,7 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.23%20literal--slots-orange.svg)]()
+[![Stage](https://img.shields.io/badge/stage-v1.26%20syslib-orange.svg)]()
 [![Tests](https://img.shields.io/badge/tests-281%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>

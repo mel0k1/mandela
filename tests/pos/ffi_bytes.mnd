@@ -1,0 +1,8 @@
+extern def getcwd(buf: bytes, size: int) -> str
+extern def strlen(s: bytes) -> int
+let buf = bytes_new(256, 0)
+let cwd = getcwd(buf, 256)
+print(cwd != "")
+print(bytes_get(buf, 0) == 47)
+print(strlen(buf) == bytes_len(str_to_bytes(cwd)))
+print(bytes_get(buf, 0) == bytes_get(str_to_bytes(cwd), 0))

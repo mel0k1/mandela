@@ -966,6 +966,14 @@ let cg_builtins: dict[str, str] = {
     "mutex_unlock": "mnd_bi_mutex_unlock",
     "atomic_new": "mnd_bi_atomic_new", "atomic_add": "mnd_bi_atomic_add",
     "atomic_get": "mnd_bi_atomic_get", "atomic_set": "mnd_bi_atomic_set",
+    "now_millis": "mnd_bi_now_millis", "mono_millis": "mnd_bi_mono_millis",
+    "env_get": "mnd_bi_env_get", "env_set": "mnd_bi_env_set",
+    "exec": "mnd_bi_exec", "exec_capture": "mnd_bi_exec_capture",
+    "list_dir": "mnd_bi_list_dir", "file_size": "mnd_bi_file_size",
+    "rename_file": "mnd_bi_rename_file", "remove_file": "mnd_bi_remove_file",
+    "bytes_new": "mnd_bi_bytes_new", "bytes_len": "mnd_bi_bytes_len",
+    "bytes_get": "mnd_bi_bytes_get", "bytes_set": "mnd_bi_bytes_set",
+    "str_to_bytes": "mnd_bi_str_to_bytes", "bytes_to_str": "mnd_bi_bytes_to_str",
     "split": "mnd_bi_split", "substr": "mnd_bi_substr",
     "read_file": "mnd_bi_read_file", "write_file": "mnd_bi_write_file",
     "file_exists": "mnd_bi_file_exists",
@@ -1262,6 +1270,8 @@ def cg_c_ffi_arg(t: str, v: str) -> str:
         return v + ".u.f"
     if t == "bool":
         return v + ".u.b"
+    if t == "bytes":
+        return "((char *)" + v + ".u.by->data)"
     return v + ".u.s->data"
 
 def cg_c_ffi_retv(t: str, v: str) -> str:

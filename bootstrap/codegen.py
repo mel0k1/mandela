@@ -205,6 +205,10 @@ RUNTIME_C = r'''/* ---- Mandela runtime (v0.5) ---------------------------------
 #include <math.h>
 #include <sys/stat.h>
 #include <pthread.h>
+#include <time.h>
+#include <unistd.h>
+#include <sys/wait.h>
+#include <dirent.h>
 
 typedef struct MndStr MndStr;
 typedef struct MndList MndList;
@@ -217,12 +221,13 @@ typedef struct MndPtr MndPtr;
 typedef struct MndMutex MndMutex;
 typedef struct MndAtomic MndAtomic;
 typedef struct MndThreadRec MndThreadRec;
+typedef struct MndBytes MndBytes;
 
 typedef MndValue (*MndCfn)(void *env, int64_t n, const MndValue *args);
 
 typedef struct { MndCfn fn; void *env; int64_t nparams; } MndFnPair;
 
-typedef enum { MND_NIL = 0, MND_INT, MND_FLOAT, MND_BOOL, MND_STR, MND_LIST, MND_STRUCT, MND_DICT, MND_PTR, MND_ARENA, MND_FN, MND_MUTEX, MND_ATOMIC, MND_THREAD } MndTag;
+typedef enum { MND_NIL = 0, MND_INT, MND_FLOAT, MND_BOOL, MND_STR, MND_LIST, MND_STRUCT, MND_DICT, MND_PTR, MND_ARENA, MND_FN, MND_MUTEX, MND_ATOMIC, MND_THREAD, MND_BYTES } MndTag;
 
 struct MndValue {
     MndTag tag;
@@ -240,6 +245,7 @@ struct MndValue {
         MndMutex *mx;
         MndAtomic *at;
         MndThreadRec *th;
+        MndBytes *by;
     } u;
 };
 
@@ -257,6 +263,7 @@ struct MndArena {
 };
 
 struct MndPtr { MndValue *slots; int64_t len; int64_t off; MndArena *owner; };
+struct MndBytes { int64_t len; unsigned char *data; };
 
 static MndValue mnd_ptr_off(MndPtr *p, int64_t d);
 static void mnd_ptr_check(MndPtr *p);
@@ -364,6 +371,7 @@ static const char *mnd_type_name(MndValue v) {
     case MND_MUTEX: return "Mutex";
     case MND_ATOMIC: return "Atomic";
     case MND_THREAD: return "thread";
+    case MND_BYTES: return "bytes";
     case MND_STRUCT: return v.u.st->def->name;
     }
     return "?";
@@ -379,6 +387,7 @@ static MndValue mnd_arena_v(MndArena *a) { MndValue v; v.tag = MND_ARENA; v.u.ar
 static MndValue mnd_mutex_val(MndMutex *m) { MndValue v; v.tag = MND_MUTEX; v.u.mx = m; return v; }
 static MndValue mnd_atomic_val(MndAtomic *a) { MndValue v; v.tag = MND_ATOMIC; v.u.at = a; return v; }
 static MndValue mnd_thread_val(MndThreadRec *t) { MndValue v; v.tag = MND_THREAD; v.u.th = t; return v; }
+static MndValue mnd_bytes_val(MndBytes *b) { MndValue v; v.tag = MND_BYTES; v.u.by = b; return v; }
 
 static MndValue mnd_fn_val(MndCfn fn, void *env, int64_t nparams) {
     MndFnPair *fp = mnd_alloc(sizeof(MndFnPair));
@@ -740,6 +749,17 @@ static void mnd_format_into(MndBuf *b, MndValue v, int nested) {
     case MND_THREAD:
         mnd_buf_cstr(b, "<thread>");
         break;
+    case MND_BYTES: {
+        char tmp[32];
+        mnd_buf_cstr(b, "bytes[");
+        for (int64_t i = 0; i < v.u.by->len; i++) {
+            if (i > 0) mnd_buf_cstr(b, ", ");
+            snprintf(tmp, sizeof(tmp), "%d", (int)v.u.by->data[i]);
+            mnd_buf_cstr(b, tmp);
+        }
+        mnd_buf_cstr(b, "]");
+        break;
+    }
     }
 }
 
@@ -768,6 +788,14 @@ static uint64_t mnd_hash(MndValue v) {
         uint64_t h = 1469598103934665603ULL;
         for (int64_t i = 0; i < v.u.s->len; i++) {
             h ^= (unsigned char)v.u.s->data[i];
+            h *= 1099511628211ULL;
+        }
+        return h;
+    }
+    case MND_BYTES: {
+        uint64_t h = 1469598103934665603ULL;
+        for (int64_t i = 0; i < v.u.by->len; i++) {
+            h ^= v.u.by->data[i];
             h *= 1099511628211ULL;
         }
         return h;
@@ -962,6 +990,10 @@ static int mnd_eq(MndValue a, MndValue b) {
         return a.u.at == b.u.at;
     case MND_THREAD:
         return a.u.th == b.u.th;
+    case MND_BYTES:
+        if (a.u.by == b.u.by) return 1;
+        return a.u.by->len == b.u.by->len &&
+               memcmp(a.u.by->data, b.u.by->data, (size_t)a.u.by->len) == 0;
     }
     return 0;
 }
@@ -1819,6 +1851,218 @@ static MndValue mnd_bi_eprint(MndValue v) {
     return mnd_nil_v();
 }
 
+/* ---- system library (v1.26) ---------------------------------------- */
+
+static char **mnd_argv_c(MndValue argv, const char *who) {
+    if (argv.tag != MND_LIST || argv.u.l->len < 1)
+        mnd_panic(who);
+    char **av = (char **)mnd_alloc(sizeof(char *) * (size_t)(argv.u.l->len + 1));
+    for (int64_t i = 0; i < argv.u.l->len; i++) {
+        if (argv.u.l->items[i].tag != MND_STR)
+            mnd_panic(who);
+        av[i] = argv.u.l->items[i].u.s->data;
+    }
+    av[argv.u.l->len] = NULL;
+    return av;
+}
+
+static MndValue mnd_bi_now_millis(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return mnd_int_v((int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+}
+
+static MndValue mnd_bi_mono_millis(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return mnd_int_v((int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+}
+
+static MndValue mnd_bi_env_get(MndValue name) {
+    if (name.tag != MND_STR)
+        mnd_panic("env_get expects a str");
+    const char *v = getenv(name.u.s->data);
+    return mnd_str_from_c(v == NULL ? "" : v);
+}
+
+static MndValue mnd_bi_env_set(MndValue name, MndValue value) {
+    if (name.tag != MND_STR)
+        mnd_panic("env_set expects a str name");
+    if (value.tag != MND_STR)
+        mnd_panic("env_set expects a str value");
+    setenv(name.u.s->data, value.u.s->data, 1);
+    return mnd_nil_v();
+}
+
+static MndValue mnd_bi_exec(MndValue argv) {
+    char **av = mnd_argv_c(argv, "exec expects a non-empty list of strings");
+    pid_t pid = fork();
+    if (pid < 0)
+        mnd_panic("exec: fork failed");
+    if (pid == 0) {
+        execvp(av[0], av);
+        _exit(127);
+    }
+    int st = 0;
+    waitpid(pid, &st, 0);
+    return mnd_int_v(WIFEXITED(st) ? WEXITSTATUS(st) : -1);
+}
+
+static MndValue mnd_bi_exec_capture(MndValue argv) {
+    char **av = mnd_argv_c(argv, "exec_capture expects a non-empty list of strings");
+    int fds[2];
+    if (pipe(fds) != 0)
+        mnd_panic("exec_capture: pipe failed");
+    pid_t pid = fork();
+    if (pid < 0)
+        mnd_panic("exec_capture: fork failed");
+    if (pid == 0) {
+        close(fds[0]);
+        dup2(fds[1], 1);
+        close(fds[1]);
+        execvp(av[0], av);
+        _exit(127);
+    }
+    close(fds[1]);
+    MndBuf buf = {NULL, 0, 0};
+    char chunk[4096];
+    ssize_t r;
+    while ((r = read(fds[0], chunk, sizeof(chunk))) > 0) {
+        mnd_buf_need(&buf, r);
+        memcpy(buf.data + buf.len, chunk, (size_t)r);
+        buf.len += r;
+    }
+    close(fds[0]);
+    int st = 0;
+    waitpid(pid, &st, 0);
+    (void)st;
+    mnd_buf_need(&buf, 1);
+    buf.data[buf.len] = 0;
+    return mnd_ptr_v(MND_STR, mnd_str_new(buf.data, buf.len));
+}
+
+static int mnd_entry_cmp(const void *a, const void *b) {
+    MndStr *x = *(MndStr *const *)a;
+    MndStr *y = *(MndStr *const *)b;
+    if (x->len == y->len && memcmp(x->data, y->data, (size_t)x->len) == 0)
+        return 0;
+    return mnd_str_cmp(x, y) ? -1 : 1;
+}
+
+static MndValue mnd_bi_list_dir(MndValue path) {
+    if (path.tag != MND_STR)
+        mnd_panic("list_dir expects a str");
+    DIR *d = opendir(path.u.s->data);
+    if (d == NULL) {
+        char msg[320];
+        snprintf(msg, sizeof(msg), "list_dir: cannot open directory `%s`",
+                 path.u.s->data);
+        mnd_panic(msg);
+    }
+    int64_t cap = 16;
+    int64_t n = 0;
+    MndStr **names = (MndStr **)malloc(sizeof(MndStr *) * (size_t)cap);
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        int64_t l = (int64_t)strlen(de->d_name);
+        if (l == 1 && de->d_name[0] == '.') continue;
+        if (l == 2 && de->d_name[0] == '.' && de->d_name[1] == '.') continue;
+        if (n == cap) {
+            cap *= 2;
+            names = (MndStr **)realloc(names, sizeof(MndStr *) * (size_t)cap);
+        }
+        names[n] = mnd_str_new(de->d_name, l);
+        n++;
+    }
+    closedir(d);
+    qsort(names, (size_t)n, sizeof(MndStr *), mnd_entry_cmp);
+    MndValue *items = n > 0 ? (MndValue *)mnd_alloc(sizeof(MndValue) * (size_t)n) : NULL;
+    for (int64_t i = 0; i < n; i++) items[i] = mnd_ptr_v(MND_STR, names[i]);
+    free(names);
+    return mnd_list_lit(n, items);
+}
+
+static MndValue mnd_bi_file_size(MndValue path) {
+    if (path.tag != MND_STR)
+        mnd_panic("file_size expects a str");
+    struct stat st;
+    if (stat(path.u.s->data, &st) != 0)
+        return mnd_int_v(-1);
+    return mnd_int_v((int64_t)st.st_size);
+}
+
+static MndValue mnd_bi_rename_file(MndValue a, MndValue b) {
+    if (a.tag != MND_STR || b.tag != MND_STR)
+        mnd_panic("rename_file expects two str paths");
+    return mnd_bool_v(rename(a.u.s->data, b.u.s->data) == 0);
+}
+
+static MndValue mnd_bi_remove_file(MndValue p) {
+    if (p.tag != MND_STR)
+        mnd_panic("remove_file expects a str path");
+    return mnd_bool_v(remove(p.u.s->data) == 0);
+}
+
+static MndValue mnd_bi_bytes_new(MndValue n, MndValue fill) {
+    int64_t k = mnd_len_arg(n, "bytes_new()");
+    if (k < 0)
+        mnd_panic("bytes length must not be negative");
+    int64_t f = mnd_as_i64(fill);
+    if (f < 0 || f > 255)
+        mnd_panic("byte value must be in 0..255");
+    MndBytes *b = (MndBytes *)mnd_alloc(sizeof(MndBytes));
+    b->len = k;
+    b->data = k > 0 ? (unsigned char *)mnd_alloc((size_t)k) : NULL;
+    if (k > 0)
+        memset(b->data, (int)f, (size_t)k);
+    return mnd_bytes_val(b);
+}
+
+static MndValue mnd_bi_bytes_len(MndValue b) {
+    if (b.tag != MND_BYTES)
+        mnd_panic("bytes_len expects bytes");
+    return mnd_int_v(b.u.by->len);
+}
+
+static MndValue mnd_bi_bytes_get(MndValue b, MndValue i) {
+    if (b.tag != MND_BYTES)
+        mnd_panic("bytes_get expects bytes");
+    int64_t k = mnd_as_i64(i);
+    if (k < 0 || k >= b.u.by->len)
+        mnd_panic_index(b.u.by->len, k);
+    return mnd_int_v((int64_t)b.u.by->data[k]);
+}
+
+static MndValue mnd_bi_bytes_set(MndValue b, MndValue i, MndValue val) {
+    if (b.tag != MND_BYTES)
+        mnd_panic("bytes_set expects bytes");
+    int64_t k = mnd_as_i64(i);
+    if (k < 0 || k >= b.u.by->len)
+        mnd_panic_index(b.u.by->len, k);
+    int64_t f = mnd_as_i64(val);
+    if (f < 0 || f > 255)
+        mnd_panic("byte value must be in 0..255");
+    b.u.by->data[k] = (unsigned char)f;
+    return mnd_nil_v();
+}
+
+static MndValue mnd_bi_str_to_bytes(MndValue s) {
+    if (s.tag != MND_STR)
+        mnd_panic("str_to_bytes expects a str");
+    MndBytes *b = (MndBytes *)mnd_alloc(sizeof(MndBytes));
+    b->len = s.u.s->len;
+    b->data = s.u.s->len > 0 ? (unsigned char *)mnd_alloc((size_t)s.u.s->len) : NULL;
+    if (s.u.s->len > 0)
+        memcpy(b->data, s.u.s->data, (size_t)s.u.s->len);
+    return mnd_bytes_val(b);
+}
+
+static MndValue mnd_bi_bytes_to_str(MndValue b) {
+    if (b.tag != MND_BYTES)
+        mnd_panic("bytes_to_str expects bytes");
+    return mnd_ptr_v(MND_STR, mnd_str_new((const char *)b.u.by->data, b.u.by->len));
+}
+
 /* ---- threads (v1.25) ---------------------------------------------- */
 
 typedef struct MndMutex { pthread_mutex_t mx; } MndMutex;
@@ -1910,6 +2154,16 @@ static MndValue mnd_deep_copy(MndValue v) {
         for (int64_t i = 0; i < v.u.pt->len; i++)
             p->slots[i] = mnd_deep_copy(v.u.pt->slots[v.u.pt->off + i]);
         return mnd_ptr_val(p);
+    }
+    case MND_BYTES: {
+        MndBytes *nb = (MndBytes *)mnd_alloc(sizeof(MndBytes));
+        nb->len = v.u.by->len;
+        nb->data = v.u.by->len > 0
+            ? (unsigned char *)mnd_alloc((size_t)v.u.by->len)
+            : NULL;
+        if (v.u.by->len > 0)
+            memcpy(nb->data, v.u.by->data, (size_t)v.u.by->len);
+        return mnd_bytes_val(nb);
     }
     case MND_ARENA:
         mnd_panic("an arena value cannot cross a spawn boundary");
@@ -2907,6 +3161,8 @@ class CodeGen:
             return v + ".u.f"
         if t == "bool":
             return v + ".u.b"
+        if t == "bytes":
+            return "((char *)" + v + ".u.by->data)"
         return v + ".u.s->data"
 
     def c_ffi_retv(self, t, v):
@@ -3014,6 +3270,14 @@ class CodeGen:
             "mutex_unlock": "mnd_bi_mutex_unlock",
             "atomic_new": "mnd_bi_atomic_new", "atomic_add": "mnd_bi_atomic_add",
             "atomic_get": "mnd_bi_atomic_get", "atomic_set": "mnd_bi_atomic_set",
+            "now_millis": "mnd_bi_now_millis", "mono_millis": "mnd_bi_mono_millis",
+            "env_get": "mnd_bi_env_get", "env_set": "mnd_bi_env_set",
+            "exec": "mnd_bi_exec", "exec_capture": "mnd_bi_exec_capture",
+            "list_dir": "mnd_bi_list_dir", "file_size": "mnd_bi_file_size",
+            "rename_file": "mnd_bi_rename_file", "remove_file": "mnd_bi_remove_file",
+            "bytes_new": "mnd_bi_bytes_new", "bytes_len": "mnd_bi_bytes_len",
+            "bytes_get": "mnd_bi_bytes_get", "bytes_set": "mnd_bi_bytes_set",
+            "str_to_bytes": "mnd_bi_str_to_bytes", "bytes_to_str": "mnd_bi_bytes_to_str",
             "abs": "mnd_bi_abs", "sqrt": "mnd_bi_sqrt", "floor": "mnd_bi_floor",
             "ceil": "mnd_bi_ceil", "round": "mnd_bi_round", "pow": "mnd_bi_pow",
         }

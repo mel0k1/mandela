@@ -34,13 +34,21 @@ let CK_BUILTINS = ["print", "eprint", "len", "str", "int", "f64", "chr", "ord",
                    "file_exists", "dir_exists", "args", "fatal", "exit", "range",
                    "alloc", "arena_new", "arena_alloc", "arena_free", "ptr_len",
                    "is_null", "abs", "sqrt", "floor", "ceil", "round", "pow",
-                   "map", "filter", "sort", "Ok", "Err", "Result"]
+                   "map", "filter", "sort", "Ok", "Err", "Result",
+                   "spawn", "join", "mutex_new", "mutex_lock", "mutex_unlock",
+                   "atomic_new", "atomic_add", "atomic_get", "atomic_set",
+                   "now_millis", "mono_millis", "env_get", "env_set",
+                   "exec", "exec_capture", "list_dir", "file_size",
+                   "rename_file", "remove_file", "bytes_new", "bytes_len",
+                   "bytes_get", "bytes_set", "str_to_bytes", "bytes_to_str"]
 
 def ck_ffi_type(t: str) -> bool:
-    return t == "int" or t == "f64" or t == "bool" or t == "str"
+    # bytes crosses as a raw char* buffer the C side may write into; a
+    # bytes return would be a char* with no length, so it stays rejected
+    return t == "int" or t == "f64" or t == "bool" or t == "str" or t == "bytes"
 
 def ck_ffi_ret(t: str) -> bool:
-    return ck_ffi_type(t) or t == "nil"
+    return t == "int" or t == "f64" or t == "bool" or t == "str" or t == "nil"
 
 def ck_find_ext(name: str) -> bool:
     return ck_in_list(c_ext_names, name)
@@ -62,7 +70,7 @@ def ck_collect_extern(e: Node):
     let mut ptypes: list[str] = []
     for p in e.ps:
         if not ck_ffi_type(p.b):
-            ck_err("E0620", "type `" + p.b + "` cannot cross the FFI boundary; FFI types are int, f64, bool and str", p.line, p.col)
+            ck_err("E0620", "type `" + p.b + "` cannot cross the FFI boundary; FFI types are int, f64, bool, str and bytes", p.line, p.col)
         push(ptypes, p.b)
     if not ck_ffi_ret(e.s2):
         ck_err("E0620", "type `" + e.s2 + "` cannot cross the FFI boundary; FFI types are int, f64, bool and str, plus nil for the return", e.line, e.col)
@@ -197,7 +205,7 @@ def ck_valid_type(t: str) -> bool:
         return true
     if ck_in_list(c_tps, t):
         return true
-    if t == "int" or t == "f64" or t == "str" or t == "bool" or t == "nil" or t == "Arena" or t == "Mutex" or t == "Atomic":
+    if t == "int" or t == "f64" or t == "str" or t == "bool" or t == "nil" or t == "Arena" or t == "Mutex" or t == "Atomic" or t == "bytes":
         return true
     if ck_find_struct(t) != nil:
         let mut ie = ck_lookup(t)
@@ -2149,6 +2157,74 @@ def ck_call(node: Node) -> str:
         ck_typed_arg(args[0], "Atomic")
         ck_typed_arg(args[1], "int")
         return "nil"
+    if name == "now_millis":
+        ck_arity(0, n, pos)
+        return "int"
+    if name == "mono_millis":
+        ck_arity(0, n, pos)
+        return "int"
+    if name == "env_get":
+        ck_arity(1, n, pos)
+        ck_typed_arg(args[0], "str")
+        return "str"
+    if name == "env_set":
+        ck_arity(2, n, pos)
+        ck_typed_arg(args[0], "str")
+        ck_typed_arg(args[1], "str")
+        return "nil"
+    if name == "exec":
+        ck_arity(1, n, pos)
+        ck_typed_arg(args[0], "list[str]")
+        return "int"
+    if name == "exec_capture":
+        ck_arity(1, n, pos)
+        ck_typed_arg(args[0], "list[str]")
+        return "str"
+    if name == "list_dir":
+        ck_arity(1, n, pos)
+        ck_typed_arg(args[0], "str")
+        return "list[str]"
+    if name == "file_size":
+        ck_arity(1, n, pos)
+        ck_typed_arg(args[0], "str")
+        return "int"
+    if name == "rename_file":
+        ck_arity(2, n, pos)
+        ck_typed_arg(args[0], "str")
+        ck_typed_arg(args[1], "str")
+        return "bool"
+    if name == "remove_file":
+        ck_arity(1, n, pos)
+        ck_typed_arg(args[0], "str")
+        return "bool"
+    if name == "bytes_new":
+        ck_arity(2, n, pos)
+        ck_typed_arg(args[0], "int")
+        ck_typed_arg(args[1], "int")
+        return "bytes"
+    if name == "bytes_len":
+        ck_arity(1, n, pos)
+        ck_typed_arg(args[0], "bytes")
+        return "int"
+    if name == "bytes_get":
+        ck_arity(2, n, pos)
+        ck_typed_arg(args[0], "bytes")
+        ck_typed_arg(args[1], "int")
+        return "int"
+    if name == "bytes_set":
+        ck_arity(3, n, pos)
+        ck_typed_arg(args[0], "bytes")
+        ck_typed_arg(args[1], "int")
+        ck_typed_arg(args[2], "int")
+        return "nil"
+    if name == "str_to_bytes":
+        ck_arity(1, n, pos)
+        ck_typed_arg(args[0], "str")
+        return "bytes"
+    if name == "bytes_to_str":
+        ck_arity(1, n, pos)
+        ck_typed_arg(args[0], "bytes")
+        return "str"
     if name == "args":
         if n != 0:
             ck_err("E0061", "this function takes 0 arguments but " + str(n) + " were supplied", pos[0], pos[1])
