@@ -375,6 +375,8 @@ let mut cg_bodies: list[str] = []
 let mut cg_gdecls: list[str] = []
 let mut cg_main: list[str] = []
 let mut cg_tmpn = 0
+let mut cg_lit_n = 0
+let mut cg_lit_decls: list[str] = []
 let mut cg_body_ranges: list[str] = []
 let mut cg_lam_ranges: list[str] = []
 let mut cg_gdecl_ranges: list[str] = []
@@ -972,7 +974,10 @@ def cg_expr(node: Node) -> str:
             return "mnd_f64_v(-(double)INFINITY)"
         return "mnd_f64_v(" + str(v) + ")"
     if tag == "str":
-        return "mnd_str_lit(" + cg_c_str_lit(node.s1) + ", " + str(cg_c_str_len(node.s1)) + ")"
+        cg_lit_n = cg_lit_n + 1
+        let slot = "mnd_lit_" + str(cg_lit_n)
+        push(cg_lit_decls, "MndStr *" + slot + ";")
+        return "mnd_ptr_v(MND_STR, (" + slot + " = " + slot + " ? " + slot + " : mnd_str_new(" + cg_c_str_lit(node.s1) + ", " + str(cg_c_str_len(node.s1)) + ")))"
     if tag == "bool":
         if node.b1:
             return "mnd_bool_v(1)"
@@ -1547,6 +1552,11 @@ def cg_generate() -> list[str]:
         push(cg_body_ranges, str(uidx) + "|" + str(b3) + "|" + str(len(cg_bodies) - b3))
         push(cg_lam_ranges, str(uidx) + "|" + str(l3) + "|" + str(len(cg_lam_queue) - l3))
     let parts: list[str] = [cruntime.RUNTIME, ""]
+    if len(cg_lit_decls) > 0:
+        push(parts, "/* ---- string literal cache slots ---- */")
+        for d in cg_lit_decls:
+            push(parts, d)
+        push(parts, "")
     push(parts, "/* ---- generated program ---- */")
     for p in cg_protos:
         push(parts, p)
@@ -1724,6 +1734,9 @@ def cg_emit_split(dir: str):
     push(h, "")
     push(h, cg_table_externs())
     push(h, "")
+    for d in cg_lit_decls:
+        push(h, "extern " + d)
+    push(h, "")
     for g in cg_gdecls:
         if len(g) >= 18 and substr(g, 0, 18) == "static MndValue g_":
             push(h, "extern " + cg_strip_line(g))
@@ -1737,6 +1750,9 @@ def cg_emit_split(dir: str):
     push(c, "MndValue mnd_g_args;")
     push(c, "")
     push(c, cg_strip_statics(cg_join_big(cg_tables)))
+    push(c, "")
+    for d in cg_lit_decls:
+        push(c, d)
     push(c, "")
     write_file(dir + "/rt.c", cg_join_big(c) + "\n")
     for uidx in u_order:
