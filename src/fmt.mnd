@@ -1,0 +1,182 @@
+import lexer
+from ast import Token
+
+def fm_escape(s: str) -> str:
+    let mut out = ""
+    let mut i = 0
+    while i < len(s):
+        let ch = substr(s, i, 1)
+        if ch == "\\":
+            out = out + "\\\\"
+        elif ch == "\"":
+            out = out + "\\\""
+        elif ch == "\n":
+            out = out + "\\n"
+        elif ch == "\t":
+            out = out + "\\t"
+        elif ch == "\r":
+            out = out + "\\r"
+        else:
+            out = out + ch
+        i = i + 1
+    return out
+
+def fm_tok_text(t: Token) -> str:
+    if t.kind == "str":
+        return "\"" + fm_escape(t.val) + "\""
+    return t.val
+
+def fm_is_word(kind: str) -> bool:
+    return kind == "id" or kind == "kw" or kind == "int"
+
+def fm_indent(n: int) -> str:
+    let mut out = ""
+    let mut i = 0
+    while i < n:
+        out = out + "    "
+        i = i + 1
+    return out
+
+def fm_space(pk: str, pv: str, ck: str, cv: str, p_un: bool) -> bool:
+    if p_un:
+        return false
+    if ck == "op":
+        if cv == ")" or cv == "]" or cv == "}" or cv == "," or cv == ":" or cv == ".":
+            return false
+        if cv == "(":
+            return false
+        if cv == "[":
+            if pk == "id" or (pk == "op" and (pv == ")" or pv == "]")):
+                return false
+            return true
+        if cv == "{":
+            if pk == "id":
+                return false
+            return true
+    if pk == "op":
+        if pv == "(" or pv == "[" or pv == "{" or pv == "." or pv == "#":
+            return false
+    return true
+
+def fmt_source(text: str) -> str:
+    let toks = lexer.lex(text)
+    let mut out = ""
+    let mut depth = 0
+    let mut bd = 0
+    let mut pend: list[str] = []
+    let mut prev_kind = ""
+    let mut prev_val = ""
+    let mut prev_un = false
+    let mut first = true
+    let mut i = 0
+    while i < len(toks):
+        let t = toks[i]
+        i = i + 1
+        if t.kind == "eof":
+            break
+        if t.kind == "nl":
+            push(pend, t.val)
+            prev_kind = "nl"
+            prev_un = false
+            continue
+        if t.kind == "indent":
+            depth = depth + 1
+            continue
+        if t.kind == "dedent":
+            depth = depth - 1
+            continue
+        let mut ind = depth
+        if bd > 0:
+            ind = depth + bd
+            if t.kind == "op" and (t.val == ")" or t.val == "]" or t.val == "}"):
+                ind = depth + bd - 1
+        let mut broke = false
+        let mut blanks = 0
+        let mut k = 0
+        while k < len(pend):
+            let v = pend[k]
+            if k == 0:
+                if not first:
+                    if v != "":
+                        out = out + " " + v + "\n"
+                    else:
+                        out = out + "\n"
+                    broke = true
+                elif v != "":
+                    out = out + fm_indent(ind) + v + "\n"
+                    broke = true
+            else:
+                if v != "":
+                    out = out + fm_indent(ind) + v + "\n"
+                    broke = true
+                else:
+                    if blanks < 1:
+                        out = out + "\n"
+                        blanks = blanks + 1
+                        broke = true
+            k = k + 1
+        pend = []
+        if broke or first:
+            out = out + fm_indent(ind)
+        if not first and prev_kind != "" and prev_kind != "nl":
+            if fm_space(prev_kind, prev_val, t.kind, t.val, prev_un):
+                out = out + " "
+        out = out + fm_tok_text(t)
+        if t.kind == "op" and (t.val == "(" or t.val == "[" or t.val == "{"):
+            bd = bd + 1
+        if t.kind == "op" and (t.val == ")" or t.val == "]" or t.val == "}"):
+            if bd > 0:
+                bd = bd - 1
+        prev_un = false
+        if t.kind == "op" and (t.val == "-" or t.val == "!"):
+            if prev_kind == "" or prev_kind == "op" or prev_kind == "(" or prev_kind == "[" or prev_kind == "{" or prev_kind == "," or prev_kind == "kw":
+                prev_un = true
+        prev_kind = t.kind
+        prev_val = t.val
+        first = false
+    if len(pend) > 0:
+        if pend[0] != "":
+            out = out + " " + pend[0] + "\n"
+        else:
+            out = out + "\n"
+        let mut k2 = 1
+        let mut bl = 0
+        while k2 < len(pend):
+            let v2 = pend[k2]
+            if v2 != "":
+                out = out + fm_indent(depth) + v2 + "\n"
+            else:
+                if bl < 1:
+                    out = out + "\n"
+                    bl = bl + 1
+            k2 = k2 + 1
+        pend = []
+        return out
+    return out + "\n"
+
+def fm_cli(a: list[str]):
+    let mut inplace = false
+    let mut files: list[str] = []
+    let mut i = 1
+    while i < len(a):
+        if a[i] == "-w":
+            inplace = true
+        elif a[i] == "--":
+            let mut j = i + 1
+            while j < len(a):
+                push(files, a[j])
+                j = j + 1
+            break
+        elif substr(a[i], 0, 1) == "-":
+            fatal("unknown fmt option `" + a[i] + "`")
+        else:
+            push(files, a[i])
+        i = i + 1
+    if len(files) == 0:
+        fatal("usage: mandela fmt [-w] <file.mnd> ...")
+    for f in files:
+        let out = fmt_source(read_file(f))
+        if inplace:
+            write_file(f, out)
+        else:
+            write_stdout(out)

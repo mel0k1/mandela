@@ -250,6 +250,9 @@ def cg_bases(importer_dir: str) -> list[str]:
         push(out, importer_dir)
     if u_entry_dir != "" and not cg_lcontains(out, u_entry_dir):
         push(out, u_entry_dir)
+    let sl = env_get("MANDELA_STDLIB")
+    if sl != "" and dir_exists(sl) and not cg_lcontains(out, sl):
+        push(out, sl)
     return out
 
 # Returns "top|leaf|seqcsv" (unit indices); mirrors ModLoader.load_path.
@@ -974,6 +977,7 @@ let cg_builtins: dict[str, str] = {
     "bytes_new": "mnd_bi_bytes_new", "bytes_len": "mnd_bi_bytes_len",
     "bytes_get": "mnd_bi_bytes_get", "bytes_set": "mnd_bi_bytes_set",
     "str_to_bytes": "mnd_bi_str_to_bytes", "bytes_to_str": "mnd_bi_bytes_to_str",
+    "read_chunk": "mnd_bi_read_chunk", "write_stdout": "mnd_bi_write_stdout",
     "split": "mnd_bi_split", "substr": "mnd_bi_substr",
     "read_file": "mnd_bi_read_file", "write_file": "mnd_bi_write_file",
     "file_exists": "mnd_bi_file_exists",

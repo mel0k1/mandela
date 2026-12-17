@@ -349,6 +349,29 @@ def bi_bytes_to_str(args, ip):
     return b.buf.decode("utf-8", "replace")
 
 
+def bi_read_chunk(args, ip):
+    v = one_arg(args, "read_chunk()")
+    if not is_int(v):
+        raise Panic("read_chunk() expects an int length")
+    if v < 0:
+        raise Panic("read_chunk() expects a non-negative length")
+    if v == 0:
+        return ""
+    raw = sys.stdin.buffer.read(v)
+    if not raw:
+        return ""
+    return raw.decode("utf-8", "replace")
+
+
+def bi_write_stdout(args, ip):
+    v = one_arg(args, "write_stdout()")
+    if not isinstance(v, str):
+        raise Panic("write_stdout() expects a str")
+    sys.stdout.buffer.write(v.encode("utf-8"))
+    sys.stdout.buffer.flush()
+    return None
+
+
 def _spawn_arg(a):
     # fn values (3-tuples) and extern handles (4-tuples) cross by
     # reference, mirroring the C runtime's shared closure environment
@@ -494,10 +517,13 @@ def tokenize(src):
     lines = src.split("\n")
     indents = [0]
     depth = 0
+    pend_cm = ""
     for idx, raw in enumerate(lines):
         ln = idx + 1
         content, wchars, width = strip_indent(raw)
         if content == "" or content.startswith("#"):
+            if depth == 0:
+                toks.append(("nl", content, ln, 1))
             continue
         if depth == 0:
             if width > indents[-1]:
@@ -518,6 +544,7 @@ def tokenize(src):
                 j += 1
                 continue
             if c == "#":
+                pend_cm = content[j:]
                 break
             col = wchars + j + 1
             if c.isdigit():
@@ -606,11 +633,13 @@ def tokenize(src):
                 continue
             raise CompileError("unexpected character '%s'" % c, ln, col)
         if depth == 0 and toks and toks[-1][0] not in ("nl", "indent", "dedent"):
-            toks.append(("nl", None, ln, col))
+            toks.append(("nl", pend_cm, ln, col))
+            pend_cm = ""
     if depth > 0:
         raise CompileError("unclosed '(' or '[' at end of file", len(lines), 1)
     if toks and toks[-1][0] != "nl":
-        toks.append(("nl", None, len(lines), 1))
+        toks.append(("nl", pend_cm, len(lines), 1))
+        pend_cm = ""
     while indents[-1] > 0:
         indents.pop()
         toks.append(("dedent", None, len(lines), 1))
@@ -898,11 +927,9 @@ class Parser:
     def parse_block(self):
         self.expect("op", ":", "`:`")
         self.justblock = False
-        if self.eat("nl"):
-            if not self.at("indent"):
-                t = self.peek()
-                raise CompileError("expected an indented block, found %s" % describe(t),
-                                   t[2], t[3])
+        while self.at("nl"):
+            self.next()
+        if self.at("indent"):
             self.next()
             body = []
             while not self.at("dedent") and not self.at("eof"):
@@ -2250,6 +2277,7 @@ BUILTINS = {
     "bytes_new": bi_bytes_new, "bytes_len": bi_bytes_len,
     "bytes_get": bi_bytes_get, "bytes_set": bi_bytes_set,
     "str_to_bytes": bi_str_to_bytes, "bytes_to_str": bi_bytes_to_str,
+    "read_chunk": bi_read_chunk, "write_stdout": bi_write_stdout,
 }
 
 
@@ -2275,6 +2303,9 @@ class Interp:
         for b in (importer_dir, self.entry_dir):
             if b and b not in bases:
                 bases.append(b)
+        sl = os.getenv("MANDELA_STDLIB", "")
+        if sl and os.path.isdir(sl) and sl not in bases:
+            bases.append(sl)
         return bases
 
     def load_path(self, dotted, importer_dir, line, col):

@@ -265,7 +265,7 @@ distribution together with the release toolchain (see the roadmap).
 ./bin/mandela ast file.mnd              # AST dump as s-expressions (debug)
 ```
 
-## v1.26 features
+## v1.27 features
 
 - Modules and packages: `import`, `import ... as`, `from ... import ...`;
   a module is a `.mnd` file, a package is a directory with or without
@@ -537,6 +537,27 @@ distribution together with the release toolchain (see the roadmap).
   toolchain, `--emit c|asm|bin`
 - Strict type checker with `E0xxx` diagnostics, unused-variable and
   unused-import warnings
+- Threads over pthreads (v1.25): `spawn(fn, arg)`/`join` with deep value
+  copies at the boundary, per-thread arenas released at join, `Mutex`
+  behind an `unsafe` gate and atomic counters (`atomic_add/get`)
+- System standard library and `bytes` (v1.26): `now_millis`/`mono_millis`,
+  `env_get`/`env_set` (not the libc names, so an extern `getenv` still
+  lives), `exec` returning the exit status and `exec_capture` collecting
+  stdout through a pipe, `list_dir` with sorting, `file_size`,
+  `rename_file`, `remove_file`; the `bytes` type is a raw mutable
+  length-carrying buffer: an extern parameter crosses as a writable
+  `char *`, the content is copied back after the call, bounds are
+  checked, `str_to_bytes`/`bytes_to_str` convert UTF-8, eq and hash by
+  content, printing as `bytes[65, 65, 66]`
+- Tooling (v1.27): `mandela fmt` normalizes the layout on the same
+  token stream the compiler reads and never changes behavior;
+  `mandela test` discovers `test_*.mnd`/`*_test.mnd` files, runs each
+  through the cached pipeline and sums pass/fail with an exit code;
+  the assert module (`stdlib/assert.mnd` via `MANDELA_STDLIB`) gives
+  `ok`/`eq_int`/`eq_str`/`approx`; `mandela lsp` speaks a minimal LSP
+  over stdio with diagnostics carrying the code, message and position;
+  a syntax error in a document never kills the server (the check runs
+  in a child `check --json-errors` process)
 
 ## Roadmap
 
@@ -577,6 +598,7 @@ distribution together with the release toolchain (see the roadmap).
 | v1.24 | FFI: extern declarations, asm-labeled prototype aliases, -l and -L linking in the cache key |
 | v1.25 | Threads over pthreads: spawn/join with deep copies, per-thread arenas, Mutex and Atomic |
 | v1.26 | System library: time, environment, processes with pipes, directory and file metadata, bytes for FFI |
+| v1.27 | Tooling: mandela fmt, mandela test with the assert module, a minimal LSP |
 
 ## Language roadmap
 
@@ -599,9 +621,9 @@ environment and processes without a shell, directory listing and file
 metadata, plus a `bytes` type with a raw writable pointer for FFI and
 UTF-8 conversions.
 
-- **v1.27: tooling.** A canonical formatter (`mandela fmt`), a built-in
-  test framework (`mandela test` with an assert module), and a minimal
-  LSP exposing the compiler's diagnostics.
+Tooling shipped in v1.27: `mandela fmt`, `mandela test` with the
+assert module, and a minimal LSP that keeps compiler diagnostics alive
+in the editor.
 
 The map closes at v1.28, and the next frontier after it is the
 toolchain itself: detach the bootstrap from Python completely, so
@@ -614,7 +636,7 @@ fallback engine.
 ## Development
 
 ```bash
-make test        # 332 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, string and literal interning, find_from method, equality fast path, lexer dispatch, byte-level ASCII fast path, char count at creation, balanced escape decoding, FFI and extern declarations, threads over pthreads, system library and bytes, toolchain version, native-build parity and compiler self-build with fixed point
+make test        # 336 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, string and literal interning, find_from method, equality fast path, lexer dispatch, byte-level ASCII fast path, char count at creation, balanced escape decoding, FFI and extern declarations, threads over pthreads, system library and bytes, formatter, test runner and a minimal LSP, toolchain version, native-build parity and compiler self-build with fixed point
 ```
 
 Every positive test runs twice: on the interpreter and compiled — the output

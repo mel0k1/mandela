@@ -1,0 +1,426 @@
+from ast import Pair
+
+struct JVal:
+    tag: str
+    s: str
+    i: int
+    b: bool
+    xs: list[JVal]
+    ks: list[str]
+    vs: list[JVal]
+
+def jv_nil() -> JVal:
+    return JVal{tag: "nil", s: "", i: 0, b: false, xs: [], ks: [], vs: []}
+
+def jv_bool(v: bool) -> JVal:
+    return JVal{tag: "bool", s: "", i: 0, b: v, xs: [], ks: [], vs: []}
+
+def jv_num(v: int) -> JVal:
+    return JVal{tag: "num", s: "", i: v, b: false, xs: [], ks: [], vs: []}
+
+def jv_str(v: str) -> JVal:
+    return JVal{tag: "str", s: v, i: 0, b: false, xs: [], ks: [], vs: []}
+
+def jv_list(xs: list[JVal]) -> JVal:
+    return JVal{tag: "list", s: "", i: 0, b: false, xs: xs, ks: [], vs: []}
+
+def jv_dict(ks: list[str], vs: list[JVal]) -> JVal:
+    return JVal{tag: "dict", s: "", i: 0, b: false, xs: [], ks: ks, vs: vs}
+
+def jget(v: JVal, key: str) -> JVal:
+    let mut i = 0
+    while i < len(v.ks):
+        if v.ks[i] == key:
+            return v.vs[i]
+        i = i + 1
+    return jv_nil()
+
+def jstr(v: JVal, key: str) -> str:
+    let x = jget(v, key)
+    if x.tag == "str":
+        return x.s
+    return ""
+
+def jint(v: JVal, key: str) -> int:
+    let x = jget(v, key)
+    if x.tag == "num":
+        return x.i
+    return 0
+
+let mut jp_src = ""
+let mut jp_pos = 0
+
+def jp_hex4(s: str, start: int) -> int:
+    let mut v = 0
+    let mut k = 0
+    while k < 4:
+        let c = substr(s, start + k, 1)
+        let mut d = 0
+        if c >= "0" and c <= "9":
+            d = ord(c) - ord("0")
+        elif c >= "a" and c <= "f":
+            d = ord(c) - ord("a") + 10
+        elif c >= "A" and c <= "F":
+            d = ord(c) - ord("A") + 10
+        v = v * 16 + d
+        k = k + 1
+    return v
+
+def jp_string() -> str:
+    jp_pos = jp_pos + 1
+    let mut out = ""
+    while jp_pos < len(jp_src):
+        let c = substr(jp_src, jp_pos, 1)
+        if c == "\"":
+            jp_pos = jp_pos + 1
+            return out
+        if c == "\\":
+            jp_pos = jp_pos + 1
+            let e = substr(jp_src, jp_pos, 1)
+            if e == "n":
+                out = out + "\n"
+            elif e == "t":
+                out = out + "\t"
+            elif e == "r":
+                out = out + "\r"
+            elif e == "b":
+                out = out + chr(8)
+            elif e == "f":
+                out = out + chr(12)
+            elif e == "u":
+                out = out + chr(jp_hex4(jp_src, jp_pos + 1))
+                jp_pos = jp_pos + 4
+            else:
+                out = out + e
+            jp_pos = jp_pos + 1
+        else:
+            out = out + c
+            jp_pos = jp_pos + 1
+    return out
+
+def jp_number() -> int:
+    let mut v = 0
+    while jp_pos < len(jp_src):
+        let c = substr(jp_src, jp_pos, 1)
+        if c >= "0" and c <= "9":
+            v = v * 10 + (ord(c) - ord("0"))
+            jp_pos = jp_pos + 1
+        else:
+            break
+    return v
+
+def jp_value() -> JVal:
+    jp_skip_ws()
+    let c = substr(jp_src, jp_pos, 1)
+    if c == "":
+        return jv_nil()
+    if c == "\"":
+        return jv_str(jp_string())
+    if c == "{":
+        jp_pos = jp_pos + 1
+        let mut ks: list[str] = []
+        let mut vs: list[JVal] = []
+        jp_skip_ws()
+        if substr(jp_src, jp_pos, 1) == "}":
+            jp_pos = jp_pos + 1
+            return jv_dict(ks, vs)
+        while true:
+            jp_skip_ws()
+            let key = jp_string()
+            jp_skip_ws()
+            jp_pos = jp_pos + 1
+            let val = jp_value()
+            push(ks, key)
+            push(vs, val)
+            jp_skip_ws()
+            let sep = substr(jp_src, jp_pos, 1)
+            jp_pos = jp_pos + 1
+            if sep == "}":
+                return jv_dict(ks, vs)
+        return jv_dict(ks, vs)
+    if c == "[":
+        jp_pos = jp_pos + 1
+        let mut xs: list[JVal] = []
+        jp_skip_ws()
+        if substr(jp_src, jp_pos, 1) == "]":
+            jp_pos = jp_pos + 1
+            return jv_list(xs)
+        while true:
+            push(xs, jp_value())
+            jp_skip_ws()
+            let sep = substr(jp_src, jp_pos, 1)
+            jp_pos = jp_pos + 1
+            if sep == "]":
+                return jv_list(xs)
+        return jv_list(xs)
+    if substr(jp_src, jp_pos, 4) == "true":
+        jp_pos = jp_pos + 4
+        return jv_bool(true)
+    if substr(jp_src, jp_pos, 5) == "false":
+        jp_pos = jp_pos + 5
+        return jv_bool(false)
+    if substr(jp_src, jp_pos, 4) == "null":
+        jp_pos = jp_pos + 4
+        return jv_nil()
+    return jv_num(jp_number())
+
+def jp_skip_ws():
+    while jp_pos < len(jp_src):
+        let c = substr(jp_src, jp_pos, 1)
+        if c == " " or c == "\t" or c == "\n" or c == "\r":
+            jp_pos = jp_pos + 1
+        else:
+            break
+    return
+
+def jparse(s: str) -> JVal:
+    jp_src = s
+    jp_pos = 0
+    return jp_value()
+
+def js_hex4(n: int) -> str:
+    let mut out = ""
+    let mut v = n
+    let mut k = 0
+    while k < 4:
+        let mut d = v / 4096
+        if d > 15:
+            d = 15
+        v = v * 16 - d * 4096
+        let mut hc = "0"
+        if d < 10:
+            hc = chr(ord("0") + d)
+        else:
+            hc = chr(ord("a") + d - 10)
+        out = out + hc
+        k = k + 1
+    return out
+
+def js_escape(s: str) -> str:
+    let mut out = ""
+    let mut i = 0
+    while i < len(s):
+        let ch = substr(s, i, 1)
+        if ch == "\"":
+            out = out + "\\\""
+        elif ch == "\\":
+            out = out + "\\\\"
+        elif ch == "\n":
+            out = out + "\\n"
+        elif ch == "\t":
+            out = out + "\\t"
+        elif ch == "\r":
+            out = out + "\\r"
+        elif ord(ch) < 32:
+            out = out + "\\u" + js_hex4(ord(ch))
+        else:
+            out = out + ch
+        i = i + 1
+    return out
+
+def js_encode(v: JVal) -> str:
+    if v.tag == "nil":
+        return "null"
+    if v.tag == "bool":
+        if v.b:
+            return "true"
+        return "false"
+    if v.tag == "num":
+        return str(v.i)
+    if v.tag == "str":
+        return "\"" + js_escape(v.s) + "\""
+    if v.tag == "list":
+        let mut out = "["
+        let mut i = 0
+        while i < len(v.xs):
+            if i > 0:
+                out = out + ","
+            out = out + js_encode(v.xs[i])
+            i = i + 1
+        return out + "]"
+    let mut out = "{"
+    let mut i = 0
+    while i < len(v.ks):
+        if i > 0:
+            out = out + ","
+        out = out + "\"" + js_escape(v.ks[i]) + "\":" + js_encode(v.vs[i])
+        i = i + 1
+    return out + "}"
+
+def lsp_body_len(s: str) -> int:
+    return bytes_len(str_to_bytes(s))
+
+def lsp_send(obj: JVal):
+    let body = js_encode(obj)
+    write_stdout("Content-Length: " + str(lsp_body_len(body)) + "\r\n\r\n" + body)
+    return
+
+def lsp_read_header() -> int:
+    let mut clen = -1
+    let mut line = ""
+    while true:
+        let c = read_chunk(1)
+        if c == "":
+            return -1
+        if c == "\n":
+            let mut l = line
+            line = ""
+            if len(l) > 0 and substr(l, len(l) - 1, 1) == "\r":
+                l = substr(l, 0, len(l) - 1)
+            if l == "":
+                if clen >= 0:
+                    return clen
+                continue
+            if len(l) > 15 and substr(l, 0, 15) == "Content-Length:":
+                let nv = substr(l, 15, len(l) - 15)
+                let mut k = 0
+                while k < len(nv) and substr(nv, k, 1) == " ":
+                    k = k + 1
+                clen = int(substr(nv, k, len(nv) - k))
+        else:
+            line = line + c
+    return -1
+
+def lsp_resp(idv: JVal, result: JVal) -> JVal:
+    let mut ks: list[str] = []
+    let mut vs: list[JVal] = []
+    push(ks, "jsonrpc")
+    push(vs, jv_str("2.0"))
+    push(ks, "id")
+    push(vs, idv)
+    push(ks, "result")
+    push(vs, result)
+    return jv_dict(ks, vs)
+
+def lsp_field(s: str, start: int) -> str:
+    let q = s.find_from("\t", start)
+    if q < 0:
+        return substr(s, start, len(s) - start)
+    return substr(s, start, q - start)
+
+def lsp_diag(line0: int, col0: int, msg: str, code: str) -> JVal:
+    let mut sks: list[str] = []
+    let mut svs: list[JVal] = []
+    push(sks, "line")
+    push(svs, jv_num(line0))
+    push(sks, "character")
+    push(svs, jv_num(col0))
+    let pos = jv_dict(sks, svs)
+    let mut rks: list[str] = []
+    let mut rvs: list[JVal] = []
+    push(rks, "start")
+    push(rvs, pos)
+    push(rks, "end")
+    push(rvs, pos)
+    let rng = jv_dict(rks, rvs)
+    let mut dks: list[str] = []
+    let mut dvs: list[JVal] = []
+    push(dks, "range")
+    push(dvs, rng)
+    push(dks, "severity")
+    push(dvs, jv_num(1))
+    push(dks, "message")
+    push(dvs, jv_str(msg))
+    push(dks, "code")
+    push(dvs, jv_str(code))
+    push(dks, "source")
+    push(dvs, jv_str("mandela"))
+    return jv_dict(dks, dvs)
+
+let mut lsp_tmp_n = 0
+
+def lsp_diagnose(uri: str, text: str):
+    lsp_tmp_n = lsp_tmp_n + 1
+    let path = "/tmp/mandela-lsp-" + str(lsp_tmp_n) + ".mnd"
+    write_file(path, text)
+    let mut exe = env_get("MANDALA_SELF")
+    if exe == "":
+        exe = env_get("MANDALA_EXE")
+    if exe == "":
+        exe = "mandela"
+    let out = exec_capture([exe, "check", path, "--json-errors"])
+    remove_file(path)
+    let mut diags: list[JVal] = []
+    if out == "":
+        push(diags, lsp_diag(0, 0, "the document has a syntax error (details on the server stderr)", "parse"))
+    else:
+        let lns = split(out, "\n")
+        # the child prints the error count first; the rest are TSV records
+        let mut k = 1
+        while k < len(lns):
+            let ln = lns[k]
+            k = k + 1
+            if ln == "":
+                continue
+            let mut pos = 0
+            let code = lsp_field(ln, pos)
+            pos = pos + len(code) + 1
+            let msg = lsp_field(ln, pos)
+            pos = pos + len(msg) + 1
+            let line_s = lsp_field(ln, pos)
+            pos = pos + len(line_s) + 1
+            let col_s = lsp_field(ln, pos)
+            push(diags, lsp_diag(int(line_s) - 1, int(col_s) - 1, msg, code))
+    let mut pks: list[str] = []
+    let mut pvs: list[JVal] = []
+    push(pks, "uri")
+    push(pvs, jv_str(uri))
+    push(pks, "diagnostics")
+    push(pvs, jv_list(diags))
+    let mut nks: list[str] = []
+    let mut nvs: list[JVal] = []
+    push(nks, "jsonrpc")
+    push(nvs, jv_str("2.0"))
+    push(nks, "method")
+    push(nvs, jv_str("textDocument/publishDiagnostics"))
+    push(nks, "params")
+    push(nvs, jv_dict(pks, pvs))
+    lsp_send(jv_dict(nks, nvs))
+    return
+
+def lsp_dispatch(msg: JVal):
+    let method = jstr(msg, "method")
+    let idv = jget(msg, "id")
+    let params = jget(msg, "params")
+    if method == "initialize":
+        let mut cks: list[str] = []
+        let mut cvs: list[JVal] = []
+        push(cks, "textDocumentSync")
+        push(cvs, jv_num(1))
+        let mut rks: list[str] = []
+        let mut rvs: list[JVal] = []
+        push(rks, "capabilities")
+        push(rvs, jv_dict(cks, cvs))
+        lsp_send(lsp_resp(idv, jv_dict(rks, rvs)))
+        return
+    if method == "initialized":
+        return
+    if method == "shutdown":
+        lsp_send(lsp_resp(idv, jv_nil()))
+        return
+    if method == "exit":
+        exit(0)
+    if method == "textDocument/didOpen":
+        let td = jget(params, "textDocument")
+        lsp_diagnose(jstr(td, "uri"), jstr(td, "text"))
+        return
+    if method == "textDocument/didChange":
+        let td = jget(params, "textDocument")
+        let changes = jget(params, "contentChanges")
+        if changes.tag == "list" and len(changes.xs) > 0:
+            lsp_diagnose(jstr(td, "uri"), jstr(changes.xs[0], "text"))
+        return
+    if idv.tag != "nil":
+        lsp_send(lsp_resp(idv, jv_nil()))
+    return
+
+def lsp_serve():
+    while true:
+        let clen = lsp_read_header()
+        if clen < 0:
+            return
+        let body = read_chunk(clen)
+        if len(body) < clen:
+            return
+        lsp_dispatch(jparse(body))
+    return

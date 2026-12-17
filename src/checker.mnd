@@ -10,6 +10,10 @@ let mut c_ext_names: list[str] = []
 let mut c_mod_exts: list[str] = []
 let mut c_structs: list[StructDef] = []
 let mut c_errs: list[str] = []
+let mut c_err_codes: list[str] = []
+let mut c_err_msgs: list[str] = []
+let mut c_err_lines: list[int] = []
+let mut c_err_cols: list[int] = []
 let mut c_warns: list[str] = []
 let mut c_scopes: list[list[Binding]] = [ck_new_scope()]
 let mut c_loop = 0
@@ -40,7 +44,8 @@ let CK_BUILTINS = ["print", "eprint", "len", "str", "int", "f64", "chr", "ord",
                    "now_millis", "mono_millis", "env_get", "env_set",
                    "exec", "exec_capture", "list_dir", "file_size",
                    "rename_file", "remove_file", "bytes_new", "bytes_len",
-                   "bytes_get", "bytes_set", "str_to_bytes", "bytes_to_str"]
+                   "bytes_get", "bytes_set", "str_to_bytes", "bytes_to_str",
+                   "read_chunk", "write_stdout"]
 
 def ck_ffi_type(t: str) -> bool:
     # bytes crosses as a raw char* buffer the C side may write into; a
@@ -189,6 +194,10 @@ def ck_in_list(lst: list[str], s: str) -> bool:
 
 def ck_err(code: str, msg: str, line: int, col: int):
     push(c_errs, fmt_error("error", code, msg, line, col))
+    push(c_err_codes, code)
+    push(c_err_msgs, msg)
+    push(c_err_lines, line)
+    push(c_err_cols, col)
 
 def ck_valid_type(t: str) -> bool:
     if ck_is_fn(t):
@@ -838,6 +847,9 @@ def ck_load_module(dotted: str, line: int, col: int) -> ModRec:
     let mut bases = [cdir]
     if edir != cdir:
         push(bases, edir)
+    let sl = env_get("MANDELA_STDLIB")
+    if sl != "" and dir_exists(sl) and not ck_in_list(bases, sl):
+        push(bases, sl)
     let mut leaf = ""
     let mut base = ""
     for b in bases:
@@ -1025,6 +1037,10 @@ def check_program(ast: Node) -> int:
     c_fns_map_n = -1
     c_structs = []
     c_errs = []
+    c_err_codes = []
+    c_err_msgs = []
+    c_err_lines = []
+    c_err_cols = []
     c_warns = []
     c_scopes = [ck_new_scope()]
     c_loop = 0
@@ -2225,6 +2241,14 @@ def ck_call(node: Node) -> str:
         ck_arity(1, n, pos)
         ck_typed_arg(args[0], "bytes")
         return "str"
+    if name == "read_chunk":
+        ck_arity(1, n, pos)
+        ck_typed_arg(args[0], "int")
+        return "str"
+    if name == "write_stdout":
+        ck_arity(1, n, pos)
+        ck_typed_arg(args[0], "str")
+        return "nil"
     if name == "args":
         if n != 0:
             ck_err("E0061", "this function takes 0 arguments but " + str(n) + " were supplied", pos[0], pos[1])

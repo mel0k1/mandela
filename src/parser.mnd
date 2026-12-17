@@ -251,10 +251,9 @@ def p_type() -> str:
 def p_block() -> list[Node]:
     p_expect("op", ":", "`:`")
     p_justblock = false
-    if p_eat("nl", "") != nil:
-        if not p_at("indent", ""):
-            let t = p_peek()
-            die_parse("expected an indented block, found " + p_desc(t), t.line, t.col)
+    while p_at("nl", ""):
+        p_next()
+    if p_at("indent", ""):
         p_next()
         let mut body: list[Node] = []
         while not p_at("dedent", "") and not p_at("eof", ""):

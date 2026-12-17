@@ -122,6 +122,7 @@ def lx_line(st: LexState, content: str, basecol: int):
         if c == " " or c == "\t":
             j = j + 1
         elif c == "#":
+            st.cm = substr(content, j, n - j)
             break
         else:
             let col = basecol + j + 1
@@ -212,11 +213,12 @@ def lx_line(st: LexState, content: str, basecol: int):
     if st.depth == 0 and lx_last_kind(st) != "":
         let k = lx_last_kind(st)
         if k != "nl" and k != "indent" and k != "dedent":
-            lx_emit(st, "nl", "", line, basecol + n + 1)
+            lx_emit(st, "nl", st.cm, line, basecol + n + 1)
+            st.cm = ""
 
 def lex(text: str) -> list[Token]:
     let lines = split(text, "\n")
-    let mut st = LexState{toks: [], indents: [0], depth: 0, line: 0}
+    let mut st = LexState{toks: [], indents: [0], depth: 0, line: 0, cm: ""}
     let mut i = 0
     while i < len(lines):
         let si = lx_strip_indent(lines[i])
@@ -224,6 +226,8 @@ def lex(text: str) -> list[Token]:
         st.line = st.line + 1
         let content = si.rest
         if content == "" or substr(content, 0, 1) == "#":
+            if st.depth == 0:
+                lx_emit(st, "nl", content, st.line, 1)
             continue
         if st.depth == 0:
             let width = si.width
@@ -241,7 +245,8 @@ def lex(text: str) -> list[Token]:
         die_parse("unclosed `(` or `[` at end of file", st.line, 1)
     let k = lx_last_kind(st)
     if k != "" and k != "nl":
-        lx_emit(st, "nl", "", st.line, 1)
+        lx_emit(st, "nl", st.cm, st.line, 1)
+        st.cm = ""
     while lx_last_indent(st) > 0:
         pop(st.indents)
         lx_emit(st, "dedent", "", st.line, 1)

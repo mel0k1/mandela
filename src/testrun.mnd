@@ -1,0 +1,57 @@
+def ts_is_test(name: str) -> bool:
+    if len(name) < 5 or substr(name, len(name) - 4, 4) != ".mnd":
+        return false
+    if len(name) >= 9 and substr(name, len(name) - 9, 9) == "_test.mnd":
+        return true
+    if substr(name, 0, 5) == "test_":
+        return true
+    return false
+
+def ts_walk(dir: str, out: list[str]):
+    for e in list_dir(dir):
+        let p = dir + "/" + e
+        if dir_exists(p):
+            ts_walk(p, out)
+        elif ts_is_test(e):
+            push(out, p)
+    return
+
+def ts_run_one(path: str) -> bool:
+    let exe = env_get("MANDALA_EXE")
+    if exe == "":
+        eprint("mandela test: MANDALA_EXE is not set; run tests through the bin/mandela wrapper")
+        return false
+    return exec([exe, "run", path]) == 0
+
+def ts_cli(a: list[str]):
+    let mut targets: list[str] = []
+    let mut i = 1
+    while i < len(a):
+        push(targets, a[i])
+        i = i + 1
+    if len(targets) == 0:
+        push(targets, ".")
+    let mut files: list[str] = []
+    for t in targets:
+        if dir_exists(t):
+            ts_walk(t, files)
+        elif file_exists(t):
+            push(files, t)
+        else:
+            fatal("mandela test: no such file or directory `" + t + "`")
+    if len(files) == 0:
+        print("no tests found")
+        exit(0)
+    let mut npass = 0
+    let mut nfail = 0
+    for f in files:
+        if ts_run_one(f):
+            write_stdout("ok " + f + "\n")
+            npass = npass + 1
+        else:
+            write_stdout("FAIL " + f + "\n")
+            nfail = nfail + 1
+    write_stdout("test result: passed " + str(npass) + ", failed " + str(nfail) + "\n")
+    if nfail > 0:
+        exit(1)
+    exit(0)

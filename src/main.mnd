@@ -1,11 +1,14 @@
 import err
+import fmt
 import lexer
 import parser
 import checker
 import codegen
+import lsp
+import testrun
 from ast import Node, Token, Pair
 
-let VERSION: str = "1.26.0"
+let VERSION: str = "1.27.0"
 
 def dbg_pad(s: str, w: int) -> str:
     let mut out = s
@@ -148,11 +151,11 @@ def main_cli():
     if len(a) > 0 and a[0] == "version":
         print("Mandela v" + VERSION + " (self-hosted compiler)")
         exit(0)
-    if len(a) < 2:
+    if len(a) < 2 and a[0] != "lsp" and a[0] != "test":
         fatal("usage: mandela <lex|ast|check|build> <file.mnd>")
     let cmd = a[0]
-    if cmd != "lex" and cmd != "ast" and cmd != "check" and cmd != "build" and cmd != "deps":
-        fatal("unknown command `" + cmd + "` (expected lex, ast, check, build or deps)")
+    if cmd != "lex" and cmd != "ast" and cmd != "check" and cmd != "build" and cmd != "deps" and cmd != "fmt" and cmd != "test" and cmd != "lsp":
+        fatal("unknown command `" + cmd + "` (expected lex, ast, check, build, deps, fmt, test or lsp)")
     if cmd == "build":
         let mut sdir = ""
         let mut bi = 2
@@ -165,6 +168,15 @@ def main_cli():
         if sdir != "":
             codegen.set_split_dir(sdir)
         codegen.emit_entry(a[1])
+        exit(0)
+    if cmd == "fmt":
+        fmt.fm_cli(a)
+        exit(0)
+    if cmd == "test":
+        testrun.ts_cli(a)
+        exit(0)
+    if cmd == "lsp":
+        lsp.lsp_serve()
         exit(0)
     if cmd == "deps":
         codegen.load_entry(a[1])
@@ -189,6 +201,7 @@ def main_cli():
         exit(0)
     let mut skipfile = ""
     let mut wantreport = false
+    let mut jsonerrs = false
     let mut ai = 2
     while ai < len(a):
         if a[ai] == "--skip-file":
@@ -198,6 +211,9 @@ def main_cli():
         elif a[ai] == "--report":
             wantreport = true
             ai = ai + 1
+        elif a[ai] == "--json-errors":
+            jsonerrs = true
+            ai = ai + 1
         else:
             ai = ai + 1
     if skipfile != "":
@@ -205,6 +221,17 @@ def main_cli():
     if wantreport:
         checker.set_report()
     let nerr = checker.check_program(ast)
+    if jsonerrs:
+        print(str(nerr))
+        let codes = checker.c_err_codes
+        let msgs = checker.c_err_msgs
+        let lines = checker.c_err_lines
+        let cols = checker.c_err_cols
+        let mut k = 0
+        while k < len(codes):
+            print(codes[k] + "\t" + msgs[k] + "\t" + str(lines[k]) + "\t" + str(cols[k]))
+            k = k + 1
+        exit(0)
     if nerr > 0:
         exit(1)
 

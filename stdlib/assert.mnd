@@ -1,0 +1,22 @@
+def ok(cond: bool, msg: str) -> nil:
+    if not cond:
+        fatal("assert failed: " + msg)
+    return
+
+def eq_int(a: int, b: int) -> nil:
+    if a != b:
+        fatal("assert failed: expected " + str(b) + ", got " + str(a))
+    return
+
+def eq_str(a: str, b: str) -> nil:
+    if a != b:
+        fatal("assert failed: expected \"" + b + "\", got \"" + a + "\"")
+    return
+
+def approx(a: f64, b: f64, eps: f64) -> nil:
+    let mut d = a - b
+    if d < 0.0:
+        d = -d
+    if d > eps:
+        fatal("assert failed: expected " + str(b) + " +- " + str(eps) + ", got " + str(a))
+    return

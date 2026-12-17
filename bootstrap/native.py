@@ -314,7 +314,7 @@ class Lowering:
                         "list_dir", "file_size", "rename_file",
                         "remove_file", "bytes_new", "bytes_len",
                         "bytes_get", "bytes_set", "str_to_bytes",
-                        "bytes_to_str"):
+                        "bytes_to_str", "read_chunk", "write_stdout"):
                 raise NativeError("native backend: `%s` is not supported yet"
                                   % name, ln)
             for a in n[2]:

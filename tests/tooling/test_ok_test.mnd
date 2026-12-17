@@ -1,0 +1,7 @@
+import assert
+
+assert.ok(1 + 1 == 2, "arith works")
+assert.eq_int(len("abc"), 3)
+assert.eq_str("x" + "y", "xy")
+assert.approx(0.1 + 0.2, 0.3, 0.0001)
+print("assert demo passed")
