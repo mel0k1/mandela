@@ -1,0 +1,4 @@
+extern def free(p: ptr[int]) -> nil
+let v = alloc(4, 0)
+free(v)
+print("unreachable")

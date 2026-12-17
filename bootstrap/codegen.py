@@ -2213,6 +2213,69 @@ static MndValue mnd_deep_copy(MndValue v) {
     return v;
 }
 
+/* v1.29: values cross a spawn boundary by reference; strings are
+ * immutable and lists/dicts/structs are shared, so both threads see the
+ * same objects (guard mutations with a Mutex). The walk rejects the two
+ * values that can never be shared. */
+static void mnd_share_check(MndValue v) {
+    switch (v.tag) {
+    case MND_LIST:
+        for (int64_t i = 0; i < v.u.l->len; i++)
+            mnd_share_check(v.u.l->items[i]);
+        return;
+    case MND_STRUCT:
+        for (int64_t i = 0; i < v.u.st->def->nfields; i++)
+            mnd_share_check(v.u.st->fields[i]);
+        return;
+    case MND_DICT:
+        for (int64_t i = 0; i < v.u.d->nent; i++) {
+            if (!v.u.d->entries[i].used) continue;
+            mnd_share_check(v.u.d->entries[i].key);
+            mnd_share_check(v.u.d->entries[i].val);
+        }
+        return;
+    case MND_PTR:
+        for (int64_t i = 0; i < v.u.pt->len; i++)
+            mnd_share_check(v.u.pt->slots[v.u.pt->off + i]);
+        return;
+    case MND_ARENA:
+        mnd_panic("an arena value cannot cross a spawn boundary");
+        return;
+    case MND_THREAD:
+        mnd_panic("a thread handle cannot cross a spawn boundary");
+        return;
+    default:
+        return;
+    }
+}
+
+/* v1.29: ptr[T] crosses the FFI boundary as an opaque C address. Only
+ * address-backed pointers travel (extern returns, with NULL mapping to
+ * nil); slot-backed views from alloc() point at Mandela values and are
+ * rejected. */
+static void *mnd_ffi_ptr_arg(MndValue v) {
+    if (v.tag == MND_PTR) {
+        if (v.u.pt->slots != NULL)
+            mnd_panic("only opaque pointers cross the FFI boundary");
+        return (void *)(intptr_t)v.u.pt->off;
+    }
+    if (v.tag == MND_NIL)
+        return NULL;
+    mnd_panic("FFI: a ptr argument must be a ptr or nil");
+    return NULL;
+}
+
+static MndValue mnd_ffi_ptr_ret(void *p) {
+    if (p == NULL)
+        return mnd_nil_v();
+    MndPtr *pt = (MndPtr *)mnd_alloc(sizeof(MndPtr));
+    pt->len = 0;
+    pt->off = (int64_t)(intptr_t)p;
+    pt->owner = NULL;
+    pt->slots = NULL;
+    return mnd_ptr_val(pt);
+}
+
 static MndValue mnd_bi_spawn(int64_t n, const MndValue *args) {
     if (n < 1 || args[0].tag != MND_FN)
         mnd_panic("spawn expects a function as its first argument");
@@ -2231,14 +2294,15 @@ static MndValue mnd_bi_spawn(int64_t n, const MndValue *args) {
     rec->result = mnd_nil_v();
     rec->fp = *fp;
     rec->nargs = n - 1;
-    /* Arguments are copied into the child's fresh chain while the current
-     * thread temporarily bumps it; the chain head travels in the record. */
-    MndChunk *saved = mnd_chunks;
-    mnd_chunks = NULL;
+    /* Arguments cross by reference (v1.29): only ptr views still copy
+     * their slots. The child starts with a fresh chunk chain; nothing
+     * crosses into it during spawn and nothing is released at join. */
     rec->args = n > 1 ? (MndValue *)mnd_alloc(sizeof(MndValue) * (size_t)(n - 1)) : NULL;
-    for (int64_t i = 1; i < n; i++) rec->args[i - 1] = mnd_deep_copy(args[i]);
-    rec->chain = mnd_chunks;
-    mnd_chunks = saved;
+    for (int64_t i = 1; i < n; i++) {
+        mnd_share_check(args[i]);
+        rec->args[i - 1] = args[i].tag == MND_PTR ? mnd_deep_copy(args[i]) : args[i];
+    }
+    rec->chain = NULL;
     if (pthread_create(&rec->pt, NULL, mnd_thread_body, rec) != 0)
         mnd_panic("failed to start a thread");
     rec->started = 1;
@@ -2255,14 +2319,9 @@ static MndValue mnd_bi_join(MndValue h) {
         mnd_panic("the thread has already been joined");
     pthread_join(rec->pt, NULL);
     rec->joined = 1;
-    MndValue r = mnd_deep_copy(rec->result);
-    MndChunk *c = rec->chain;
-    while (c != NULL) {
-        MndChunk *next = c->next;
-        free(c);
-        c = next;
-    }
-    rec->chain = NULL;
+    /* the result crosses by reference; the child's chunk chain stays
+     * alive because shared objects live in it */
+    MndValue r = rec->result;
     rec->result = mnd_nil_v();
     rec->args = NULL;
     return r;
@@ -3177,6 +3236,8 @@ class CodeGen:
             return "double"
         if t == "bool":
             return "int"
+        if t.startswith("ptr["):
+            return "void *"
         return "char *"
 
     def c_ffi_ret(self, t):
@@ -3191,6 +3252,8 @@ class CodeGen:
             return v + ".u.f"
         if t == "bool":
             return v + ".u.b"
+        if t.startswith("ptr["):
+            return "mnd_ffi_ptr_arg(%s)" % v
         if t == "bytes":
             return "((char *)" + v + ".u.by->data)"
         return v + ".u.s->data"
@@ -3202,6 +3265,8 @@ class CodeGen:
             return "mnd_f64_v(%s)" % v
         if t == "bool":
             return "mnd_bool_v(%s != 0)" % v
+        if t.startswith("ptr["):
+            return "mnd_ffi_ptr_ret(%s)" % v
         return "mnd_str_from_c(%s)" % v
 
     def gen_ext_call(self, cname, pts, ret, es):

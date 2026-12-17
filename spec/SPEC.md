@@ -1076,9 +1076,23 @@ extern def isdigit(c: int) -> bool
 extern def fmod(a: f64, b: f64) -> f64
 ```
 
-FFI types are `int`, `f64`, `bool` and `str` for parameters, plus `nil`
-for the return type (a C `void`). Lists, dicts, structs, enums, `ptr[T]`
-and function values cannot cross the boundary (E0620). An `extern` name
+FFI types are `int`, `f64`, `bool`, `str` and `bytes` for parameters,
+plus `nil` and `ptr[T]` for the return type (`nil` is a C `void`; a
+`ptr[T]` return is a C address). Lists, dicts, structs, enums and
+function values cannot cross the boundary (E0620).
+
+`ptr[T]` crosses as an opaque C address since v1.29. Only
+address-backed pointers travel: a `ptr[T]` returned by an extern
+function wraps the raw address (NULL maps to `nil`, and `is_null`
+reports it), and passing it to another extern passes the address back.
+A `ptr` view produced by `alloc` or `arena_alloc` points at Mandela
+values, not C memory, and panics when it reaches an extern parameter
+(`only opaque pointers cross the FFI boundary`); `nil` passes as NULL.
+Opaque pointers support identity comparison, `is_null` and pointer
+arithmetic (`p + i` moves the address); indexing one is out of bounds
+because an opaque pointer carries no slots.
+
+An `extern` name
 must not start with `mnd_` (E0621), collide with an existing definition
 (E0428) or carry a body (E0619); an extern function is not a value and
 can only be called (E0622).
@@ -1089,9 +1103,13 @@ the declared signature is the contract and never conflicts with the
 system headers. At the call site the arguments convert by type: a `str`
 passes its NUL-terminated UTF-8 buffer (every Mandela string is stored
 NUL-terminated), `int` and `bool` pass their raw words, `f64` its
-double. A returned `char *` is copied into a Mandela string, with NULL
+double, `bytes` a writable `char *` whose content is copied back after
+the call, and a `ptr[T]` its stored address. A returned `char *` is
+copied into a Mandela string, with NULL
 mapping to `nil`; a returned `int` maps to `int`, and a nonzero `int`
-result of a `bool` declaration maps to `true`. The declared parameter
+result of a `bool` declaration maps to `true`; a returned `void *`
+wraps as an opaque `ptr[T]` with NULL mapping to `nil`. The declared
+parameter
 and return types must be ABI-compatible with the real C signature;
 `int` covers 64-bit and pointer-sized results.
 
@@ -1105,14 +1123,24 @@ functions yet; programs using them build through the C toolchain.
 ## 19. Concurrency: `spawn`, `join`, `Mutex` and `Atomic`
 
 `spawn(f, args...)` starts a thread that calls the function value `f`
-with deeply copied arguments and returns a handle typed `thread[R]`,
+with its arguments and returns a handle typed `thread[R]`,
 where `R` is the function's return type. `join(h)` waits for the
-thread and returns its result, copied into the caller's own arena; a
-handle can be joined once, and a second `join` panics. Every thread
-allocates from its own bump arena: the arguments cross the boundary by
-deep copy, the result crosses back the same way at `join`, and the
-child's arena is released after the copy. A panic inside a thread
-terminates the whole process, like any other panic.
+thread and returns its result; a
+handle can be joined once, and a second `join` panics.
+
+Since v1.29 values cross the boundary by reference. Strings are
+immutable, so they share safely; `list`, `dict` and struct values are
+shared objects and both threads see the same storage — mutations on
+one side are visible on the other, and concurrent mutation of a shared
+collection must be guarded with a `Mutex` (or made with `Atomic` on
+single words). Only `ptr[T]` still copies its slots at the boundary,
+and the two unshareable values keep their hard rejection: an `Arena`
+and a `thread[R]` handle panic when they reach a spawn argument or
+result, even nested inside a list, dict, struct or ptr. Each thread
+bumps its own chunk chain and that chain is no longer released at
+`join`, because shared objects live in it; unreferenced garbage stays
+until process exit, like every other value in the memory model. A panic
+inside a thread terminates the whole process, like any other panic.
 
 ```text
 let h = spawn(sum_up, 100)
@@ -1127,10 +1155,10 @@ a lock. Global variables are process-wide statics, so threads see the
 same globals: an `int` global guarded by a mutex is the simplest
 shared state, and an `Atomic` is the lock-free one.
 
-Function pairs cross the boundary, but the captured environment of a
+Function pairs cross the boundary, and the captured environment of a
 closure stays shared: threads must not mutate captured mutable values
 (strings are immutable and safe). `ptr[T]` copies its slots; arenas
-and thread handles cannot cross a spawn boundary at all. `nil` is now
+and thread handles cannot cross a spawn boundary at all. `nil` is
 writable as a type (`def f() -> nil`, `list[thread[nil]]`). The direct
 machine-code backend does not support the concurrency builtins yet.
 
