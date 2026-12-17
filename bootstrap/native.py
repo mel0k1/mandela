@@ -306,7 +306,10 @@ class Lowering:
             name = f[1]
             if name in ("push", "pop", "split", "read_file", "write_file",
                         "args", "pow", "alloc", "arena_new", "arena_alloc",
-                        "arena_free", "ptr_len", "is_null"):
+                        "arena_free", "ptr_len", "is_null", "spawn", "join",
+                        "mutex_new", "mutex_lock", "mutex_unlock",
+                        "atomic_new", "atomic_add", "atomic_get",
+                        "atomic_set"):
                 raise NativeError("native backend: `%s` is not supported yet"
                                   % name, ln)
             for a in n[2]:

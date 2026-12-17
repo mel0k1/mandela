@@ -1,0 +1,3 @@
+def w(x: int) -> int:
+    return x
+spawn(w)

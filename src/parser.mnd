@@ -207,6 +207,9 @@ def p_def() -> Node:
     return mk_def(name.val, tps, params, ret, body, name.line, name.col)
 
 def p_type() -> str:
+    if p_at("kw", "nil"):
+        p_next()
+        return "nil"
     let t = p_expect("id", "", "a type name")
     if t.val == "list":
         p_expect("op", "[", "`[` after `list`")

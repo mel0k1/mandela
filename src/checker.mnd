@@ -197,7 +197,7 @@ def ck_valid_type(t: str) -> bool:
         return true
     if ck_in_list(c_tps, t):
         return true
-    if t == "int" or t == "f64" or t == "str" or t == "bool" or t == "nil" or t == "Arena":
+    if t == "int" or t == "f64" or t == "str" or t == "bool" or t == "nil" or t == "Arena" or t == "Mutex" or t == "Atomic":
         return true
     if ck_find_struct(t) != nil:
         let mut ie = ck_lookup(t)
@@ -218,6 +218,8 @@ def ck_valid_type(t: str) -> bool:
         if ci < 0:
             return false
         return ck_res_arg_ok(substr(inner, 0, ci)) and ck_res_arg_ok(substr(inner, ci + 1, len(inner) - ci - 1))
+    if len(t) >= 9 and substr(t, 0, 7) == "thread[" and substr(t, len(t) - 1, 1) == "]":
+        return ck_valid_type(substr(t, 7, len(t) - 8))
     if ck_is_ptr(t):
         return ck_valid_type(ck_ptr_elem(t))
     let bi = ck_top_bracket(t)
@@ -451,6 +453,14 @@ def ck_comma_at(s: str) -> int:
             return i
         i = i + 1
     return -1
+
+def ck_is_thread(t: str) -> bool:
+    if len(t) < 9 or substr(t, 0, 7) != "thread[" or substr(t, len(t) - 1, 1) != "]":
+        return false
+    return ck_valid_type(substr(t, 7, len(t) - 8))
+
+def ck_thread_ret(t: str) -> str:
+    return substr(t, 7, len(t) - 8)
 
 def ck_is_result(t: str) -> bool:
     if len(t) < 8 or substr(t, 0, 7) != "Result[" or substr(t, len(t) - 1, 1) != "]":
@@ -2082,6 +2092,63 @@ def ck_call(node: Node) -> str:
         ck_arity(1, n, pos)
         ck_typed_arg(args[0], "str")
         return "bool"
+    if name == "spawn":
+        if n < 1:
+            ck_err("E0061", "spawn takes a function and its arguments, but none were supplied", pos[0], pos[1])
+            return "thread[nil]"
+        let ft = ck_expr(args[0])
+        if not ck_is_fn(ft):
+            ck_err("E0308", "spawn expects a function as its first argument, found `" + ft + "`", args[0].line, args[0].col)
+            return "thread[nil]"
+        let mut rest: list[Node] = []
+        let mut si = 1
+        while si < n:
+            push(rest, args[si])
+            si = si + 1
+        let mut rt = ck_check_fnval(ft, rest, pos)
+        if rt == "":
+            rt = "nil"
+        return "thread[" + rt + "]"
+    if name == "join":
+        ck_arity(1, n, pos)
+        let t = ck_expr(args[0])
+        if not ck_is_thread(t):
+            ck_err("E0308", "join expects a thread handle, found `" + t + "`", args[0].line, args[0].col)
+            return "int"
+        return ck_thread_ret(t)
+    if name == "mutex_new":
+        ck_arity(0, n, pos)
+        return "Mutex"
+    if name == "mutex_lock":
+        ck_arity(1, n, pos)
+        ck_typed_arg(args[0], "Mutex")
+        if c_unsafe == 0:
+            ck_err("E0133", "call to `mutex_lock` is unsafe and requires an `unsafe` block", pos[0], pos[1])
+        return "nil"
+    if name == "mutex_unlock":
+        ck_arity(1, n, pos)
+        ck_typed_arg(args[0], "Mutex")
+        if c_unsafe == 0:
+            ck_err("E0133", "call to `mutex_unlock` is unsafe and requires an `unsafe` block", pos[0], pos[1])
+        return "nil"
+    if name == "atomic_new":
+        ck_arity(1, n, pos)
+        ck_typed_arg(args[0], "int")
+        return "Atomic"
+    if name == "atomic_add":
+        ck_arity(2, n, pos)
+        ck_typed_arg(args[0], "Atomic")
+        ck_typed_arg(args[1], "int")
+        return "int"
+    if name == "atomic_get":
+        ck_arity(1, n, pos)
+        ck_typed_arg(args[0], "Atomic")
+        return "int"
+    if name == "atomic_set":
+        ck_arity(2, n, pos)
+        ck_typed_arg(args[0], "Atomic")
+        ck_typed_arg(args[1], "int")
+        return "nil"
     if name == "args":
         if n != 0:
             ck_err("E0061", "this function takes 0 arguments but " + str(n) + " were supplied", pos[0], pos[1])

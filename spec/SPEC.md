@@ -1102,6 +1102,38 @@ command and take part in the build cache key, so changing the flags
 rebuilds. The direct machine-code backend does not support extern
 functions yet; programs using them build through the C toolchain.
 
+## 19. Concurrency: `spawn`, `join`, `Mutex` and `Atomic`
+
+`spawn(f, args...)` starts a thread that calls the function value `f`
+with deeply copied arguments and returns a handle typed `thread[R]`,
+where `R` is the function's return type. `join(h)` waits for the
+thread and returns its result, copied into the caller's own arena; a
+handle can be joined once, and a second `join` panics. Every thread
+allocates from its own bump arena: the arguments cross the boundary by
+deep copy, the result crosses back the same way at `join`, and the
+child's arena is released after the copy. A panic inside a thread
+terminates the whole process, like any other panic.
+
+```text
+let h = spawn(sum_up, 100)
+print(join(h))
+```
+
+`Mutex` and `Atomic` are shared objects. `mutex_new()` returns one;
+`mutex_lock(m)` and `mutex_unlock(m)` wrap a critical section and
+require an `unsafe` block. `atomic_new(n)`, `atomic_add(a, k)`,
+`atomic_get(a)` and `atomic_set(a, k)` update one integer word without
+a lock. Global variables are process-wide statics, so threads see the
+same globals: an `int` global guarded by a mutex is the simplest
+shared state, and an `Atomic` is the lock-free one.
+
+Function pairs cross the boundary, but the captured environment of a
+closure stays shared: threads must not mutate captured mutable values
+(strings are immutable and safe). `ptr[T]` copies its slots; arenas
+and thread handles cannot cross a spawn boundary at all. `nil` is now
+writable as a type (`def f() -> nil`, `list[thread[nil]]`). The direct
+machine-code backend does not support the concurrency builtins yet.
+
 In v0.8 the C backend compiles the whole import graph: each module is lowered
 once, its top-level names are placed under a module prefix (`err.die_parse`
 becomes `mnd_fn_err__die_parse`), and module top-level statements run in an
