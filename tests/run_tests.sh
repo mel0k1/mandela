@@ -586,6 +586,52 @@ if command -v "${CC:-cc}" >/dev/null 2>&1; then
     rm -rf "$sbdir"
 fi
 
+# v1.28: python-free bootstrap — the C seed (bootstrap/stage0.c) compiles
+# the compiler source and its C must match the self-built compiler's byte
+# for byte; the python reference must agree with the seed too; and the
+# wrapper must self-build a missing mandela-bin through the seed
+if command -v "${CC:-cc}" >/dev/null 2>&1; then
+    s0dir="$(mktemp -d /tmp/mandela_s0.XXXXXX)"
+    if "${CC:-cc}" -O2 -o "$s0dir/stage0" "$ROOT/bootstrap/stage0.c" -lm 2>/dev/null; then
+        "$s0dir/stage0" "$ROOT/src/main.mnd" -- build "$ROOT/src/main.mnd" > "$s0dir/seed.c" 2>/dev/null
+        "$ROOT/bin/mandela" build "$ROOT/src/main.mnd" --emit c -o "$s0dir/self.c" >/dev/null 2>&1
+        if [ -e "$s0dir/seed.c" ] && [ -e "$s0dir/self.c" ] && \
+                cmp -s "$s0dir/seed.c" "$s0dir/self.c"; then
+            pass=$((pass + 1))
+        else
+            fail=$((fail + 1))
+            echo "FAIL stage0: seed C differs from the compiler's own emission"
+        fi
+        python3 "$ROOT/bootstrap/mandela.py" "$ROOT/src/main.mnd" -- build "$ROOT/src/main.mnd" > "$s0dir/py.c" 2>/dev/null
+        if cmp -s "$s0dir/py.c" "$s0dir/seed.c"; then
+            pass=$((pass + 1))
+        else
+            fail=$((fail + 1))
+            echo "FAIL stage0: python reference disagrees with the seed"
+        fi
+    else
+        fail=$((fail + 1))
+        echo "FAIL stage0: the C seed does not compile"
+    fi
+    rm -rf "$s0dir"
+    # wrapper self-build: hide the binary, one command must rebuild it
+    # through the seed with cc only
+    saved_bin=""
+    if [ -x "$ROOT/build/mandela-bin" ]; then
+        saved_bin="$ROOT/build/mandela-bin"
+        mv "$saved_bin" "$ROOT/build/mandela-bin.saved"
+    fi
+    if out="$("$ROOT/bin/mandela" version 2>&1)" && \
+            printf '%s' "$out" | grep -qE "Mandela v1\.28" && \
+            [ -x "$ROOT/build/mandela-bin" ]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+        echo "FAIL stage0: wrapper did not self-build mandela-bin (got '$out')"
+    fi
+    rm -f "$ROOT/build/mandela-bin.saved"
+fi
+
 # v1.27: fmt — canonical output is idempotent and preserves semantics over
 # every positive test
 tmpd="$(mktemp -d)"
@@ -652,7 +698,7 @@ else
 fi
 
 # v1.27: toolchain packaging — the version command answers on both engines
-if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.27"; then
+if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.28"; then
     pass=$((pass + 1))
 else
     fail=$((fail + 1))

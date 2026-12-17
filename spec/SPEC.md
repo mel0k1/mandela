@@ -1232,14 +1232,15 @@ The default engine behind `mandela check`, `lex`, `ast` and `version` is the
 self-built native compiler:
 
 - `make bootstrap` builds `build/mandela-bin` — the compiler built from its
-  own source through the C backend — and the wrapper uses it for all
-  front-end commands. Checking the compiler's own source drops from ~13 s
-  under the bootstrap interpreter to ~0.2 s.
+  own source — and the wrapper uses it for all front-end commands. Checking
+  the compiler's own source drops from ~13 s under the reference interpreter
+  to ~0.2 s.
 - `bin/mandela` resolves the engine in order: `$MANDALA_BIN`, then
-  `build/mandela-bin` (or `mandela-bin` next to the wrapper), then the
-  bootstrap interpreter. `MANDALA_BOOTSTRAP=1` forces the bootstrap engine.
-  Without a built binary every command transparently falls back, so a fresh
-  clone works out of the box.
+  `build/mandela-bin` (or `mandela-bin` next to the wrapper), then — since
+  v1.28 — a self-build through the C seed when no binary exists yet, and
+  only after that the Python reference. `MANDALA_BOOTSTRAP=1` forces the
+  reference engine. Without a built binary every command transparently
+  falls back, so a fresh clone works out of the box with cc alone.
 - `make install` runs `install.sh [PREFIX]` (default `~/.local`): the
   installer puts the toolchain into `$PREFIX/share/mandela`, symlinks
   `mandela` into `$PREFIX/bin`, and self-builds the compiler from `src/`
@@ -1249,6 +1250,58 @@ self-built native compiler:
 - `make release` produces `dist/mandela-v<VERSION>.tar.gz`: the toolchain
   tree (`src/`, `bootstrap/`, `spec/`, `tests/`, `bin/`, `Makefile`,
   `install.sh`) plus the prebuilt native compiler for the host architecture.
-  The bootstrap layer stays in the package as the builder (code generation
-  for `mandela build`, the `run` interpreter, the fallback engine); front-end
-  checking no longer touches it once `mandela-bin` is built.
+  The Python layer stays in the package as the reference engine and the
+  fallback (`MANDALA_BOOTSTRAP=1`); once `mandela-bin` exists nothing in
+  the front-end touches it.
+
+## 22. Bootstrap: python-free self-hosting (v1.28)
+
+Since v1.28 the first stage of the build needs nothing but a C compiler.
+`bootstrap/stage0.c` is a hand-written C interpreter for the subset of
+Mandela the compiler source itself uses, and it is the seed that breaks
+the last dependency of the toolchain on Python:
+
+```bash
+cc -O2 -o build/stage0 bootstrap/stage0.c -lm
+./build/stage0 src/main.mnd -- build src/main.mnd > build/mandela-stage1.c
+cc -O2 -o build/mandela-stage1 build/mandela-stage1.c -lm
+./build/mandela-stage1 build src/main.mnd > build/mandela-stage2.c
+cmp build/mandela-stage1.c build/mandela-stage2.c   # fixed point
+cc -O2 -o build/mandela-bin build/mandela-stage2.c -lm
+```
+
+`make bootstrap` runs exactly these three stages and `make reference`
+adds the comparison leg: the Python reference interpreter
+(`bootstrap/mandela.py`) runs the same compiler source, and its emitted
+C must be byte-identical to stage 0's. Three engines now exist for the
+compiler source — the C seed, the Python reference and the self-built
+native compiler — and all three agree on the output byte for byte.
+
+stage0 covers the core language and the runtime the compiler source
+exercises: modules and packages with the same search order and circular
+import detection, structs with methods, enums and `match` with the
+same arm semantics, lambdas with the same free-variable capture
+analysis, insertion-ordered dicts that iterate exactly like the
+reference's Python dicts, UTF-32 strings indexed by code point, i64
+wrap-around arithmetic, Python-repr float formatting (the codegen emits
+float literals through the `str()` builtin, so this has to be exact),
+and the full set of list/string/dict methods plus the file, process,
+environment and bytes built-ins. What it deliberately does not carry
+is the concurrency and FFI layer: `spawn`, `join`, `Mutex`, `Atomic`
+and calls to `extern` functions fail with a clear stage0 error — those
+need the native toolchain, and the compiler source never reaches them.
+
+Errors unwind the same way the reference reports them: checker
+diagnostics go through the compiler source itself; a stage0-level
+failure prints `panic: ...` (exit 101), `error: ...` with the
+`--> file:line:col` pointer (exit 1), or the `fatal`/`exit` message
+with its code, so a broken tree fails loudly before any C is emitted.
+
+The wrapper closes the loop on a fresh checkout: with no
+`build/mandela-bin` and a C compiler present, `bin/mandela` self-builds
+one through the seed (compile stage0, emit the compiler's C, cc it)
+before falling back to the Python reference. Python stays in the tree
+as the reference engine — the second engine of every positive test, the
+`run` interpreter under `MANDALA_BOOTSTRAP=1`, and the agreement check
+in `make reference` — but no build or install step requires it:
+`install.sh` self-builds through the seed with cc alone.
