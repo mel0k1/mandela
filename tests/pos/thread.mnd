@@ -12,6 +12,24 @@ def mutate(l: list[int]) -> int:
     l[0] = 999
     return len(l)
 
+def pusher(l: list[int], m: Mutex, k: int) -> nil:
+    let mut i = 0
+    while i < k:
+        unsafe:
+            mutex_lock(m)
+            push(l, i)
+            mutex_unlock(m)
+        i = i + 1
+    return
+
+def putter(d: dict[str, int], m: Mutex) -> nil:
+    unsafe:
+        mutex_lock(m)
+        d["from-thread"] = 42
+        d["a"] = d["a"] + 1
+        mutex_unlock(m)
+    return
+
 def adder(a: Atomic, k: int) -> nil:
     let mut i = 0
     while i < k:
@@ -34,29 +52,45 @@ let h2 = spawn(sum_up, 200)
 print(join(h1))
 print(join(h2))
 
+# a list crosses by reference: the child's mutation is visible here
 let xs = [1, 2, 3]
 print(join(spawn(mutate, xs)))
 print(xs[0])
 
-let f = fn(x: int) -> int: return x + 1
-print(join(spawn(f, 41)))
+# a dict crosses by reference too
+let d = {"a": 1}
+join(spawn(putter, d, mutex_new()))
+print(d["from-thread"])
+print(d["a"])
+print(len(d))
 
-let a = atomic_new(0)
+# four threads push into one shared list under a mutex
+let m = mutex_new()
+let ys: list[int] = []
 let mut hs: list[thread[nil]] = []
 let mut i = 0
 while i < 4:
-    push(hs, spawn(adder, a, 250))
+    push(hs, spawn(pusher, ys, m, 100))
     i = i + 1
 for h in hs:
     join(h)
-print(atomic_get(a))
+print(len(ys))
 
-let m = mutex_new()
-let mut hs2: list[thread[nil]] = []
+let a = atomic_new(0)
+let mut hs3: list[thread[nil]] = []
 let mut j = 0
 while j < 4:
-    push(hs2, spawn(bumper, m, 250))
+    push(hs3, spawn(adder, a, 250))
     j = j + 1
+for h in hs3:
+    join(h)
+print(atomic_get(a))
+
+let mut hs2: list[thread[nil]] = []
+let mut k = 0
+while k < 4:
+    push(hs2, spawn(bumper, m, 250))
+    k = k + 1
 for h in hs2:
     join(h)
 print(locked)

@@ -9,8 +9,8 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.28%20python--free%20bootstrap-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-339%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v1.29%20shared%20threads-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-343%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -279,7 +279,7 @@ the seed on first use.
 ./bin/mandela ast file.mnd              # AST dump as s-expressions (debug)
 ```
 
-## v1.28 features
+## v1.29 features
 
 - Modules and packages: `import`, `import ... as`, `from ... import ...`;
   a module is a `.mnd` file, a package is a directory with or without
@@ -586,6 +586,16 @@ the seed on first use.
   analysis, python-like ordered dict iteration, UTF-32 strings, i64
   wrap-around, python-repr floats) plus the whole IO/system set;
   threads and FFI stay out of it — they live in the native toolchain
+- Shared collections and ptr through FFI (v1.29): spawn/join pass
+  lists, dicts and structs by reference — both threads see the same
+  object, mutations are visible on both sides of the boundary, and
+  shared collections are guarded with a Mutex; the child chunk chain is
+  no longer released at join (shared objects live in it). ptr[T]
+  crosses the FFI boundary as an opaque C address: an extern can return
+  a pointer (malloc, library handles), it can be passed to another
+  extern, shifted with pointer arithmetic and checked with is_null;
+  NULL reads as nil; alloc() views stay Mandela-value memory and panic
+  at the boundary with a clear message
 
 ## Roadmap
 
@@ -628,6 +638,7 @@ the seed on first use.
 | v1.26 | System library: time, environment, processes with pipes, directory and file metadata, bytes for FFI |
 | v1.27 | Tooling: mandela fmt, mandela test with the assert module, a minimal LSP |
 | v1.28 | Python-free bootstrap: the stage0 C seed compiles the compiler to C itself, make bootstrap without python3, make reference cross-checks the seed, the wrapper self-builds on a fresh clone |
+| v1.29 | Limitation cleanup: lists, dicts and structs are shared across threads (spawn/join by reference), ptr[T] crosses the FFI as an opaque C address |
 
 ## Language roadmap
 
@@ -669,16 +680,26 @@ interpreter must emit the same C. Python stays in the repository as the
 reference engine (the second run of every positive test, `run` under
 `MANDALA_BOOTSTRAP=1`), but no build or install step needs it.
 
-The next frontier is the v1.29 limitation cleanup: lists and dicts
-shared between threads (today the spawn boundary deep-copies them) and
-`ptr[T]` across the FFI boundary (today only int, f64, bool, str and
-bytes cross it). Beyond that — the idea of a stage0 written in Mandela
-itself: a seed compiled by the compiler's own compiler.
+The v1.29 limitation cleanup shipped: lists, dicts and structs cross
+the spawn boundary by reference — both threads see the same object,
+mutations are visible on both sides, and shared collections are guarded
+with a Mutex; only arenas, thread handles (both panic, even nested) and
+ptr, which still copies its slots, stay excluded. ptr[T] now crosses
+the FFI boundary too: an extern returns a C address as an opaque
+pointer (NULL reads as nil through is_null), it can be passed to
+another extern and shifted with arithmetic; alloc() views point at
+Mandela values and panic at the boundary. The child chunk chain is no
+longer released at join: shared objects live in it until process exit,
+like everything else in the no-collector memory model.
+
+The next frontier — the idea of a stage0 written in Mandela itself: a
+seed compiled by the compiler's own compiler, leaving not a single
+hand-written line of C in the tree.
 
 ## Development
 
 ```bash
-make test        # 339 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, string and literal interning, find_from method, equality fast path, lexer dispatch, byte-level ASCII fast path, char count at creation, balanced escape decoding, FFI and extern declarations, threads over pthreads, system library and bytes, formatter, test runner and a minimal LSP, toolchain version, native-build parity, compiler self-build with fixed point and the python-free bootstrap (seed byte parity, reference agreement, wrapper self-build)
+make test        # 343 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, string and literal interning, find_from method, equality fast path, lexer dispatch, byte-level ASCII fast path, char count at creation, balanced escape decoding, FFI and extern declarations, FFI pointers ptr[T], threads over pthreads with shared collections, system library and bytes, formatter, test runner and a minimal LSP, toolchain version, native-build parity, compiler self-build with fixed point and the python-free bootstrap (seed byte parity, reference agreement, wrapper self-build)
 make reference   # the reference python interpreter must emit the same C as the seed
 ```
 

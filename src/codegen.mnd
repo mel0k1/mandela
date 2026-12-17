@@ -1260,6 +1260,8 @@ def cg_c_ffi_type(t: str) -> str:
         return "double"
     if t == "bool":
         return "int"
+    if len(t) >= 5 and substr(t, 0, 4) == "ptr[":
+        return "void *"
     return "char *"
 
 def cg_c_ffi_ret(t: str) -> str:
@@ -1274,6 +1276,8 @@ def cg_c_ffi_arg(t: str, v: str) -> str:
         return v + ".u.f"
     if t == "bool":
         return v + ".u.b"
+    if len(t) >= 5 and substr(t, 0, 4) == "ptr[":
+        return "mnd_ffi_ptr_arg(" + v + ")"
     if t == "bytes":
         return "((char *)" + v + ".u.by->data)"
     return v + ".u.s->data"
@@ -1285,6 +1289,8 @@ def cg_c_ffi_retv(t: str, v: str) -> str:
         return "mnd_f64_v(" + v + ")"
     if t == "bool":
         return "mnd_bool_v(" + v + " != 0)"
+    if len(t) >= 5 and substr(t, 0, 4) == "ptr[":
+        return "mnd_ffi_ptr_ret(" + v + ")"
     return "mnd_str_from_c(" + v + ")"
 
 def cg_gen_ext_call(spec: str, es: list[str]) -> str:

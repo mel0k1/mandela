@@ -49,10 +49,15 @@ let CK_BUILTINS = ["print", "eprint", "len", "str", "int", "f64", "chr", "ord",
 
 def ck_ffi_type(t: str) -> bool:
     # bytes crosses as a raw char* buffer the C side may write into; a
-    # bytes return would be a char* with no length, so it stays rejected
+    # bytes return would be a char* with no length, so it stays rejected;
+    # ptr[T] crosses as an opaque C address since v1.29
+    if len(t) >= 5 and substr(t, 0, 4) == "ptr[":
+        return true
     return t == "int" or t == "f64" or t == "bool" or t == "str" or t == "bytes"
 
 def ck_ffi_ret(t: str) -> bool:
+    if len(t) >= 5 and substr(t, 0, 4) == "ptr[":
+        return true
     return t == "int" or t == "f64" or t == "bool" or t == "str" or t == "nil"
 
 def ck_find_ext(name: str) -> bool:
@@ -75,10 +80,10 @@ def ck_collect_extern(e: Node):
     let mut ptypes: list[str] = []
     for p in e.ps:
         if not ck_ffi_type(p.b):
-            ck_err("E0620", "type `" + p.b + "` cannot cross the FFI boundary; FFI types are int, f64, bool, str and bytes", p.line, p.col)
+            ck_err("E0620", "type `" + p.b + "` cannot cross the FFI boundary; FFI types are int, f64, bool, str, bytes and ptr[T]", p.line, p.col)
         push(ptypes, p.b)
     if not ck_ffi_ret(e.s2):
-        ck_err("E0620", "type `" + e.s2 + "` cannot cross the FFI boundary; FFI types are int, f64, bool and str, plus nil for the return", e.line, e.col)
+        ck_err("E0620", "type `" + e.s2 + "` cannot cross the FFI boundary; FFI types are int, f64, bool, str and ptr[T], plus nil for the return", e.line, e.col)
     push(c_funcs, mk_fnsig(name, ptypes, e.s2, []))
     push(c_ext_names, name)
     push(c_mod_exts, err_cur_path() + "|" + name)

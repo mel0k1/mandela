@@ -372,12 +372,29 @@ def bi_write_stdout(args, ip):
     return None
 
 
-def _spawn_arg(a):
-    # fn values (3-tuples) and extern handles (4-tuples) cross by
-    # reference, mirroring the C runtime's shared closure environment
-    if isinstance(a, tuple):
-        return a
-    return copy.deepcopy(a)
+def _spawn_share_check(v, _depth=0):
+    # values cross a spawn boundary by reference (v1.29): strings are
+    # immutable, lists/dicts/structs are shared, so both threads see the
+    # same objects; arenas and thread handles can never be shared
+    if _depth > 100000:
+        raise Panic("spawn argument nesting is too deep")
+    if isinstance(v, MndArena):
+        raise Panic("an arena value cannot cross a spawn boundary")
+    if isinstance(v, PyThread):
+        raise Panic("a thread handle cannot cross a spawn boundary")
+    if isinstance(v, list):
+        for x in v:
+            _spawn_share_check(x, _depth + 1)
+    elif isinstance(v, MStruct):
+        for val in v.vals.values():
+            _spawn_share_check(val, _depth + 1)
+    elif isinstance(v, MndDict):
+        for k, x in v.d.items():
+            _spawn_share_check(k, _depth + 1)
+            _spawn_share_check(x, _depth + 1)
+    elif isinstance(v, MndPtr):
+        for slot in v.slots:
+            _spawn_share_check(slot, _depth + 1)
 
 
 def bi_spawn(args, ip):
@@ -391,7 +408,12 @@ def bi_spawn(args, ip):
     if len(args) - 1 != nparams:
         raise Panic("function passed to spawn takes %d argument(s) but %d "
                     "were given" % (nparams, len(args) - 1))
-    cargs = [_spawn_arg(a) for a in args[1:]]
+    for a in args[1:]:
+        _spawn_share_check(a)
+    # ptr views still copy their slots, mirroring the C runtime; every
+    # other value crosses by reference
+    cargs = [copy.deepcopy(a) if isinstance(a, MndPtr) else a
+             for a in args[1:]]
     box = {}
 
     def run():
@@ -422,7 +444,8 @@ def bi_join(args, ip):
         raise Panic("the thread has already been joined")
     h.t.join()
     h.joined = True
-    return copy.deepcopy(h.box.get("r"))
+    # the result crosses by reference (v1.29)
+    return h.box.get("r")
 
 
 def bi_mutex_new(args, ip):
@@ -1582,7 +1605,9 @@ def ml_eq(a, b):
     if isinstance(a, MndPtr) or isinstance(b, MndPtr):
         if not (isinstance(a, MndPtr) and isinstance(b, MndPtr)):
             return False
-        return a.slots is b.slots and a.off == b.off
+        if a.off != b.off:
+            return False
+        return a.slots is b.slots or (len(a.slots) == 0 and len(b.slots) == 0)
     if isinstance(a, float) or isinstance(b, float):
         return isinstance(a, float) and isinstance(b, float) and a == b
     return a == b
@@ -2805,6 +2830,15 @@ class Interp:
                 cb = ctypes.create_string_buffer(bytes(v.buf))
                 cargs.append(cb)
                 bytes_args.append((v, cb))
+            elif t.startswith("ptr["):
+                if isinstance(v, MndPtr):
+                    if v.slots:
+                        raise Panic("only opaque pointers cross the FFI boundary")
+                    cargs.append(ctypes.c_void_p(v.off))
+                elif v is None:
+                    cargs.append(ctypes.c_void_p())
+                else:
+                    raise Panic("FFI: a ptr argument must be a ptr or nil")
             elif t == "f64":
                 cargs.append(ctypes.c_double(v))
             elif t == "bool":
@@ -2821,6 +2855,8 @@ class Interp:
             fn.restype = ctypes.c_int
         elif ret == "nil":
             fn.restype = None
+        elif isinstance(ret, str) and ret.startswith("ptr["):
+            fn.restype = ctypes.c_void_p
         else:
             fn.restype = ctypes.c_longlong
         r = fn(*cargs)
@@ -2838,6 +2874,10 @@ class Interp:
             return r != 0
         if ret == "nil":
             return None
+        if isinstance(ret, str) and ret.startswith("ptr["):
+            if r is None:
+                return None
+            return MndPtr([], 0, r, None)
         if ret == "f64":
             return float(r)
         return r

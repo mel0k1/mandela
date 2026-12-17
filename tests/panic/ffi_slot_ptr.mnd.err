@@ -1,0 +1,1 @@
+only opaque pointers cross the FFI boundary

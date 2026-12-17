@@ -1,0 +1,19 @@
+extern def malloc(n: int) -> ptr[u8]
+extern def free(p: ptr[u8]) -> nil
+extern def memcmp(a: ptr[u8], b: ptr[u8], n: int) -> int
+
+let p = malloc(64)
+if is_null(p):
+    fatal("malloc failed")
+if p != p:
+    fatal("pointer identity broken")
+if memcmp(p, p, 64) != 0:
+    fatal("memcmp against itself must be zero")
+free(p)
+
+# a failed allocation returns NULL, which reads as nil through is_null
+let q = malloc(4611686018427387904)
+if not is_null(q):
+    free(q)
+    fatal("a 2^62-byte allocation must fail")
+print("ffi ptr ok")
