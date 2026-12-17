@@ -1169,6 +1169,39 @@ C side may fill it, the content lands back in the caller's buffer, and
 the results are read with `bytes_get`. A `bytes` return type is
 rejected (E0620), because a `char *` carries no length.
 
+## 21. Tooling: fmt, test, lsp
+
+`mandela fmt [-w] file...` formats source files on top of the same
+token stream the compiler reads: four-space indentation, single spaces
+around operators and after commas and colons, no space before
+separators or after openers, calls and indexes hugged, at most one
+blank line between definitions, and `#` comments kept verbatim on
+their lines. Formatting twice changes nothing, and formatting never
+changes what a program does: the suite reformats every positive test
+and compares the program output before and after.
+
+`mandela test [paths...]` walks the given files or directories and
+runs every `test_*.mnd` and `*_test.mnd` it finds. Each file is one
+test: the toolchain checks it and then runs it, and a non-zero exit, a
+type error, a runtime panic or a failed assert, fails the test with
+its output shown next to it. The summary line counts both sides and
+the exit code is 1 when anything failed.
+
+The assert module ships with the toolchain in `stdlib/assert.mnd`,
+resolved through `MANDELA_STDLIB`: `assert.ok(cond, msg)`,
+`assert.eq_int`, `assert.eq_str` and `assert.approx(a, b, eps)` fail
+with a message that names the expected and the actual value, so the
+failure line in the test output explains itself.
+
+`mandela lsp` speaks a minimal Language Server Protocol over stdio:
+initialize, didOpen and didChange with full-text sync, diagnostics
+pushed after every change, shutdown and exit. Every diagnostic carries
+the checker's code, message and position. A document with a syntax
+error produces one pointed diagnostic instead of killing the server:
+the check runs in a child process (`check <file> --json-errors`, the
+error count first, then one tab-separated record per error), so the
+server survives whatever the document contains.
+
 In v0.8 the C backend compiles the whole import graph: each module is lowered
 once, its top-level names are placed under a module prefix (`err.die_parse`
 becomes `mnd_fn_err__die_parse`), and module top-level statements run in an

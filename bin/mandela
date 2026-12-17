@@ -23,6 +23,9 @@ set -euo pipefail
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 ROOT="$(cd "$(dirname "$SELF")/.." && pwd)"
+export MANDALA_EXE="$SELF"
+export MANDELA_STDLIB="${MANDELA_STDLIB:-$ROOT/stdlib}"
+MANDALA_SELF=""
 HOST="$ROOT/bootstrap/mandela.py"
 CODEGEN="$ROOT/bootstrap/codegen.py"
 NATIVE="$ROOT/bootstrap/native.py"
@@ -508,7 +511,12 @@ case "$cmd" in
         f="${1:-}"
         if [ -z "$f" ]; then usage; exit 1; fi
         if nb="$(native_bin)"; then
+            MANDALA_SELF="$nb"
+            export MANDALA_SELF
             if [ "$cmd" = "check" ]; then
+                if [ "${2:-}" = "--json-errors" ]; then
+                    exec "$nb" check "$f" "${@:2}"
+                fi
                 NB="$nb"
                 wrapper_check "$f"
                 exit $?
@@ -516,6 +524,13 @@ case "$cmd" in
             exec "$nb" "$cmd" "$f"
         fi
         exec python3 "$HOST" "$ENTRY" -- "$cmd" "$f"
+        ;;
+    fmt|test|lsp)
+        if nb="$(native_bin)"; then
+            exec "$nb" "$cmd" "$@"
+        fi
+        echo "mandela $cmd needs the self-hosted compiler (run 'make bootstrap')" >&2
+        exit 1
         ;;
     deps)
         f="${1:-}"

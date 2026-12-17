@@ -35,6 +35,7 @@ struct LexState:
     indents: list[int]
     depth: int
     line: int
+    cm: str
 
 struct Indent:
     rest: str

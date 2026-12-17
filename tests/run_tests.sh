@@ -586,8 +586,73 @@ if command -v "${CC:-cc}" >/dev/null 2>&1; then
     rm -rf "$sbdir"
 fi
 
-# v1.26: toolchain packaging — the version command answers on both engines
-if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.26"; then
+# v1.27: fmt — canonical output is idempotent and preserves semantics over
+# every positive test
+tmpd="$(mktemp -d)"
+fmt_bad=0
+fmt_n=0
+for f in "$ROOT"/tests/pos/*.mnd; do
+    fmt_n=$((fmt_n + 1))
+    if ! "$ROOT/bin/mandela" fmt "$f" > "$tmpd/one.mnd" 2>/dev/null; then
+        fmt_bad=$((fmt_bad + 1))
+        echo "FAIL fmt (emit): $f"
+        continue
+    fi
+    "$ROOT/bin/mandela" fmt "$tmpd/one.mnd" > "$tmpd/two.mnd" 2>/dev/null
+    if ! cmp -s "$tmpd/one.mnd" "$tmpd/two.mnd"; then
+        fmt_bad=$((fmt_bad + 1))
+        echo "FAIL fmt (idempotence): $f"
+    fi
+    a="$("$ROOT/bin/mandela" run "$f" 2>&1; echo "rc$?")"
+    b="$("$ROOT/bin/mandela" run "$tmpd/one.mnd" 2>&1 | sed "s|$tmpd/one.mnd|X|g"; echo "rc$?")"
+    if [ "$a" != "$b" ]; then
+        fmt_bad=$((fmt_bad + 1))
+        echo "FAIL fmt (semantics): $f"
+        diff <(printf '%s\n' "$a") <(printf '%s\n' "$b") | head -6
+    fi
+done
+rm -rf "$tmpd"
+if [ "$fmt_bad" -eq 0 ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL fmt over $fmt_n pos files ($fmt_bad broken)"
+fi
+
+# v1.27: mandela test — discovery, pass/fail accounting, exit codes
+tr_out="$("$ROOT/bin/mandela" test "$ROOT/tests/tooling" 2>&1)"
+tr_rc=$?
+if [ "$tr_rc" -eq 1 ] \
+   && printf '%s\n' "$tr_out" | grep -q "ok .*test_ok_test.mnd" \
+   && printf '%s\n' "$tr_out" | grep -q "FAIL .*test_bad_test.mnd" \
+   && printf '%s\n' "$tr_out" | grep -q "passed 1, failed 1"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL mandela test (mixed) leg rc=$tr_rc"
+    printf '%s\n' "$tr_out" | tail -4
+fi
+tr_out="$("$ROOT/bin/mandela" test "$ROOT/tests/tooling/test_ok_test.mnd" 2>&1)"
+tr_rc=$?
+if [ "$tr_rc" -eq 0 ] && printf '%s\n' "$tr_out" | grep -q "passed 1, failed 0"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL mandela test (single file) leg"
+    printf '%s\n' "$tr_out"
+fi
+
+# v1.27: lsp — initialize, diagnostics on open and change, shutdown
+lsp_out="$(python3 "$ROOT/tests/lsp_client.py" "$ROOT/bin/mandela" 2>/dev/null)"
+if [ "$lsp_out" = "lsp ok" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL lsp leg: $lsp_out"
+fi
+
+# v1.27: toolchain packaging — the version command answers on both engines
+if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.27"; then
     pass=$((pass + 1))
 else
     fail=$((fail + 1))

@@ -2063,6 +2063,36 @@ static MndValue mnd_bi_bytes_to_str(MndValue b) {
     return mnd_ptr_v(MND_STR, mnd_str_new((const char *)b.u.by->data, b.u.by->len));
 }
 
+static MndValue mnd_bi_read_chunk(MndValue n) {
+    int64_t k = mnd_as_i64(n);
+    if (k < 0)
+        mnd_panic("read_chunk() expects a non-negative length");
+    if (k == 0)
+        return mnd_ptr_v(MND_STR, mnd_str_new("", 0));
+    char *buf = (char *)malloc((size_t)k);
+    if (buf == NULL)
+        mnd_panic("read_chunk: out of memory");
+    int64_t got = 0;
+    while (got < k) {
+        size_t r = fread(buf + got, 1, (size_t)(k - got), stdin);
+        if (r == 0)
+            break;
+        got += (int64_t)r;
+    }
+    MndValue v = mnd_ptr_v(MND_STR, mnd_str_new(buf, got));
+    free(buf);
+    return v;
+}
+
+static MndValue mnd_bi_write_stdout(MndValue s) {
+    if (s.tag != MND_STR)
+        mnd_panic("write_stdout() expects a str");
+    if (s.u.s->len > 0)
+        fwrite(s.u.s->data, 1, (size_t)s.u.s->len, stdout);
+    fflush(stdout);
+    return mnd_nil_v();
+}
+
 /* ---- threads (v1.25) ---------------------------------------------- */
 
 typedef struct MndMutex { pthread_mutex_t mx; } MndMutex;
@@ -3278,6 +3308,7 @@ class CodeGen:
             "bytes_new": "mnd_bi_bytes_new", "bytes_len": "mnd_bi_bytes_len",
             "bytes_get": "mnd_bi_bytes_get", "bytes_set": "mnd_bi_bytes_set",
             "str_to_bytes": "mnd_bi_str_to_bytes", "bytes_to_str": "mnd_bi_bytes_to_str",
+            "read_chunk": "mnd_bi_read_chunk", "write_stdout": "mnd_bi_write_stdout",
             "abs": "mnd_bi_abs", "sqrt": "mnd_bi_sqrt", "floor": "mnd_bi_floor",
             "ceil": "mnd_bi_ceil", "round": "mnd_bi_round", "pow": "mnd_bi_pow",
         }

@@ -17,7 +17,7 @@ NAME="mandela-v$VERSION"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/$NAME/prebuilt"
-for f in src bootstrap spec tests bin scripts Makefile install.sh README.md README_EN.md; do
+for f in src bootstrap spec tests bin scripts stdlib Makefile install.sh README.md README_EN.md; do
     cp -r "$ROOT/$f" "$STAGE/$NAME/$f"
 done
 ARCH="$(uname -m)"

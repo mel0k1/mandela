@@ -41,7 +41,7 @@ fi
 "$DEST/build/mandela-bin" check "$ROOT/src/main.mnd"
 echo "self-check of the compiler source: ok"
 
-for d in src bootstrap spec tests bin; do
+for d in src bootstrap spec tests bin stdlib; do
     rm -rf "$DEST/$d"
     cp -r "$ROOT/$d" "$DEST/$d"
 done
