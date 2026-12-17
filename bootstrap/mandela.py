@@ -5,6 +5,7 @@ Exists only to run the self-hosted compiler (src/*.mnd) and user programs
 until the toolchain emits native code. Not part of the language itself.
 """
 
+import ctypes
 import math
 import os
 import sys
@@ -366,6 +367,8 @@ class Parser:
                 items.append(self.parse_import())
             elif self.at("kw", "from"):
                 items.append(self.parse_from())
+            elif self.at("id", "extern") and self.extern_ahead():
+                items.append(self.parse_extern())
             else:
                 items.append(self.parse_stmt())
         return ["program", items, 1, 1]
@@ -503,6 +506,34 @@ class Parser:
             ret = self.parse_type()
         body = self.parse_block()
         return ["def", name[1], params, ret, body, name[2], name[3], tps]
+
+    def extern_ahead(self):
+        if self.i + 1 >= len(self.toks):
+            return False
+        nt = self.toks[self.i + 1]
+        return nt[0] == "kw" and nt[1] == "def"
+
+    def parse_extern(self):
+        self.next()
+        self.expect("kw", "def", "`def`")
+        name = self.expect("id", None, "function name")
+        self.expect("op", "(", "`(`")
+        params = []
+        if not self.at("op", ")"):
+            while True:
+                pn = self.expect("id", None, "parameter name")
+                self.expect("op", ":", "`:`")
+                pt = self.parse_type()
+                params.append([pn[1], pt, pn[2], pn[3]])
+                if not self.eat("op", ","):
+                    break
+        self.expect("op", ")", "`)`")
+        self.expect("op", "->", "`->`")
+        ret = self.parse_type()
+        body = []
+        if self.at("op", ":"):
+            body = self.parse_block()
+        return ["extern", name[1], params, ret, body, name[2], name[3]]
 
     def parse_type(self):
         t = self.expect("id", None, "a type name")
@@ -1981,11 +2012,15 @@ class Interp:
                     fnval = (item[2], item[4], menv)
                     menv.vars[item[1]] = fnval
                     mod.members[item[1]] = fnval
+                if item[0] == "extern":
+                    fnval = ("extern", item[1], [p[1] for p in item[2]], item[3])
+                    menv.vars[item[1]] = fnval
+                    mod.members[item[1]] = fnval
             for item in ast[1]:
                 if item[0] in ("import", "from"):
                     self.exec_stmt(item, menv)
             for item in ast[1]:
-                if item[0] not in ("def", "struct", "enum", "import", "from"):
+                if item[0] not in ("def", "extern", "struct", "enum", "import", "from"):
                     self.exec_stmt(item, menv)
             for k, v in menv.vars.items():
                 if k not in mod.members:
@@ -2362,6 +2397,8 @@ class Interp:
                             "were given" % (name, len(args)))
             return self.result_edef.build(
                 self.result_edef.tag_of(name), args)
+        if isinstance(f, tuple) and len(f) == 4 and f[0] == "extern":
+            return self.ext_call(f[1], f[2], f[3], args)
         if f is None or not isinstance(f, tuple):
             raise Panic("undefined function '%s'" % name)
         params, body, menv = f
@@ -2379,7 +2416,58 @@ class Interp:
             return e.value
         return None
 
+    def ext_call(self, name, pts, ret, args):
+        if not hasattr(self, "_ext_lib"):
+            self._ext_lib = ctypes.CDLL(None)
+        fn = getattr(self._ext_lib, name)
+        cargs = []
+        for i, t in enumerate(pts):
+            v = args[i]
+            if t == "str":
+                if not isinstance(v, str):
+                    raise Panic("FFI: argument %d of `%s` must be str"
+                                % (i + 1, name))
+                cargs.append(v.encode("utf-8"))
+            elif t == "f64":
+                cargs.append(ctypes.c_double(v))
+            elif t == "bool":
+                cargs.append(ctypes.c_int(1 if v else 0))
+            else:
+                cargs.append(ctypes.c_longlong(v))
+        sys.stdout.flush()
+        sys.stderr.flush()
+        if ret == "str":
+            fn.restype = ctypes.c_char_p
+        elif ret == "f64":
+            fn.restype = ctypes.c_double
+        elif ret == "bool":
+            fn.restype = ctypes.c_int
+        elif ret == "nil":
+            fn.restype = None
+        else:
+            fn.restype = ctypes.c_longlong
+        r = fn(*cargs)
+        # C-side stdio is buffered independently of Python's sys.stdout; a
+        # libc function that writes (puts, printf) would otherwise interleave
+        # out of order with the interpreter's own print output.
+        self._ext_lib.fflush(None)
+        if ret == "str":
+            if r is None:
+                return None
+            return r.decode("utf-8", "replace")
+        if ret == "bool":
+            return r != 0
+        if ret == "nil":
+            return None
+        if ret == "f64":
+            return float(r)
+        return r
+
     def call_fn(self, f, base, args, what):
+        if isinstance(f, tuple) and len(f) == 4 and f[0] == "extern":
+            if base is not None:
+                raise Panic("extern functions cannot be methods")
+            return self.ext_call(f[1], f[2], f[3], args)
         params, body, menv = f
         rest = params[1:] if base is not None else params
         if len(args) != len(rest):

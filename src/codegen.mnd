@@ -223,6 +223,12 @@ def cg_export(uidx: int, name: str) -> str:
                 push(vnames, v.s1)
                 push(arities, str(len(v.ps)))
             return "E" + "mnd_def_" + u.prefix + name + "|" + cg_join(vnames, ",") + "|" + cg_join(arities, ",")
+    for it in u.items:
+        if it.tag == "extern" and it.s1 == name:
+            let mut ts: list[str] = []
+            for p in it.ps:
+                push(ts, p.b)
+            return "X" + name + "|" + cg_join(ts, ",") + "|" + it.s2
     if cg_lcontains(u.fns, name):
         let mut ar = 0
         if u.fn_params.has(name):
@@ -377,6 +383,9 @@ let mut cg_main: list[str] = []
 let mut cg_tmpn = 0
 let mut cg_lit_n = 0
 let mut cg_lit_decls: list[str] = []
+let mut cg_ext_protos: list[str] = []
+let mut cg_ext_names: list[str] = []
+let mut cg_ext_recs: list[str] = []
 let mut cg_body_ranges: list[str] = []
 let mut cg_lam_ranges: list[str] = []
 let mut cg_gdecl_ranges: list[str] = []
@@ -506,6 +515,14 @@ def cg_collect(uidx: int):
             push(u.fns, it.s1)
             u.fn_params[it.s1] = len(it.ps)
             cg_fn_arity["mnd_fn_" + u.prefix + it.s1] = len(it.ps)
+        elif tag == "extern":
+            let mut ts: list[str] = []
+            for p in it.ps:
+                push(ts, p.b)
+            if not cg_lcontains(cg_ext_names, it.s1):
+                push(cg_ext_names, it.s1)
+                push(cg_ext_recs, "X" + it.s1 + "|" + cg_join(ts, ",") + "|" + it.s2)
+                push(cg_ext_protos, "extern " + cg_c_ffi_ret(it.s2) + " mnd_ext_" + it.s1 + "(" + cg_join(cg_ext_c_params(it.ps), ", ") + ") __asm__(\"" + it.s1 + "\");")
         elif tag == "let" and not cg_lcontains(u.lets, it.s1):
             push(u.lets, it.s1)
             push(cg_gdecls, "static MndValue g_" + u.prefix + it.s1 + ";")
@@ -1112,6 +1129,11 @@ def cg_gen_call(node: Node) -> str:
             let r = cg_export(m, fnode.s1)
             if r == "":
                 cg_die("module `" + u_units[m].dotted + "` has no member `" + fnode.s1 + "`")
+            if cg_kind(r) == "X":
+                let mut es: list[str] = []
+                for a in node.xs:
+                    push(es, cg_expr(a))
+                return cg_gen_ext_call(cg_after_kind(r), es)
             if cg_kind(r) != "F":
                 cg_die("`" + u_units[m].dotted + "." + fnode.s1 + "` is not callable")
             let fp = split(cg_after_kind(r), "|")
@@ -1176,12 +1198,16 @@ def cg_gen_call(node: Node) -> str:
         push(es, cg_expr(a))
     if cg_builtins.has(name):
         return cg_calln(cg_builtins[name], es)
+    if cg_ext_find(name) != "":
+        return cg_gen_ext_call(cg_ext_find(name), es)
     let cv = cg_lookup_scope(name)
     if cv != "":
         return cg_value_call(cv, name, es)
     if cg_globals.has(name):
         let b = cg_globals[name]
         let k = cg_kind(b)
+        if k == "X":
+            return cg_gen_ext_call(cg_after_kind(b), es)
         if k == "F":
             return cg_calln(split(cg_after_kind(b), "|")[0], es)
         if k != "N":
@@ -1190,6 +1216,73 @@ def cg_gen_call(node: Node) -> str:
             return cg_value_call(b, name, es)
         return cg_calln(b, es)
     return cg_calln("mnd_fn_" + name, es)
+
+def cg_ext_find(name: str) -> str:
+    let mut i = 0
+    while i < len(cg_ext_names):
+        if cg_ext_names[i] == name:
+            let rec = cg_ext_recs[i]
+            return substr(rec, 1, len(rec) - 1)
+        i = i + 1
+    return ""
+
+def cg_ext_c_params(ps: list[Pair]) -> list[str]:
+    let mut out: list[str] = []
+    for p in ps:
+        push(out, cg_c_ffi_type(p.b))
+    return out
+
+def cg_c_ffi_type(t: str) -> str:
+    if t == "int":
+        return "long long"
+    if t == "f64":
+        return "double"
+    if t == "bool":
+        return "int"
+    return "char *"
+
+def cg_c_ffi_ret(t: str) -> str:
+    if t == "nil":
+        return "void"
+    return cg_c_ffi_type(t)
+
+def cg_c_ffi_arg(t: str, v: str) -> str:
+    if t == "int":
+        return v + ".u.i"
+    if t == "f64":
+        return v + ".u.f"
+    if t == "bool":
+        return v + ".u.b"
+    return v + ".u.s->data"
+
+def cg_c_ffi_retv(t: str, v: str) -> str:
+    if t == "int":
+        return "mnd_int_v(" + v + ")"
+    if t == "f64":
+        return "mnd_f64_v(" + v + ")"
+    if t == "bool":
+        return "mnd_bool_v(" + v + " != 0)"
+    return "mnd_str_from_c(" + v + ")"
+
+def cg_gen_ext_call(spec: str, es: list[str]) -> str:
+    let p = split(spec, "|")
+    let cname = "mnd_ext_" + p[0]
+    let ret = p[2]
+    let mut pts: list[str] = []
+    if p[1] != "":
+        pts = split(p[1], ",")
+    let pre = cg_temps(es)
+    let na = cg_temps_out
+    let mut cs: list[str] = []
+    let mut i = 0
+    while i < len(na):
+        push(cs, cg_c_ffi_arg(pts[i], na[i]))
+        i = i + 1
+    let args = cg_join(cs, ", ")
+    if ret == "nil":
+        return "({ " + pre + " " + cname + "(" + args + "); mnd_nil_v(); })"
+    let t = cg_newtmp()
+    return "({ " + pre + " " + cg_c_ffi_ret(ret) + " " + t + " = " + cname + "(" + args + "); " + cg_c_ffi_retv(ret, t) + "; })"
 
 def cg_lookup_scope(name: str) -> str:
     let mut i = len(cg_scopes) - 1
@@ -1413,7 +1506,7 @@ def cg_gen_init(uidx: int):
     cg_structmap = u.structmap
     let mut stmts: list[Node] = []
     for it in u.items:
-        if it.tag != "import" and it.tag != "from" and it.tag != "def" and it.tag != "struct" and it.tag != "enum":
+        if it.tag != "import" and it.tag != "from" and it.tag != "def" and it.tag != "struct" and it.tag != "enum" and it.tag != "extern":
             push(stmts, it)
     let mut deps: list[int] = []
     for d in u.import_seq:
@@ -1555,6 +1648,11 @@ def cg_generate() -> list[str]:
     if len(cg_lit_decls) > 0:
         push(parts, "/* ---- string literal cache slots ---- */")
         for d in cg_lit_decls:
+            push(parts, d)
+        push(parts, "")
+    if len(cg_ext_protos) > 0:
+        push(parts, "/* ---- extern declarations ---- */")
+        for d in cg_ext_protos:
             push(parts, d)
         push(parts, "")
     push(parts, "/* ---- generated program ---- */")
@@ -1736,6 +1834,9 @@ def cg_emit_split(dir: str):
     push(h, "")
     for d in cg_lit_decls:
         push(h, "extern " + d)
+    push(h, "")
+    for d in cg_ext_protos:
+        push(h, d)
     push(h, "")
     for g in cg_gdecls:
         if len(g) >= 18 and substr(g, 0, 18) == "static MndValue g_":

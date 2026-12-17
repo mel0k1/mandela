@@ -1,0 +1,2 @@
+extern def atoi(s: str) -> int
+let f = atoi

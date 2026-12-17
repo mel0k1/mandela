@@ -1,0 +1,2 @@
+extern def strlen(s: str) -> int:
+    return 5

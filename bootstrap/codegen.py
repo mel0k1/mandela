@@ -44,6 +44,9 @@ class Unit:
             if it[0] == "enum" and it[1] == name:
                 return ("enum", "mnd_def_" + self.prefix + name,
                         [v[1] for v in it[2]], [len(v[2]) for v in it[2]])
+        for it in self.items:
+            if it[0] == "extern" and it[1] == name:
+                return ("extern", it[1], [p[1] for p in it[2]], it[3])
         if name in self.fns:
             return ("fn", "mnd_fn_" + self.prefix + name,
                     self.fn_params.get(name, 0))
@@ -423,6 +426,14 @@ static MndStr *mnd_str_new(const char *data, int64_t len) {
     s->hci = 0;
     s->hoff = 0;
     return s;
+}
+
+/* Wraps a NUL-terminated C string into a Mandela string value; NULL maps
+ * to nil. The bytes are copied into the string arena because the C-side
+ * buffer may be transient. */
+static MndValue mnd_str_from_c(const char *z) {
+    if (z == NULL) return mnd_nil_v();
+    return mnd_ptr_v(MND_STR, mnd_str_new(z, (int64_t)strlen(z)));
 }
 
 /* Allocates a string of the given length without copying from a source;
@@ -2159,6 +2170,8 @@ class CodeGen:
         self.lam_queue = []
         self.lit_n = 0
         self.lit_decls = []
+        self.extmap = {}
+        self.ext_protos = []
         self.fn_arity = {}
         self.enums = []
         self.enummap = {}
@@ -2281,6 +2294,14 @@ class CodeGen:
                 unit.fns.append(it[1])
                 unit.fn_params[it[1]] = len(it[2])
                 self.fn_arity["mnd_fn_%s%s" % (unit.prefix, it[1])] = len(it[2])
+            elif it[0] == "extern":
+                pts = [p[1] for p in it[2]]
+                if it[1] not in self.extmap:
+                    self.extmap[it[1]] = (it[1], pts, it[3])
+                    ctys = ", ".join(self.c_ffi_type(t) for t in pts)
+                    self.ext_protos.append(
+                        "extern %s mnd_ext_%s(%s) __asm__(\"%s\");"
+                        % (self.c_ffi_ret(it[3]), it[1], ctys, it[1]))
             elif it[0] == "let" and it[1] not in unit.lets:
                 unit.lets.append(it[1])
                 self.gdecls.append("static MndValue g_%s;" % (unit.prefix + it[1]))
@@ -2581,6 +2602,48 @@ class CodeGen:
               "%": "mnd_rem"}[op]
         return "({ %s %s(%s, %s); })" % (pre, fn, a, b)
 
+    def c_ffi_type(self, t):
+        if t == "int":
+            return "long long"
+        if t == "f64":
+            return "double"
+        if t == "bool":
+            return "int"
+        return "char *"
+
+    def c_ffi_ret(self, t):
+        if t == "nil":
+            return "void"
+        return self.c_ffi_type(t)
+
+    def c_ffi_arg(self, t, v):
+        if t == "int":
+            return v + ".u.i"
+        if t == "f64":
+            return v + ".u.f"
+        if t == "bool":
+            return v + ".u.b"
+        return v + ".u.s->data"
+
+    def c_ffi_retv(self, t, v):
+        if t == "int":
+            return "mnd_int_v(%s)" % v
+        if t == "f64":
+            return "mnd_f64_v(%s)" % v
+        if t == "bool":
+            return "mnd_bool_v(%s != 0)" % v
+        return "mnd_str_from_c(%s)" % v
+
+    def gen_ext_call(self, cname, pts, ret, es):
+        pre, na = self.temps(es)
+        args = ", ".join(self.c_ffi_arg(pts[i], na[i]) for i in range(len(na)))
+        cname = "mnd_ext_" + cname
+        if ret == "nil":
+            return "({ %s %s(%s); mnd_nil_v(); })" % (pre, cname, args)
+        t = self.newtmp()
+        return "({ %s %s %s = %s(%s); %s; })" % (
+            pre, self.c_ffi_ret(ret), t, cname, args, self.c_ffi_retv(ret, t))
+
     def gen_call(self, node):
         fnode = node[1]
         if fnode[0] == "field":
@@ -2590,6 +2653,9 @@ class CodeGen:
                 if r is None:
                     fail("error: module `%s` has no member `%s`"
                          % (m.dotted, fnode[2]))
+                if r[0] == "extern":
+                    es = [self.expr(a) for a in node[2]]
+                    return self.gen_ext_call(r[1], r[2], r[3], es)
                 if r[0] != "fn":
                     fail("error: `%s.%s` is not callable"
                          % (m.dotted, fnode[2]))
@@ -2664,11 +2730,16 @@ class CodeGen:
         }
         if name in builtins:
             return self.calln(builtins[name], es)
+        if name in self.extmap:
+            cn, pts, ret = self.extmap[name]
+            return self.gen_ext_call(cn, pts, ret, es)
         cv = self.lookup_scope(name)
         if cv is not None:
             return self.value_call(cv, name, es)
         b = self.globals.get(name)
         if isinstance(b, tuple):
+            if b[0] == "extern":
+                return self.gen_ext_call(b[1], b[2], b[3], es)
             if b[0] == "fn":
                 return self.calln(b[1], es)
             fail("error: `%s` is not callable here" % name)
@@ -3053,6 +3124,10 @@ class CodeGen:
             parts.append("/* ---- string literal cache slots ---- */")
             parts.extend(self.lit_decls)
             parts.append("")
+        if self.ext_protos:
+            parts.append("/* ---- extern declarations ---- */")
+            parts.extend(self.ext_protos)
+            parts.append("")
         parts.append("/* ---- generated program ---- */")
         parts.extend(self.protos)
         parts.extend(self.tables)
@@ -3137,6 +3212,7 @@ def main():
     src = None
     out = None
     emit = "bin"
+    link = []
     i = 0
     while i < len(argv):
         a = argv[i]
@@ -3151,6 +3227,15 @@ def main():
             i += 1
         elif a.startswith("-o") and len(a) > 2:
             out = a[2:]
+            i += 1
+        elif a == "-l" and i + 1 < len(argv):
+            link.append("-l" + argv[i + 1])
+            i += 2
+        elif a == "-L" and i + 1 < len(argv):
+            link.append("-L" + argv[i + 1])
+            i += 2
+        elif (a.startswith("-l") or a.startswith("-L")) and len(a) > 2:
+            link.append(a)
             i += 1
         elif a in ("-h", "--help"):
             usage()
@@ -3201,10 +3286,10 @@ def main():
     try:
         if emit == "asm":
             path = base if base.endswith(".s") else base + ".s"
-            cmd = [cc, "-O2", "-S", "-o", path, tmppath, "-lm"]
+            cmd = [cc, "-O2", "-S", "-o", path, tmppath, "-lm"] + link
         else:
             path = base
-            cmd = [cc, "-O2", "-o", path, tmppath, "-lm"]
+            cmd = [cc, "-O2", "-o", path, tmppath, "-lm"] + link
         proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         if proc.returncode != 0:
             sys.stderr.write(proc.stderr.decode("utf-8", "replace"))

@@ -1064,6 +1064,44 @@ fall from 2.30 million to 58.5 thousand, check on a self-build falls
 from 0.068s to 0.060s and building the compiler from its own sources
 from 0.143s to 0.135s; the values themselves are unchanged.
 
+## 18. FFI: `extern` declarations
+
+An `extern` declaration names a C function that the generated program
+calls directly. The declaration has no body and a required return type:
+
+```text
+extern def strlen(s: str) -> int
+extern def getenv(name: str) -> str
+extern def isdigit(c: int) -> bool
+extern def fmod(a: f64, b: f64) -> f64
+```
+
+FFI types are `int`, `f64`, `bool` and `str` for parameters, plus `nil`
+for the return type (a C `void`). Lists, dicts, structs, enums, `ptr[T]`
+and function values cannot cross the boundary (E0620). An `extern` name
+must not start with `mnd_` (E0621), collide with an existing definition
+(E0428) or carry a body (E0619); an extern function is not a value and
+can only be called (E0622).
+
+The generator emits one C prototype per declared name as an asm-labeled
+alias, `extern long long mnd_ext_strlen(char *) __asm__("strlen");`, so
+the declared signature is the contract and never conflicts with the
+system headers. At the call site the arguments convert by type: a `str`
+passes its NUL-terminated UTF-8 buffer (every Mandela string is stored
+NUL-terminated), `int` and `bool` pass their raw words, `f64` its
+double. A returned `char *` is copied into a Mandela string, with NULL
+mapping to `nil`; a returned `int` maps to `int`, and a nonzero `int`
+result of a `bool` declaration maps to `true`. The declared parameter
+and return types must be ABI-compatible with the real C signature;
+`int` covers 64-bit and pointer-sized results.
+
+External functions live in libraries chosen at link time: `mandela
+build x.mnd -o app -lm` and `mandela run x.mnd -lm` accept repeatable
+`-l name` and `-L dir` flags that are appended to the C compiler
+command and take part in the build cache key, so changing the flags
+rebuilds. The direct machine-code backend does not support extern
+functions yet; programs using them build through the C toolchain.
+
 In v0.8 the C backend compiles the whole import graph: each module is lowered
 once, its top-level names are placed under a module prefix (`err.die_parse`
 becomes `mnd_fn_err__die_parse`), and module top-level statements run in an

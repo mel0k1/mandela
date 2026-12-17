@@ -2,6 +2,7 @@
 set -u
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export MANDALA_FFI_TEST=ok42
 pass=0
 fail=0
 
@@ -170,6 +171,35 @@ else
     echo "FAIL cache emit c (expected hit with cached source)"
 fi
 rm -rf /tmp/mnd_c14 /tmp/mnd_c14_dbg
+
+# v1.24: FFI — extern declarations link against libc and libm through
+# asm-labeled aliases; the -l/-L flags take part in the build cache key
+rm -rf /tmp/mnd_f24 && mkdir -p /tmp/mnd_f24
+printf 'extern def fmod(a: f64, b: f64) -> f64\nprint(fmod(7.0, 3.0))\n' > /tmp/mnd_f24/main.mnd
+out="$(export MANDELA_DEBUG=1; "$ROOT/bin/mandela" run /tmp/mnd_f24/main.mnd -lm 2>/tmp/mnd_f24_dbg)"
+if [ "$out" = "1.0" ] && grep -q "^cache: miss" /tmp/mnd_f24_dbg; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL ffi link flags: out=[$out] dbg=[$(head -c 200 /tmp/mnd_f24_dbg 2>/dev/null)]"
+fi
+out="$(export MANDELA_DEBUG=1; "$ROOT/bin/mandela" run /tmp/mnd_f24/main.mnd -lm 2>/tmp/mnd_f24_dbg)"
+if [ "$out" = "1.0" ] && grep -q "^cache: hit" /tmp/mnd_f24_dbg; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL ffi cache (expected hit with the same link flags): $(cat /tmp/mnd_f24_dbg 2>/dev/null)"
+fi
+export MANDELA_DEBUG=1
+"$ROOT/bin/mandela" run /tmp/mnd_f24/main.mnd -lm -lm 2>/tmp/mnd_f24_dbg >/dev/null
+unset MANDELA_DEBUG
+if grep -q "^cache: miss" /tmp/mnd_f24_dbg; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL ffi cache key (expected miss after the link flags changed)"
+fi
+rm -rf /tmp/mnd_f24 /tmp/mnd_f24_dbg
 
 # v1.5: incremental checking — modules whose content and load-order
 # predecessors match the last passing check are skipped; editing only the
@@ -556,8 +586,8 @@ if command -v "${CC:-cc}" >/dev/null 2>&1; then
     rm -rf "$sbdir"
 fi
 
-# v1.23: toolchain packaging — the version command answers on both engines
-if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.23"; then
+# v1.24: toolchain packaging — the version command answers on both engines
+if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.24"; then
     pass=$((pass + 1))
 else
     fail=$((fail + 1))

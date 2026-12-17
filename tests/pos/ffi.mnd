@@ -1,0 +1,16 @@
+extern def strlen(s: str) -> int
+extern def getenv(name: str) -> str
+extern def atoi(s: str) -> int
+extern def isdigit(c: int) -> bool
+extern def fmod(a: f64, b: f64) -> f64
+extern def puts(s: str) -> int
+
+print(strlen("hello"))
+print(strlen("привет"))
+print(atoi("42") + 1)
+print(getenv("MANDALA_FFI_TEST"))
+print(getenv("NO_SUCH_VAR_XYZ"))
+print(isdigit(52))
+print(isdigit(105))
+print(fmod(7.0, 3.0))
+print(puts("ffi ok"))

@@ -28,6 +28,7 @@ CODEGEN="$ROOT/bootstrap/codegen.py"
 NATIVE="$ROOT/bootstrap/native.py"
 ENTRY="$ROOT/src/main.mnd"
 CC_BIN="${CC:-cc}"
+LINKARGS=""
 
 native_bin() {
     if [ -n "${MANDALA_BIN:-}" ] && [ -x "$MANDALA_BIN" ]; then
@@ -84,10 +85,11 @@ cache_key() {  # $1 = entry file, $2 = deps (newline-separated module paths)
     nb_sha="$(file_sha "$NB")"
     cc_id="$(stat -c '%n %s %Y' "$(command -v "$CC_BIN")" 2>/dev/null || echo "cc-unknown")"
     {
-        echo "mandela-cache-v1"
+        echo "mandela-cache-v2"
         "$NB" version
         echo "nb-sha $nb_sha"
         echo "cc $cc_id"
+        echo "link $LINKARGS"
         echo "entry $1"
         while IFS= read -r d; do
             [ -n "$d" ] || continue
@@ -114,6 +116,9 @@ wrapper_build_manifest() {  # $1 = entry file; prints the stored obj key on a fu
             "cc "*)
                 [ "${line#cc }" = "$cc_id" ] || return 1
                 seen_cc=1
+                ;;
+            "link "*)
+                [ "${line#link }" = "$LINKARGS" ] || return 1
                 ;;
             "key "*)
                 mkey="${line#key }"
@@ -157,6 +162,7 @@ cache_manifest_write_build() {  # $1 = entry file, $2 = obj key
     {
         printf 'nb %s\n' "$nb_sha"
         printf 'cc %s\n' "$cc_id"
+        printf 'link %s\n' "$LINKARGS"
         printf 'entry %s %s\n' "$1" "$(file_sha "$1")"
         printf 'key %s\n' "$2"
         while IFS= read -r p; do
@@ -256,10 +262,10 @@ wrapper_split_cc() {  # $1 = dir with prog.c + rt.h + rt.c + m_*.c; builds $1/pr
             cat "$d"/*.log 2>/dev/null >&2 || true
             return 1
         fi
-        "$CC_BIN" -O2 -o "$d/prog" "$d"/rt.o "$d"/m_*.o -lm 1>&2 || return 1
+        "$CC_BIN" -O2 -o "$d/prog" "$d"/rt.o "$d"/m_*.o -lm $LINKARGS 1>&2 || return 1
         return 0
     fi
-    "$CC_BIN" -O2 -o "$d/prog" "$d/prog.c" -lm 1>&2 || return 1
+    "$CC_BIN" -O2 -o "$d/prog" "$d/prog.c" -lm $LINKARGS 1>&2 || return 1
 }
 
 wrapper_check_manifest() {  # $1 = entry file; 0 = full hit without the compiler
@@ -523,6 +529,20 @@ case "$cmd" in
         f="${1:-}"
         if [ -z "$f" ]; then usage; exit 1; fi
         shift
+        pargs=()
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                -l) LINKARGS="$LINKARGS -l${2:-}"; shift 2;;
+                -L) LINKARGS="$LINKARGS -L${2:-}"; shift 2;;
+                -l*|-L*) LINKARGS="$LINKARGS $1"; shift;;
+                *) pargs+=("$1"); shift;;
+            esac
+        done
+        if [ ${#pargs[@]} -gt 0 ]; then
+            set -- "${pargs[@]}"
+        else
+            set --
+        fi
         nb="$(native_bin)" || nb=""
         if [ -n "$nb" ]; then
             # v1.4: unchanged sources execute the cached binary directly.
@@ -580,6 +600,9 @@ case "$cmd" in
                 -o*) out="${a#-o}"; i=$((i+1));;
                 --emit) emit="${args[$((i+1))]:-}"; i=$((i+2));;
                 --emit=*) emit="${a#--emit=}"; i=$((i+1));;
+                -l) LINKARGS="$LINKARGS -l${args[$((i+1))]:-}"; i=$((i+2));;
+                -L) LINKARGS="$LINKARGS -L${args[$((i+1))]:-}"; i=$((i+2));;
+                -l*|-L*) LINKARGS="$LINKARGS $a"; i=$((i+1));;
                 -h|--help) usage; exit 0;;
                 *) if [ -z "$f" ]; then f="$a"; fi; i=$((i+1));;
             esac
@@ -736,7 +759,7 @@ case "$cmd" in
                 exit 1
             }
         else
-            "$CC_BIN" -O2 -o "$base" "$tmpd/src.c" -lm 1>&2 || {
+            "$CC_BIN" -O2 -o "$base" "$tmpd/src.c" -lm $LINKARGS 1>&2 || {
                 echo "error: C compiler failed while building '$base'" >&2
                 exit 1
             }

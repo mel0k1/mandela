@@ -1076,6 +1076,12 @@ class Lowering:
         items = ast[1]
 
         for it in items:
+            if it[0] == "extern":
+                raise NativeError("native backend: extern functions are not "
+                                  "supported yet; build through the C "
+                                  "toolchain instead", it[5])
+
+        for it in items:
             if it[0] == "def":
                 pts = [type_of_ann(p[1], 0) for p in it[2]]
                 self.fns[it[1]] = (pts, type_of_ann(it[3], 0))
