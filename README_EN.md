@@ -500,6 +500,18 @@ distribution together with the release toolchain (see the roadmap).
   semantically the same, and the slot declarations land both in the
   single-file prog.c and in the split layout (definitions in rt.c,
   extern declarations in rt.h)
+- FFI: `extern` declarations (v1.24): a C function is declared without
+  a body and with an explicit result type, `extern def getenv(name:
+  str) -> str`, and called directly; the FFI types are `int`, `f64`,
+  `bool` and `str`, plus `nil` for the return type. The prototype is
+  emitted as an alias with a gcc label (`__asm__("strlen")`), so the
+  declared signature is a contract that never conflicts with the
+  system headers; a string passes its NUL-terminated buffer (all
+  Mandela strings are stored NUL-terminated), and a returned
+  `char *` is copied into a Mandela string, with NULL becoming `nil`.
+  The `-l` and `-L` flags are appended to the C compiler command and
+  take part in the build cache key; the direct machine-code backend
+  does not support extern functions yet
 - Floating point `f64` (IEEE 754): literals `2.5`, `1.5e-3`, panic-free
   arithmetic (`inf`/`nan`), shortest round-trip printing, math built-ins
   `abs sqrt floor ceil round pow`, explicit `f64()`/`int()` conversions
@@ -562,6 +574,7 @@ distribution together with the release toolchain (see the roadmap).
 | v1.21 | Counting chars when a concatenation result is created instead of lazily warming clen |
 | v1.22 | Decoding string escapes with a balanced concat tree instead of quadratic rebuilding |
 | v1.23 | Caching string literals at their use sites: static canonical instances in the emitted C |
+| v1.24 | FFI: extern declarations, asm-labeled prototype aliases, -l and -L linking in the cache key |
 
 ## Language roadmap
 
@@ -569,15 +582,11 @@ The performance arc is closed: check on a self-build runs in 0.060s,
 building the compiler from its own sources takes 0.135s, and the profile
 no longer shows any layer costing more than a few milliseconds. Future
 versions target the language surface and the standard library.
+The first item of this map, FFI, shipped in v1.24: extern declarations,
+asm-labeled prototype aliases, string conversions at the boundary and
+linking through `-l`/`-L`; `ptr[T]` stayed outside the boundary because
+it stores Mandela values and is incompatible with C memory.
 
-- **v1.24: FFI, `extern` declarations and linking C libraries.** The
-  substrate is ready: bounds-checked `ptr[T]`, `unsafe` blocks, arenas
-  and ABI-compatible `int`/`f64` scalars. What is missing is the bridge
-  itself: declaring an external function (`extern def strlen(p: ptr[u8])
-  -> int`), emitting the correct prototype and call, passing strings and
-  lists as pointers, `-l` and `-L` linking flags for build and run.
-  Verified against libc (`strlen`, `getenv`, `puts`) with no external
-  dependencies in the tests.
 - **v1.25: concurrency.** Threads over pthreads: `spawn(f, arg) ->
   Thread` and `join(t) -> T`, a mutex and an atomic counter as the
   minimal synchronization; channels and `par.map` for multi-core work
@@ -585,8 +594,9 @@ versions target the language surface and the standard library.
   not thread-safe at first, and the limitation is recorded in the SPEC.
 - **v1.26: system standard library.** Current and monotonic time,
   environment variables, running processes with pipes, listing
-  directories, file metadata (size, rename, remove), a `bytes` type and
-  UTF-8 encoding of strings to bytes and back.
+  directories, file metadata (size, rename, remove), a `bytes` type with
+  a raw byte pointer for FFI, and UTF-8 encoding of strings to bytes and
+  back.
 - **v1.27: tooling.** A canonical formatter (`mandela fmt`), a built-in
   test framework (`mandela test` with an assert module), and a minimal
   LSP exposing the compiler's diagnostics.
@@ -594,7 +604,7 @@ versions target the language surface and the standard library.
 ## Development
 
 ```bash
-make test        # 281 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, string and literal interning, find_from method, equality fast path, lexer dispatch, byte-level ASCII fast path, char count at creation, balanced escape decoding, literal caching at use sites, toolchain version, native-build parity and compiler self-build with fixed point
+make test        # 281 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, string and literal interning, find_from method, equality fast path, lexer dispatch, byte-level ASCII fast path, char count at creation, balanced escape decoding, FFI and extern declarations, toolchain version, native-build parity and compiler self-build with fixed point
 ```
 
 Every positive test runs twice: on the interpreter and compiled — the output
