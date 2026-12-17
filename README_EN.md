@@ -9,7 +9,7 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.21%20eager--clen-orange.svg)]()
+[![Stage](https://img.shields.io/badge/stage-v1.22%20balanced--decode-orange.svg)]()
 [![Tests](https://img.shields.io/badge/tests-281%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
@@ -265,7 +265,7 @@ distribution together with the release toolchain (see the roadmap).
 ./bin/mandela ast file.mnd              # AST dump as s-expressions (debug)
 ```
 
-## v1.21 features
+## v1.22 features
 
 - Modules and packages: `import`, `import ... as`, `from ... import ...`;
   a module is a `.mnd` file, a package is a directory with or without
@@ -478,6 +478,16 @@ distribution together with the release toolchain (see the roadmap).
   are never recounted on every concatenation. Instrumented mnd_str_clen
   time in build mode fell from 56ms to 6.6ms, building the compiler
   fell from 0.236s to 0.198s, and check stayed flat
+- Decoding string escapes with a balanced concat tree (v1.22): lx_decode
+  built the result with a single accumulator, so every escape copied the
+  whole output gathered so far, and a megabyte literal with ten thousand
+  escapes cost about ten gigabytes of memcpy. Segments now go into a
+  list and are merged pairwise, which copies O(n log n) in total for
+  the same result, because concatenation is associative; segment order,
+  escape replacements, invalid-sequence diagnostics and the panic on a
+  dangling backslash are unchanged. Instrumented lx_string time fell
+  from 81.3ms to 8.9ms, check got twice as fast, from 0.131s to 0.066s,
+  and building the compiler fell from 0.203s to 0.138s
 - Floating point `f64` (IEEE 754): literals `2.5`, `1.5e-3`, panic-free
   arithmetic (`inf`/`nan`), shortest round-trip printing, math built-ins
   `abs sqrt floor ceil round pow`, explicit `f64()`/`int()` conversions
@@ -538,12 +548,13 @@ distribution together with the release toolchain (see the roadmap).
 | v1.19 | Symbol-class dispatch for lx_line, jumps instead of char-by-char scanning |
 | v1.20 | Byte-level fast path for indexing and slicing ASCII strings in the runtime |
 | v1.21 | Counting chars when a concatenation result is created instead of lazily warming clen |
-| v1.22 | Interning id-token values through a lexer dict, pointer comparisons for names |
+| v1.22 | Decoding string escapes with a balanced concat tree instead of quadratic rebuilding |
+| v1.23 | Caching string literals at their use sites: static canonical instances in the emitted C |
 
 ## Development
 
 ```bash
-make test        # 281 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, string and literal interning, find_from method, equality fast path, lexer dispatch, byte-level ASCII fast path, char count at creation, toolchain version, native-build parity and compiler self-build with fixed point
+make test        # 281 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, string and literal interning, find_from method, equality fast path, lexer dispatch, byte-level ASCII fast path, char count at creation, balanced escape decoding, toolchain version, native-build parity and compiler self-build with fixed point
 ```
 
 Every positive test runs twice: on the interpreter and compiled — the output

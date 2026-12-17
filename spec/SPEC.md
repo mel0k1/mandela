@@ -1043,6 +1043,16 @@ mnd_str_clen time in build mode falls from 56ms to 6.6ms and building
 the compiler from its own sources falls from 0.236s to 0.198s; check
 stays flat.
 
+Since v1.22 the escape decoder collects its segments into a list and
+merges them pairwise instead of appending each segment to one growing
+accumulator, so total copying is O(n log n) rather than quadratic in
+the literal size; concatenation is associative, so the decoded value,
+the escape replacements, the invalid-sequence diagnostics and the
+panic on a dangling backslash are exactly as before. Instrumented
+lx_string time falls from 81.3ms to 8.9ms, check on a self-build falls
+from 0.131s to 0.066s, and building the compiler from its own sources
+falls from 0.203s to 0.138s.
+
 In v0.8 the C backend compiles the whole import graph: each module is lowered
 once, its top-level names are placed under a module prefix (`err.die_parse`
 becomes `mnd_fn_err__die_parse`), and module top-level statements run in an
