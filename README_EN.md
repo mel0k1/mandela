@@ -265,7 +265,7 @@ distribution together with the release toolchain (see the roadmap).
 ./bin/mandela ast file.mnd              # AST dump as s-expressions (debug)
 ```
 
-## v1.23 features
+## v1.26 features
 
 - Modules and packages: `import`, `import ... as`, `from ... import ...`;
   a module is a `.mnd` file, a package is a directory with or without
@@ -575,6 +575,8 @@ distribution together with the release toolchain (see the roadmap).
 | v1.22 | Decoding string escapes with a balanced concat tree instead of quadratic rebuilding |
 | v1.23 | Caching string literals at their use sites: static canonical instances in the emitted C |
 | v1.24 | FFI: extern declarations, asm-labeled prototype aliases, -l and -L linking in the cache key |
+| v1.25 | Threads over pthreads: spawn/join with deep copies, per-thread arenas, Mutex and Atomic |
+| v1.26 | System library: time, environment, processes with pipes, directory and file metadata, bytes for FFI |
 
 ## Language roadmap
 
@@ -592,11 +594,11 @@ child's arena released at join, a Mutex behind an `unsafe` gate and an
 atomic counter; the shared-lists-and-dicts limitation is recorded in
 the SPEC.
 
-- **v1.26: system standard library.** Current and monotonic time,
-  environment variables, running processes with pipes, listing
-  directories, file metadata (size, rename, remove), a `bytes` type with
-  a raw byte pointer for FFI, and UTF-8 encoding of strings to bytes and
-  back.
+The third item, the system standard library, shipped in v1.26: time,
+environment and processes without a shell, directory listing and file
+metadata, plus a `bytes` type with a raw writable pointer for FFI and
+UTF-8 conversions.
+
 - **v1.27: tooling.** A canonical formatter (`mandela fmt`), a built-in
   test framework (`mandela test` with an assert module), and a minimal
   LSP exposing the compiler's diagnostics.
@@ -612,7 +614,7 @@ fallback engine.
 ## Development
 
 ```bash
-make test        # 310 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, string and literal interning, find_from method, equality fast path, lexer dispatch, byte-level ASCII fast path, char count at creation, balanced escape decoding, FFI and extern declarations, toolchain version, native-build parity and compiler self-build with fixed point
+make test        # 332 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, string and literal interning, find_from method, equality fast path, lexer dispatch, byte-level ASCII fast path, char count at creation, balanced escape decoding, FFI and extern declarations, threads over pthreads, system library and bytes, toolchain version, native-build parity and compiler self-build with fixed point
 ```
 
 Every positive test runs twice: on the interpreter and compiled — the output
