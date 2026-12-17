@@ -9,7 +9,7 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.22%20balanced--decode-orange.svg)]()
+[![Stage](https://img.shields.io/badge/stage-v1.23%20literal--slots-orange.svg)]()
 [![Tests](https://img.shields.io/badge/tests-281%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
@@ -265,7 +265,7 @@ distribution together with the release toolchain (see the roadmap).
 ./bin/mandela ast file.mnd              # AST dump as s-expressions (debug)
 ```
 
-## v1.22 features
+## v1.23 features
 
 - Modules and packages: `import`, `import ... as`, `from ... import ...`;
   a module is a `.mnd` file, a package is a directory with or without
@@ -488,6 +488,18 @@ distribution together with the release toolchain (see the roadmap).
   dangling backslash are unchanged. Instrumented lx_string time fell
   from 81.3ms to 8.9ms, check got twice as fast, from 0.131s to 0.066s,
   and building the compiler fell from 0.203s to 0.138s
+- Caching string literals at their use sites (v1.23): every executed
+  comparison like `t.kind == "id"` first built the literal value again,
+  probing the canonical-instance table, and check mode performed 2.3
+  million such probes. The code generator now gives every literal
+  occurrence its own file-scope slot `mnd_lit_N` and emits a ternary at
+  the use site, "create when the slot is empty, otherwise reuse it", so
+  the probe runs once per process. mnd_str_new calls in check dropped
+  from 2.30 million to 58.5 thousand, check fell from 0.068s to 0.060s,
+  and building the compiler from 0.143s to 0.135s; the values are
+  semantically the same, and the slot declarations land both in the
+  single-file prog.c and in the split layout (definitions in rt.c,
+  extern declarations in rt.h)
 - Floating point `f64` (IEEE 754): literals `2.5`, `1.5e-3`, panic-free
   arithmetic (`inf`/`nan`), shortest round-trip printing, math built-ins
   `abs sqrt floor ceil round pow`, explicit `f64()`/`int()` conversions
@@ -551,10 +563,38 @@ distribution together with the release toolchain (see the roadmap).
 | v1.22 | Decoding string escapes with a balanced concat tree instead of quadratic rebuilding |
 | v1.23 | Caching string literals at their use sites: static canonical instances in the emitted C |
 
+## Language roadmap
+
+The performance arc is closed: check on a self-build runs in 0.060s,
+building the compiler from its own sources takes 0.135s, and the profile
+no longer shows any layer costing more than a few milliseconds. Future
+versions target the language surface and the standard library.
+
+- **v1.24: FFI, `extern` declarations and linking C libraries.** The
+  substrate is ready: bounds-checked `ptr[T]`, `unsafe` blocks, arenas
+  and ABI-compatible `int`/`f64` scalars. What is missing is the bridge
+  itself: declaring an external function (`extern def strlen(p: ptr[u8])
+  -> int`), emitting the correct prototype and call, passing strings and
+  lists as pointers, `-l` and `-L` linking flags for build and run.
+  Verified against libc (`strlen`, `getenv`, `puts`) with no external
+  dependencies in the tests.
+- **v1.25: concurrency.** Threads over pthreads: `spawn(f, arg) ->
+  Thread` and `join(t) -> T`, a mutex and an atomic counter as the
+  minimal synchronization; channels and `par.map` for multi-core work
+  follow. Each thread gets its own arena; shared lists and dicts are
+  not thread-safe at first, and the limitation is recorded in the SPEC.
+- **v1.26: system standard library.** Current and monotonic time,
+  environment variables, running processes with pipes, listing
+  directories, file metadata (size, rename, remove), a `bytes` type and
+  UTF-8 encoding of strings to bytes and back.
+- **v1.27: tooling.** A canonical formatter (`mandela fmt`), a built-in
+  test framework (`mandela test` with an assert module), and a minimal
+  LSP exposing the compiler's diagnostics.
+
 ## Development
 
 ```bash
-make test        # 281 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, string and literal interning, find_from method, equality fast path, lexer dispatch, byte-level ASCII fast path, char count at creation, balanced escape decoding, toolchain version, native-build parity and compiler self-build with fixed point
+make test        # 281 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, string and literal interning, find_from method, equality fast path, lexer dispatch, byte-level ASCII fast path, char count at creation, balanced escape decoding, literal caching at use sites, toolchain version, native-build parity and compiler self-build with fixed point
 ```
 
 Every positive test runs twice: on the interpreter and compiled — the output

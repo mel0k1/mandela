@@ -1053,6 +1053,17 @@ lx_string time falls from 81.3ms to 8.9ms, check on a self-build falls
 from 0.131s to 0.066s, and building the compiler from its own sources
 falls from 0.203s to 0.138s.
 
+Since v1.23 every string literal occurrence in the generated program
+gets its own file-scope slot: the emitted expression is a string value
+wrapping `slot = slot ? slot : mnd_str_new(data, len)`, so the canonical
+instance is created once per process instead of probing the intern table
+on every evaluation. Slot definitions land after the runtime in the
+single-file output and, in the split layout, as definitions in rt.c with
+extern declarations in rt.h. Instrumented mnd_str_new calls in check
+fall from 2.30 million to 58.5 thousand, check on a self-build falls
+from 0.068s to 0.060s and building the compiler from its own sources
+from 0.143s to 0.135s; the values themselves are unchanged.
+
 In v0.8 the C backend compiles the whole import graph: each module is lowered
 once, its top-level names are placed under a module prefix (`err.die_parse`
 becomes `mnd_fn_err__die_parse`), and module top-level statements run in an
