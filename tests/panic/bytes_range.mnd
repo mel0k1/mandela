@@ -1,0 +1,1 @@
+bytes_set(bytes_new(2, 0), 0, 256)

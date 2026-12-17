@@ -309,7 +309,12 @@ class Lowering:
                         "arena_free", "ptr_len", "is_null", "spawn", "join",
                         "mutex_new", "mutex_lock", "mutex_unlock",
                         "atomic_new", "atomic_add", "atomic_get",
-                        "atomic_set"):
+                        "atomic_set", "now_millis", "mono_millis",
+                        "env_get", "env_set", "exec", "exec_capture",
+                        "list_dir", "file_size", "rename_file",
+                        "remove_file", "bytes_new", "bytes_len",
+                        "bytes_get", "bytes_set", "str_to_bytes",
+                        "bytes_to_str"):
                 raise NativeError("native backend: `%s` is not supported yet"
                                   % name, ln)
             for a in n[2]:

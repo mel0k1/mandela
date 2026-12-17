@@ -1134,6 +1134,41 @@ and thread handles cannot cross a spawn boundary at all. `nil` is now
 writable as a type (`def f() -> nil`, `list[thread[nil]]`). The direct
 machine-code backend does not support the concurrency builtins yet.
 
+## 20. The system library: time, environment, processes, files and bytes
+
+Time comes as wall-clock and monotonic milliseconds: `now_millis()`
+returns the current UNIX epoch time and `mono_millis()` a
+never-going-back counter for measuring durations. The environment is
+read and written with `env_get(name)` (an empty string for a variable
+that is not set) and `env_set(name, value)`; the names deliberately
+differ from the libc symbols, so a program may still declare
+`extern def getenv` and cross the FFI boundary itself.
+
+Processes run as argument lists with no shell in the middle:
+`exec(argv)` waits for the child and returns its exit status, and
+`exec_capture(argv)` returns everything the child wrote to stdout as a
+str, collected through a pipe. A failed exec ends the child with
+status 127 and does not disturb the parent.
+
+The filesystem side: `list_dir(path)` returns the directory entries
+sorted, without `.` and `..`, and panics when the directory cannot be
+opened; `file_size(path)` returns the size in bytes or `-1` when the
+path does not exist; `rename_file(old, new)` and `remove_file(path)`
+report success as a bool, and `remove_file` drops files and empty
+directories alike.
+
+`bytes` is a fresh value type: a raw, mutable, length-carrying byte
+buffer for FFI and byte-level work. `bytes_new(n, fill)` fills a
+buffer of `n` bytes with one value, `bytes_len`, `bytes_get` and
+`bytes_set` work on single bytes with bounds checks, and
+`str_to_bytes` / `bytes_to_str` convert UTF-8 text. Bytes compare and
+hash by content, print as `bytes[65, 65, 66]`, and are deep-copied
+across a spawn boundary. An extern parameter of type `bytes` crosses
+the FFI boundary as a writable `char *` pointing at the raw data: the
+C side may fill it, the content lands back in the caller's buffer, and
+the results are read with `bytes_get`. A `bytes` return type is
+rejected (E0620), because a `char *` carries no length.
+
 In v0.8 the C backend compiles the whole import graph: each module is lowered
 once, its top-level names are placed under a module prefix (`err.die_parse`
 becomes `mnd_fn_err__die_parse`), and module top-level statements run in an
