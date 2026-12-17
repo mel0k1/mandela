@@ -163,7 +163,7 @@ else
     echo "FAIL cache incremental build (expected hit and working binary)"
 fi
 MANDELA_DEBUG=1 "$ROOT/bin/mandela" build /tmp/mnd_c14/main.mnd --emit c -o /tmp/mnd_c14/app.c 2>/tmp/mnd_c14_dbg
-if grep -q "^cache: hit" /tmp/mnd_c14_dbg && grep -q 'mnd_str_lit("two", 3)' /tmp/mnd_c14/app.c; then
+if grep -q "^cache: hit" /tmp/mnd_c14_dbg && grep -q 'mnd_str_new("two", 3)' /tmp/mnd_c14/app.c; then
     pass=$((pass + 1))
 else
     fail=$((fail + 1))
@@ -556,8 +556,8 @@ if command -v "${CC:-cc}" >/dev/null 2>&1; then
     rm -rf "$sbdir"
 fi
 
-# v1.22: toolchain packaging — the version command answers on both engines
-if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.22"; then
+# v1.23: toolchain packaging — the version command answers on both engines
+if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.23"; then
     pass=$((pass + 1))
 else
     fail=$((fail + 1))

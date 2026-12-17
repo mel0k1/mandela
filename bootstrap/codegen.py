@@ -2157,6 +2157,8 @@ class CodeGen:
         self.struct_order = []
         self.lam_n = 0
         self.lam_queue = []
+        self.lit_n = 0
+        self.lit_decls = []
         self.fn_arity = {}
         self.enums = []
         self.enummap = {}
@@ -2473,7 +2475,11 @@ class CodeGen:
             return "mnd_f64_v(%s)" % repr(v)
         if tag == "str":
             lit, n = c_str(node[1])
-            return "mnd_str_lit(%s, %d)" % (lit, n)
+            self.lit_n += 1
+            slot = "mnd_lit_%d" % self.lit_n
+            self.lit_decls.append("MndStr *%s;" % slot)
+            return "mnd_ptr_v(MND_STR, (%s = %s ? %s : mnd_str_new(%s, %d)))" % (
+                slot, slot, slot, lit, n)
         if tag == "bool":
             return "mnd_bool_v(%d)" % (1 if node[1] else 0)
         if tag == "nil":
@@ -3043,6 +3049,10 @@ class CodeGen:
         for u in prog.order:
             self.gen_init(u)
         parts = [RUNTIME_C, ""]
+        if self.lit_decls:
+            parts.append("/* ---- string literal cache slots ---- */")
+            parts.extend(self.lit_decls)
+            parts.append("")
         parts.append("/* ---- generated program ---- */")
         parts.extend(self.protos)
         parts.extend(self.tables)
