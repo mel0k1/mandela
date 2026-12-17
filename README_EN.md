@@ -602,8 +602,9 @@ distribution together with the release toolchain (see the roadmap).
 
 ## Language roadmap
 
-The performance arc is closed: check on a self-build runs in 0.060s,
-building the compiler from its own sources takes 0.135s, and the profile
+The performance arc is closed: check on the compiler's own source runs
+in 0.3s and emitting its C takes 0.2s (both grew with the three tooling
+modules v1.27 added to the source), and the profile
 no longer shows any layer costing more than a few milliseconds. Future
 versions target the language surface and the standard library.
 The first item of this map, FFI, shipped in v1.24: extern declarations,
