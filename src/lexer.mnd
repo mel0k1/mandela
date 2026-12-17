@@ -53,32 +53,45 @@ def lx_emit(st: LexState, kind: str, val: str, line: int, col: int):
 
 def lx_decode(raw: str, line: int, col: int) -> str:
     let n = len(raw)
-    let mut out = ""
+    let mut parts: list[str] = []
     let mut k = 0
     let mut seg = 0
     while k < n:
         let q = raw.find_from("\\", k)
         if q < 0:
             break
-        out = out + substr(raw, seg, q - seg)
+        push(parts, substr(raw, seg, q - seg))
         let e = raw[q + 1]
         if e == "n":
-            out = out + "\n"
+            push(parts, "\n")
         elif e == "t":
-            out = out + "\t"
+            push(parts, "\t")
         elif e == "r":
-            out = out + "\r"
+            push(parts, "\r")
         elif e == "0":
-            out = out + "\0"
+            push(parts, "\0")
         elif e == "\"":
-            out = out + "\""
+            push(parts, "\"")
         elif e == "\\":
-            out = out + "\\"
+            push(parts, "\\")
         else:
             die_parse("invalid escape sequence `\\" + e + "`", line, col)
         k = q + 2
         seg = k
-    return out + substr(raw, seg, n - seg)
+    push(parts, substr(raw, seg, n - seg))
+    # Balanced pairwise concat: rebuilding one accumulator per segment
+    # copied the whole output for every escape, quadratic in the size of
+    # megabyte literals; pairwise merging copies O(n log n) in total.
+    while len(parts) > 1:
+        let mut merged: list[str] = []
+        let mut i = 0
+        while i + 1 < len(parts):
+            push(merged, parts[i] + parts[i + 1])
+            i = i + 2
+        if i < len(parts):
+            push(merged, parts[i])
+        parts = merged
+    return parts[0]
 
 def lx_string(st: LexState, s: str, j: int, line: int, col: int) -> int:
     let mut k = j + 1
