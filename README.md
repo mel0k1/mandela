@@ -533,8 +533,8 @@ error[E0061]: this function takes 2 arguments but 1 arguments were supplied
   чтобы extern `getenv` жил), процессы без шелла: `exec` возвращает код
   выхода, `exec_capture` захватывает stdout через pipe и fork;
   `list_dir` с сортировкой, `file_size`, `rename_file`, `remove_file`.
-  Новый тип `bytes`: сырой изменяемый буфер с длиной для FFI —
-  extern-параметр `bytes` передаётся как записываемый `char *`,
+  Новый тип `bytes`: сырой изменяемый буфер с длиной для FFI.
+  Extern-параметр `bytes` передаётся как записываемый `char *`,
   содержимое копируется назад после вызова; границы проверяются,
   `str_to_bytes`/`bytes_to_str` конвертируют UTF-8, eq и hash по
   содержимому, печать вида `bytes[65, 65, 66]`
