@@ -1,0 +1,1 @@
+extern def abs(x: int) -> int

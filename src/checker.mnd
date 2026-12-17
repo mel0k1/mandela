@@ -6,6 +6,8 @@ import parser
 let mut c_funcs: list[FnSig] = []
 let mut c_fns_map: dict[str, FnSig] = {}
 let mut c_fns_map_n = -1
+let mut c_ext_names: list[str] = []
+let mut c_mod_exts: list[str] = []
 let mut c_structs: list[StructDef] = []
 let mut c_errs: list[str] = []
 let mut c_warns: list[str] = []
@@ -33,6 +35,41 @@ let CK_BUILTINS = ["print", "eprint", "len", "str", "int", "f64", "chr", "ord",
                    "alloc", "arena_new", "arena_alloc", "arena_free", "ptr_len",
                    "is_null", "abs", "sqrt", "floor", "ceil", "round", "pow",
                    "map", "filter", "sort", "Ok", "Err", "Result"]
+
+def ck_ffi_type(t: str) -> bool:
+    return t == "int" or t == "f64" or t == "bool" or t == "str"
+
+def ck_ffi_ret(t: str) -> bool:
+    return ck_ffi_type(t) or t == "nil"
+
+def ck_find_ext(name: str) -> bool:
+    return ck_in_list(c_ext_names, name)
+
+def ck_collect_extern(e: Node):
+    let name = e.s1
+    if len(e.xs) > 0:
+        ck_err("E0619", "an extern function has no body to check or run", e.line, e.col)
+        return
+    if len(name) >= 4 and substr(name, 0, 4) == "mnd_":
+        ck_err("E0621", "extern names must not start with `mnd_`: the prefix belongs to the runtime", e.line, e.col)
+        return
+    if ck_find_fn(name) != nil or ck_is_builtin(name) or ck_find_struct(name) != nil:
+        ck_err("E0428", "the name `" + name + "` is defined multiple times", e.line, e.col)
+        return
+    if len(e.ps) > 0 and e.ps[0].a == "self":
+        ck_err("E0424", "`self` parameter is only allowed in methods", e.ps[0].line, e.ps[0].col)
+        return
+    let mut ptypes: list[str] = []
+    for p in e.ps:
+        if not ck_ffi_type(p.b):
+            ck_err("E0620", "type `" + p.b + "` cannot cross the FFI boundary; FFI types are int, f64, bool and str", p.line, p.col)
+        push(ptypes, p.b)
+    if not ck_ffi_ret(e.s2):
+        ck_err("E0620", "type `" + e.s2 + "` cannot cross the FFI boundary; FFI types are int, f64, bool and str, plus nil for the return", e.line, e.col)
+    push(c_funcs, mk_fnsig(name, ptypes, e.s2, []))
+    push(c_ext_names, name)
+    push(c_mod_exts, err_cur_path() + "|" + name)
+    c_fns_map_n = -1
 
 def ck_is_builtin(name: str) -> bool:
     for b in CK_BUILTINS:
@@ -638,6 +675,9 @@ def ck_mod_field(dotted: str, name: str, line: int, col: int) -> str:
     let rec = ck_find_mod_dotted(dotted)
     if rec == nil:
         return "int"
+    if ck_in_list(c_mod_exts, dotted + "|" + name):
+        ck_err("E0622", "extern function `" + dotted + "." + name + "` cannot be used as a value; only calls are allowed", line, col)
+        return "int"
     let f = ck_mod_fn(rec, name)
     if f != nil:
         return ck_fn_sig_str(f)
@@ -942,6 +982,9 @@ def ck_collect_items(items: list[Node]):
     for it in items:
         if it.tag == "def":
             ck_collect_fn(it)
+    for it in items:
+        if it.tag == "extern":
+            ck_collect_extern(it)
 
 def ck_verify_items(items: list[Node]):
     for it in items:
@@ -951,7 +994,7 @@ def ck_verify_items(items: list[Node]):
     for it in items:
         if it.tag == "def":
             ck_fn(it)
-        elif it.tag != "struct" and it.tag != "enum" and it.tag != "import" and it.tag != "from":
+        elif it.tag != "struct" and it.tag != "enum" and it.tag != "import" and it.tag != "from" and it.tag != "extern":
             ck_stmt(it)
     ck_unused_imports()
 
@@ -1471,10 +1514,14 @@ def ck_expr(node: Node) -> str:
     elif tag == "var":
         let f = ck_find_fn(node.s1)
         if f != nil:
-            let mut e = ck_lookup(node.s1)
-            if e != nil and e.kind == "import":
-                e.uses = e.uses + 1
-            t = ck_fn_sig_str(f)
+            if ck_find_ext(node.s1):
+                ck_err("E0622", "extern function `" + node.s1 + "` cannot be used as a value; only calls are allowed", node.line, node.col)
+                t = "int"
+            else:
+                let mut e = ck_lookup(node.s1)
+                if e != nil and e.kind == "import":
+                    e.uses = e.uses + 1
+                t = ck_fn_sig_str(f)
         else:
             let mut e = ck_lookup(node.s1)
             if e == nil:

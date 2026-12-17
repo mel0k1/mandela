@@ -157,6 +157,15 @@ def mk_def(name: str, tps: list[str], params: list[Pair], ret: str,
     n.xs = body
     return n
 
+def mk_extern(name: str, params: list[Pair], ret: str, body: list[Node],
+              line: int, col: int) -> Node:
+    let mut n = mk_node("extern", line, col)
+    n.s1 = name
+    n.s2 = ret
+    n.ps = params
+    n.xs = body
+    return n
+
 def mk_unsafe(body: list[Node], line: int, col: int) -> Node:
     let mut n = mk_node("unsafe", line, col)
     n.xs = body

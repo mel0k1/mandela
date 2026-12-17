@@ -1,0 +1,1 @@
+extern def sum(xs: list[int]) -> int

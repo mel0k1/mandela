@@ -1,4 +1,4 @@
-from ast import Token, Node, Pair, mk_program, mk_import, mk_from, mk_struct, mk_def, mk_unsafe, mk_break, mk_continue, mk_let, mk_return, mk_assign, mk_expr, mk_branch, mk_block, mk_if, mk_while, mk_for, mk_num, mk_fnum, mk_strn, mk_bool, mk_nilnode, mk_var, mk_list, mk_dict, mk_slit, mk_call, mk_index, mk_field, mk_bin, mk_un, mk_pair, mk_kv, mk_pairv, mk_fnexpr, mk_enum, mk_evar_node, mk_match, mk_case, mk_pat_lit, mk_pat_variant, mk_pat_bind, mk_pat_wild, mk_node
+from ast import Token, Node, Pair, mk_program, mk_import, mk_from, mk_struct, mk_def, mk_unsafe, mk_break, mk_continue, mk_let, mk_return, mk_assign, mk_expr, mk_branch, mk_block, mk_if, mk_while, mk_for, mk_num, mk_fnum, mk_strn, mk_bool, mk_nilnode, mk_var, mk_list, mk_dict, mk_slit, mk_call, mk_index, mk_field, mk_bin, mk_un, mk_pair, mk_kv, mk_pairv, mk_fnexpr, mk_enum, mk_evar_node, mk_match, mk_case, mk_pat_lit, mk_pat_variant, mk_pat_bind, mk_pat_wild, mk_node, mk_extern
 from err import die_parse
 
 let mut p_toks: list[Token] = []
@@ -71,9 +71,39 @@ def parse(toks: list[Token]) -> Node:
             push(items, p_import())
         elif p_at("kw", "from"):
             push(items, p_from())
+        elif p_at("id", "extern") and p_extern_ahead():
+            push(items, p_extern())
         else:
             push(items, p_stmt())
     return mk_program(items)
+
+def p_extern_ahead() -> bool:
+    if p_i + 1 >= len(p_toks):
+        return false
+    let nt = p_toks[p_i + 1]
+    return nt.kind == "kw" and nt.val == "def"
+
+def p_extern() -> Node:
+    let t = p_next()
+    p_expect("kw", "def", "`def`")
+    let name = p_expect("id", "", "a function name")
+    p_expect("op", "(", "`(`")
+    let mut params: list[Pair] = []
+    if not p_at("op", ")"):
+        while true:
+            let pn = p_expect("id", "", "a parameter name")
+            p_expect("op", ":", "`:`")
+            let pt = p_type()
+            push(params, mk_pair(pn.val, pt, false, pn.line, pn.col))
+            if p_eat("op", ",") == nil:
+                break
+    p_expect("op", ")", "`)`")
+    p_expect("op", "->", "`->`")
+    let ret = p_type()
+    let mut body: list[Node] = []
+    if p_at("op", ":"):
+        body = p_block()
+    return mk_extern(name.val, params, ret, body, name.line, name.col)
 
 def p_dotted() -> str:
     let t = p_expect("id", "", "a module path")
