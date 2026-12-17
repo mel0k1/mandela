@@ -586,12 +586,12 @@ The first item of this map, FFI, shipped in v1.24: extern declarations,
 asm-labeled prototype aliases, string conversions at the boundary and
 linking through `-l`/`-L`; `ptr[T]` stayed outside the boundary because
 it stores Mandela values and is incompatible with C memory.
+The second item, concurrency, shipped in v1.25: spawn/join over
+pthreads with deep copies at the boundary, per-thread arenas with the
+child's arena released at join, a Mutex behind an `unsafe` gate and an
+atomic counter; the shared-lists-and-dicts limitation is recorded in
+the SPEC.
 
-- **v1.25: concurrency.** Threads over pthreads: `spawn(f, arg) ->
-  Thread` and `join(t) -> T`, a mutex and an atomic counter as the
-  minimal synchronization; channels and `par.map` for multi-core work
-  follow. Each thread gets its own arena; shared lists and dicts are
-  not thread-safe at first, and the limitation is recorded in the SPEC.
 - **v1.26: system standard library.** Current and monotonic time,
   environment variables, running processes with pipes, listing
   directories, file metadata (size, rename, remove), a `bytes` type with
@@ -601,10 +601,18 @@ it stores Mandela values and is incompatible with C memory.
   test framework (`mandela test` with an assert module), and a minimal
   LSP exposing the compiler's diagnostics.
 
+The map closes at v1.28, and the next frontier after it is the
+toolchain itself: detach the bootstrap from Python completely, so
+`make bootstrap` works without python3. The path: a minimal stage0 in
+C that compiles the compiler from src on its own (C emission plus cc)
+or produces stage1 through the direct machine-code backend; Python
+stays in the repository only as the reference interpreter and the
+fallback engine.
+
 ## Development
 
 ```bash
-make test        # 281 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, string and literal interning, find_from method, equality fast path, lexer dispatch, byte-level ASCII fast path, char count at creation, balanced escape decoding, FFI and extern declarations, toolchain version, native-build parity and compiler self-build with fixed point
+make test        # 310 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, string and literal interning, find_from method, equality fast path, lexer dispatch, byte-level ASCII fast path, char count at creation, balanced escape decoding, FFI and extern declarations, toolchain version, native-build parity and compiler self-build with fixed point
 ```
 
 Every positive test runs twice: on the interpreter and compiled — the output
