@@ -204,6 +204,7 @@ RUNTIME_C = r'''/* ---- Mandela runtime (v0.5) ---------------------------------
 #include <ctype.h>
 #include <math.h>
 #include <sys/stat.h>
+#include <pthread.h>
 
 typedef struct MndStr MndStr;
 typedef struct MndList MndList;
@@ -213,12 +214,15 @@ typedef struct MndDict MndDict;
 typedef struct MndValue MndValue;
 typedef struct MndArena MndArena;
 typedef struct MndPtr MndPtr;
+typedef struct MndMutex MndMutex;
+typedef struct MndAtomic MndAtomic;
+typedef struct MndThreadRec MndThreadRec;
 
 typedef MndValue (*MndCfn)(void *env, int64_t n, const MndValue *args);
 
 typedef struct { MndCfn fn; void *env; int64_t nparams; } MndFnPair;
 
-typedef enum { MND_NIL = 0, MND_INT, MND_FLOAT, MND_BOOL, MND_STR, MND_LIST, MND_STRUCT, MND_DICT, MND_PTR, MND_ARENA, MND_FN } MndTag;
+typedef enum { MND_NIL = 0, MND_INT, MND_FLOAT, MND_BOOL, MND_STR, MND_LIST, MND_STRUCT, MND_DICT, MND_PTR, MND_ARENA, MND_FN, MND_MUTEX, MND_ATOMIC, MND_THREAD } MndTag;
 
 struct MndValue {
     MndTag tag;
@@ -233,6 +237,9 @@ struct MndValue {
         MndPtr *pt;
         MndArena *ar;
         MndFnPair *fnp;
+        MndMutex *mx;
+        MndAtomic *at;
+        MndThreadRec *th;
     } u;
 };
 
@@ -292,10 +299,38 @@ static void mnd_panic(const char *msg) {
  * struct instances, fn pairs and AST nodes. They are immutable or never
  * freed, so a single malloc per chunk replaces per-object malloc calls;
  * the only exception is the user-facing arena, whose chunks are released
- * by arena_free() and stay on real malloc. */
+ * by arena_free() and stay on real malloc.
+ * v1.25: the chain became thread-local, so every thread bumps its own
+ * arena and allocation never races. A child thread's chain is released
+ * by join() once its result has been copied out. Values that must
+ * outlive any single thread (interned short literals, thread records)
+ * allocate from a shared eternal chain guarded by a mutex. */
 typedef struct MndChunk MndChunk;
 struct MndChunk { MndChunk *next; int64_t used; int64_t cap; char data[]; };
-static MndChunk *mnd_chunks = NULL;
+static __thread MndChunk *mnd_chunks = NULL;
+static MndChunk *mnd_eternal_chunks = NULL;
+static pthread_mutex_t mnd_eternal_mx = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t mnd_litcache_mx = PTHREAD_MUTEX_INITIALIZER;
+
+static void *mnd_alloc_eternal(size_t n) {
+    int64_t k = ((int64_t)n + 15) & ~(int64_t)15;
+    if (k == 0) k = 16;
+    pthread_mutex_lock(&mnd_eternal_mx);
+    if (mnd_eternal_chunks == NULL ||
+        mnd_eternal_chunks->cap - mnd_eternal_chunks->used < k) {
+        int64_t cap = k > 1048576 ? k : 1048576;
+        MndChunk *c = (MndChunk *)malloc((size_t)(sizeof(MndChunk) + (size_t)cap));
+        if (c == NULL) mnd_panic("out of memory");
+        c->next = mnd_eternal_chunks;
+        c->used = 0;
+        c->cap = cap;
+        mnd_eternal_chunks = c;
+    }
+    void *p = mnd_eternal_chunks->data + mnd_eternal_chunks->used;
+    mnd_eternal_chunks->used += k;
+    pthread_mutex_unlock(&mnd_eternal_mx);
+    return p;
+}
 
 static void *mnd_alloc(size_t n) {
     int64_t k = ((int64_t)n + 15) & ~(int64_t)15;
@@ -326,6 +361,9 @@ static const char *mnd_type_name(MndValue v) {
     case MND_PTR: return "ptr";
     case MND_ARENA: return "arena";
     case MND_FN: return "fn";
+    case MND_MUTEX: return "Mutex";
+    case MND_ATOMIC: return "Atomic";
+    case MND_THREAD: return "thread";
     case MND_STRUCT: return v.u.st->def->name;
     }
     return "?";
@@ -338,6 +376,9 @@ static MndValue mnd_bool_v(int b) { MndValue v; v.tag = MND_BOOL; v.u.b = b ? 1 
 static MndValue mnd_ptr_v(int tag, void *p) { MndValue v; v.tag = (MndTag)tag; v.u.s = p; return v; }
 static MndValue mnd_ptr_val(MndPtr *p) { MndValue v; v.tag = MND_PTR; v.u.pt = p; return v; }
 static MndValue mnd_arena_v(MndArena *a) { MndValue v; v.tag = MND_ARENA; v.u.ar = a; return v; }
+static MndValue mnd_mutex_val(MndMutex *m) { MndValue v; v.tag = MND_MUTEX; v.u.mx = m; return v; }
+static MndValue mnd_atomic_val(MndAtomic *a) { MndValue v; v.tag = MND_ATOMIC; v.u.at = a; return v; }
+static MndValue mnd_thread_val(MndThreadRec *t) { MndValue v; v.tag = MND_THREAD; v.u.th = t; return v; }
 
 static MndValue mnd_fn_val(MndCfn fn, void *env, int64_t nparams) {
     MndFnPair *fp = mnd_alloc(sizeof(MndFnPair));
@@ -379,23 +420,30 @@ static MndValue mnd_call_value(MndValue f, const char *name, int64_t n,
 
 static MndStr *mnd_str_new(const char *data, int64_t len) {
     if (len <= 4) {
+        /* The cache is shared by every thread and its entries must outlive
+         * any single thread's chain, so the whole path runs under a mutex
+         * and allocates from the eternal chain. */
         static MndStr *litcache[1024];
         static int litcount = 0;
         uint64_t h = 5381;
         for (int64_t i = 0; i < len; i++) h = h * 33 + (unsigned char)data[i];
         h = h * 33 + (uint64_t)len;
         int64_t slot = (int64_t)(h % 1024);
+        pthread_mutex_lock(&mnd_litcache_mx);
         int p;
         for (p = 0; p < 24; p++) {
             MndStr *e = litcache[slot];
             if (e == NULL) break;
-            if (e->len == len && memcmp(e->data, data, (size_t)len) == 0) return e;
+            if (e->len == len && memcmp(e->data, data, (size_t)len) == 0) {
+                pthread_mutex_unlock(&mnd_litcache_mx);
+                return e;
+            }
             slot = (slot + 1) % 1024;
         }
         if (litcache[slot] == NULL && litcount < 768) {
-            MndStr *s = mnd_alloc(sizeof(MndStr));
+            MndStr *s = mnd_alloc_eternal(sizeof(MndStr));
             s->len = len;
-            s->data = mnd_alloc((size_t)len + 1);
+            s->data = mnd_alloc_eternal((size_t)len + 1);
             if (len > 0) memcpy(s->data, data, (size_t)len);
             s->data[len] = 0;
             int64_t cl = 0;
@@ -407,8 +455,10 @@ static MndStr *mnd_str_new(const char *data, int64_t len) {
             s->hoff = 0;
             litcache[slot] = s;
             litcount++;
+            pthread_mutex_unlock(&mnd_litcache_mx);
             return s;
         }
+        pthread_mutex_unlock(&mnd_litcache_mx);
     }
     MndStr *s = mnd_alloc(sizeof(MndStr));
     s->len = len;
@@ -681,6 +731,15 @@ static void mnd_format_into(MndBuf *b, MndValue v, int nested) {
     case MND_FN:
         mnd_buf_cstr(b, "<fn>");
         break;
+    case MND_MUTEX:
+        mnd_buf_cstr(b, "<mutex>");
+        break;
+    case MND_ATOMIC:
+        mnd_buf_cstr(b, "<atomic>");
+        break;
+    case MND_THREAD:
+        mnd_buf_cstr(b, "<thread>");
+        break;
     }
 }
 
@@ -897,6 +956,12 @@ static int mnd_eq(MndValue a, MndValue b) {
         return a.u.pt->slots == b.u.pt->slots && a.u.pt->off == b.u.pt->off;
     case MND_ARENA:
         return a.u.ar == b.u.ar;
+    case MND_MUTEX:
+        return a.u.mx == b.u.mx;
+    case MND_ATOMIC:
+        return a.u.at == b.u.at;
+    case MND_THREAD:
+        return a.u.th == b.u.th;
     }
     return 0;
 }
@@ -1676,7 +1741,16 @@ static MndPtr *mnd_ptr_arg(MndValue v, const char *fn) {
 static MndValue mnd_bi_alloc(MndValue n, MndValue fill) {
     int64_t k = mnd_len_arg(n, "alloc()");
     if (k < 0) mnd_panic("ptr length must not be negative");
-    return mnd_ptr_new(&mnd_g_arena, k, fill);
+    /* v1.25: the slots live in the calling thread's chain, so alloc() from
+     * a thread no longer bumps the shared global arena. */
+    MndValue *slots = (MndValue *)mnd_alloc(sizeof(MndValue) * (size_t)(k > 0 ? k : 1));
+    for (int64_t i = 0; i < k; i++) slots[i] = fill;
+    MndPtr *p = (MndPtr *)mnd_alloc(sizeof(MndPtr));
+    p->slots = slots;
+    p->len = k;
+    p->off = 0;
+    p->owner = NULL;
+    return mnd_ptr_val(p);
 }
 
 static MndValue mnd_bi_arena_new(void) {
@@ -1742,6 +1816,216 @@ static MndValue mnd_bi_eprint(MndValue v) {
     MndStr *s = mnd_format(v, 0);
     fwrite(s->data, 1, (size_t)s->len, stderr);
     fputc('\n', stderr);
+    return mnd_nil_v();
+}
+
+/* ---- threads (v1.25) ---------------------------------------------- */
+
+typedef struct MndMutex { pthread_mutex_t mx; } MndMutex;
+typedef struct MndAtomic { int64_t v; } MndAtomic;
+
+struct MndThreadRec {
+    pthread_t pt;
+    int started;
+    int done;
+    int joined;
+    MndChunk *chain;
+    MndValue result;
+    MndFnPair fp;
+    MndValue *args;
+    int64_t nargs;
+};
+
+static MndValue mnd_deep_copy(MndValue v);
+
+static void *mnd_thread_body(void *arg) {
+    MndThreadRec *rec = (MndThreadRec *)arg;
+    mnd_chunks = rec->chain;
+    MndValue f;
+    f.tag = MND_FN;
+    f.u.fnp = &rec->fp;
+    rec->result = mnd_call_value(f, "spawn", rec->nargs, rec->args);
+    rec->done = 1;
+    rec->chain = mnd_chunks;
+    return NULL;
+}
+
+/* Copies a value into the calling thread's chain. Arguments cross the
+ * spawn boundary by deep copy, and so does the result at join(), which
+ * makes every thread own its memory. Function pairs are copied but the
+ * captured environment of a closure stays shared: captures must not be
+ * mutated by threads. Mutexes and atomics are shared by design. */
+static MndValue mnd_deep_copy(MndValue v) {
+    switch (v.tag) {
+    case MND_NIL:
+    case MND_INT:
+    case MND_FLOAT:
+    case MND_BOOL:
+    case MND_MUTEX:
+    case MND_ATOMIC:
+        return v;
+    case MND_STR:
+        return mnd_ptr_v(MND_STR, mnd_str_new(v.u.s->data, v.u.s->len));
+    case MND_LIST: {
+        MndValue *items = v.u.l->len > 0
+            ? (MndValue *)mnd_alloc(sizeof(MndValue) * (size_t)v.u.l->len)
+            : NULL;
+        for (int64_t i = 0; i < v.u.l->len; i++)
+            items[i] = mnd_deep_copy(v.u.l->items[i]);
+        return mnd_list_lit(v.u.l->len, items);
+    }
+    case MND_STRUCT: {
+        MndStruct *st = (MndStruct *)mnd_alloc(sizeof(MndStruct));
+        st->def = v.u.st->def;
+        st->fields = (MndValue *)mnd_alloc(sizeof(MndValue) *
+            (size_t)(v.u.st->def->nfields > 0 ? v.u.st->def->nfields : 1));
+        for (int64_t i = 0; i < v.u.st->def->nfields; i++)
+            st->fields[i] = mnd_deep_copy(v.u.st->fields[i]);
+        MndValue r;
+        r.tag = MND_STRUCT;
+        r.u.st = st;
+        return r;
+    }
+    case MND_DICT: {
+        MndValue *pairs = (MndValue *)mnd_alloc(sizeof(MndValue) *
+            (size_t)(v.u.d->len * 2 > 0 ? v.u.d->len * 2 : 1));
+        int64_t w = 0;
+        for (int64_t i = 0; i < v.u.d->nent; i++) {
+            MndEntry *e = &v.u.d->entries[i];
+            if (!e->used) continue;
+            pairs[w] = mnd_deep_copy(e->key);
+            pairs[w + 1] = mnd_deep_copy(e->val);
+            w += 2;
+        }
+        return mnd_dict_lit(w, pairs);
+    }
+    case MND_PTR: {
+        MndPtr *p = (MndPtr *)mnd_alloc(sizeof(MndPtr));
+        p->len = v.u.pt->len;
+        p->off = 0;
+        p->owner = NULL;
+        p->slots = v.u.pt->len > 0
+            ? (MndValue *)mnd_alloc(sizeof(MndValue) * (size_t)v.u.pt->len)
+            : NULL;
+        for (int64_t i = 0; i < v.u.pt->len; i++)
+            p->slots[i] = mnd_deep_copy(v.u.pt->slots[v.u.pt->off + i]);
+        return mnd_ptr_val(p);
+    }
+    case MND_ARENA:
+        mnd_panic("an arena value cannot cross a spawn boundary");
+        return mnd_nil_v();
+    case MND_FN: {
+        MndFnPair *fp = (MndFnPair *)mnd_alloc(sizeof(MndFnPair));
+        *fp = *v.u.fnp;
+        MndValue r;
+        r.tag = MND_FN;
+        r.u.fnp = fp;
+        return r;
+    }
+    case MND_THREAD:
+        mnd_panic("a thread handle cannot cross a spawn boundary");
+        return mnd_nil_v();
+    }
+    return v;
+}
+
+static MndValue mnd_bi_spawn(int64_t n, const MndValue *args) {
+    if (n < 1 || args[0].tag != MND_FN)
+        mnd_panic("spawn expects a function as its first argument");
+    MndFnPair *fp = args[0].u.fnp;
+    if (n - 1 != fp->nparams) {
+        char msg[160];
+        snprintf(msg, sizeof(msg),
+                 "function passed to spawn takes %lld argument(s) but %lld were given",
+                 (long long)fp->nparams, (long long)(n - 1));
+        mnd_panic(msg);
+    }
+    MndThreadRec *rec = (MndThreadRec *)mnd_alloc_eternal(sizeof(MndThreadRec));
+    rec->started = 0;
+    rec->done = 0;
+    rec->joined = 0;
+    rec->result = mnd_nil_v();
+    rec->fp = *fp;
+    rec->nargs = n - 1;
+    /* Arguments are copied into the child's fresh chain while the current
+     * thread temporarily bumps it; the chain head travels in the record. */
+    MndChunk *saved = mnd_chunks;
+    mnd_chunks = NULL;
+    rec->args = n > 1 ? (MndValue *)mnd_alloc(sizeof(MndValue) * (size_t)(n - 1)) : NULL;
+    for (int64_t i = 1; i < n; i++) rec->args[i - 1] = mnd_deep_copy(args[i]);
+    rec->chain = mnd_chunks;
+    mnd_chunks = saved;
+    if (pthread_create(&rec->pt, NULL, mnd_thread_body, rec) != 0)
+        mnd_panic("failed to start a thread");
+    rec->started = 1;
+    return mnd_thread_val(rec);
+}
+
+static MndValue mnd_bi_join(MndValue h) {
+    if (h.tag != MND_THREAD)
+        mnd_panic("join expects a thread handle");
+    MndThreadRec *rec = h.u.th;
+    if (!rec->started)
+        mnd_panic("join on a thread that never started");
+    if (rec->joined)
+        mnd_panic("the thread has already been joined");
+    pthread_join(rec->pt, NULL);
+    rec->joined = 1;
+    MndValue r = mnd_deep_copy(rec->result);
+    MndChunk *c = rec->chain;
+    while (c != NULL) {
+        MndChunk *next = c->next;
+        free(c);
+        c = next;
+    }
+    rec->chain = NULL;
+    rec->result = mnd_nil_v();
+    rec->args = NULL;
+    return r;
+}
+
+static MndValue mnd_bi_mutex_new(void) {
+    MndMutex *m = (MndMutex *)mnd_alloc(sizeof(MndMutex));
+    pthread_mutex_init(&m->mx, NULL);
+    return mnd_mutex_val(m);
+}
+
+static MndValue mnd_bi_mutex_lock(MndValue m) {
+    if (m.tag != MND_MUTEX)
+        mnd_panic("mutex_lock expects a Mutex");
+    pthread_mutex_lock(&m.u.mx->mx);
+    return mnd_nil_v();
+}
+
+static MndValue mnd_bi_mutex_unlock(MndValue m) {
+    if (m.tag != MND_MUTEX)
+        mnd_panic("mutex_unlock expects a Mutex");
+    pthread_mutex_unlock(&m.u.mx->mx);
+    return mnd_nil_v();
+}
+
+static MndValue mnd_bi_atomic_new(MndValue n) {
+    MndAtomic *a = (MndAtomic *)mnd_alloc(sizeof(MndAtomic));
+    a->v = mnd_as_i64(n);
+    return mnd_atomic_val(a);
+}
+
+static MndValue mnd_bi_atomic_add(MndValue a, MndValue n) {
+    if (a.tag != MND_ATOMIC)
+        mnd_panic("atomic_add expects an Atomic");
+    return mnd_int_v(__atomic_add_fetch(&a.u.at->v, mnd_as_i64(n), __ATOMIC_SEQ_CST));
+}
+
+static MndValue mnd_bi_atomic_get(MndValue a) {
+    if (a.tag != MND_ATOMIC)
+        mnd_panic("atomic_get expects an Atomic");
+    return mnd_int_v(__atomic_load_n(&a.u.at->v, __ATOMIC_SEQ_CST));
+}
+
+static MndValue mnd_bi_atomic_set(MndValue a, MndValue n) {
+    if (a.tag != MND_ATOMIC)
+        mnd_panic("atomic_set expects an Atomic");
+    __atomic_store_n(&a.u.at->v, mnd_as_i64(n), __ATOMIC_SEQ_CST);
     return mnd_nil_v();
 }
 
@@ -2725,9 +3009,18 @@ class CodeGen:
             "arena_alloc": "mnd_bi_arena_alloc", "arena_free": "mnd_bi_arena_free",
             "ptr_len": "mnd_bi_ptr_len", "is_null": "mnd_bi_is_null",
             "map": "mnd_bi_map", "filter": "mnd_bi_filter", "sort": "mnd_bi_sort",
+            "join": "mnd_bi_join",
+            "mutex_new": "mnd_bi_mutex_new", "mutex_lock": "mnd_bi_mutex_lock",
+            "mutex_unlock": "mnd_bi_mutex_unlock",
+            "atomic_new": "mnd_bi_atomic_new", "atomic_add": "mnd_bi_atomic_add",
+            "atomic_get": "mnd_bi_atomic_get", "atomic_set": "mnd_bi_atomic_set",
             "abs": "mnd_bi_abs", "sqrt": "mnd_bi_sqrt", "floor": "mnd_bi_floor",
             "ceil": "mnd_bi_ceil", "round": "mnd_bi_round", "pow": "mnd_bi_pow",
         }
+        if name == "spawn":
+            pre, na = self.temps(es)
+            return "({ %s mnd_bi_spawn(%d, (const MndValue[]){%s}); })" % (
+                pre, len(es), ", ".join(na))
         if name in builtins:
             return self.calln(builtins[name], es)
         if name in self.extmap:

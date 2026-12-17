@@ -1,0 +1,62 @@
+let mut locked = 0
+
+def sum_up(n: int) -> int:
+    let mut acc = 0
+    let mut i = 0
+    while i < n:
+        acc = acc + i
+        i = i + 1
+    return acc
+
+def mutate(l: list[int]) -> int:
+    l[0] = 999
+    return len(l)
+
+def adder(a: Atomic, k: int) -> nil:
+    let mut i = 0
+    while i < k:
+        atomic_add(a, 1)
+        i = i + 1
+    return
+
+def bumper(m: Mutex, k: int) -> nil:
+    let mut i = 0
+    while i < k:
+        unsafe:
+            mutex_lock(m)
+            locked = locked + 1
+            mutex_unlock(m)
+        i = i + 1
+    return
+
+let h1 = spawn(sum_up, 100)
+let h2 = spawn(sum_up, 200)
+print(join(h1))
+print(join(h2))
+
+let xs = [1, 2, 3]
+print(join(spawn(mutate, xs)))
+print(xs[0])
+
+let f = fn(x: int) -> int: return x + 1
+print(join(spawn(f, 41)))
+
+let a = atomic_new(0)
+let mut hs: list[thread[nil]] = []
+let mut i = 0
+while i < 4:
+    push(hs, spawn(adder, a, 250))
+    i = i + 1
+for h in hs:
+    join(h)
+print(atomic_get(a))
+
+let m = mutex_new()
+let mut hs2: list[thread[nil]] = []
+let mut j = 0
+while j < 4:
+    push(hs2, spawn(bumper, m, 250))
+    j = j + 1
+for h in hs2:
+    join(h)
+print(locked)

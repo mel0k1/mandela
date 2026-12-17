@@ -961,6 +961,11 @@ let cg_builtins: dict[str, str] = {
     "str": "mnd_bi_str", "int": "mnd_bi_int", "f64": "mnd_bi_f64",
     "chr": "mnd_bi_chr", "ord": "mnd_bi_ord", "push": "mnd_bi_push",
     "pop": "mnd_bi_pop",
+    "join": "mnd_bi_join",
+    "mutex_new": "mnd_bi_mutex_new", "mutex_lock": "mnd_bi_mutex_lock",
+    "mutex_unlock": "mnd_bi_mutex_unlock",
+    "atomic_new": "mnd_bi_atomic_new", "atomic_add": "mnd_bi_atomic_add",
+    "atomic_get": "mnd_bi_atomic_get", "atomic_set": "mnd_bi_atomic_set",
     "split": "mnd_bi_split", "substr": "mnd_bi_substr",
     "read_file": "mnd_bi_read_file", "write_file": "mnd_bi_write_file",
     "file_exists": "mnd_bi_file_exists",
@@ -1196,6 +1201,10 @@ def cg_gen_call(node: Node) -> str:
     let mut es: list[str] = []
     for a in node.xs:
         push(es, cg_expr(a))
+    if name == "spawn":
+        let pre = cg_temps(es)
+        let na = cg_temps_out
+        return "({ " + pre + " mnd_bi_spawn(" + str(len(es)) + ", (const MndValue[]){" + cg_join(na, ", ") + "}); })"
     if cg_builtins.has(name):
         return cg_calln(cg_builtins[name], es)
     if cg_ext_find(name) != "":

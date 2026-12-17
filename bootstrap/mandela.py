@@ -5,6 +5,7 @@ Exists only to run the self-hosted compiler (src/*.mnd) and user programs
 until the toolchain emits native code. Not part of the language itself.
 """
 
+import copy
 import ctypes
 import math
 import os
@@ -62,14 +63,6 @@ class StructDef:
         self.methods = methods
 
 
-class MStruct:
-    __slots__ = ("sd", "vals")
-
-    def __init__(self, sd, vals):
-        self.sd = sd
-        self.vals = vals
-
-
 class EStructDef(StructDef):
     __slots__ = ("is_enum", "variants", "varieties")
 
@@ -120,6 +113,9 @@ class MndArena:
         self.freed = False
         self.total = 0
 
+    def __deepcopy__(self, memo):
+        raise Panic("an arena value cannot cross a spawn boundary")
+
 
 class MndPtr:
     __slots__ = ("slots", "ln", "off", "owner")
@@ -129,6 +125,154 @@ class MndPtr:
         self.ln = ln
         self.off = off
         self.owner = owner
+
+    def __deepcopy__(self, memo):
+        return MndPtr([copy.deepcopy(s, memo) for s in self.slots],
+                      self.ln, 0, None)
+
+
+class MStruct:
+    __slots__ = ("sd", "vals")
+
+    def __init__(self, sd, vals):
+        self.sd = sd
+        self.vals = vals
+
+    def __deepcopy__(self, memo):
+        return MStruct(self.sd, copy.deepcopy(self.vals, memo))
+
+
+class PyMutex:
+    __slots__ = ("lock",)
+
+    def __init__(self):
+        self.lock = threading.Lock()
+
+    def __deepcopy__(self, memo):
+        return self
+
+
+class PyAtomic:
+    __slots__ = ("lock", "v")
+
+    def __init__(self, v):
+        self.lock = threading.Lock()
+        self.v = v
+
+    def __deepcopy__(self, memo):
+        return self
+
+
+class PyThread:
+    __slots__ = ("t", "box", "joined")
+
+    def __init__(self, t, box):
+        self.t = t
+        self.box = box
+        self.joined = False
+
+    def __deepcopy__(self, memo):
+        return self
+
+
+def _spawn_arg(a):
+    # fn values (3-tuples) and extern handles (4-tuples) cross by
+    # reference, mirroring the C runtime's shared closure environment
+    if isinstance(a, tuple):
+        return a
+    return copy.deepcopy(a)
+
+
+def bi_spawn(args, ip):
+    if not args:
+        raise Panic("spawn expects a function as its first argument")
+    f = args[0]
+    if not (isinstance(f, tuple) and (len(f) == 3 or
+            (len(f) == 4 and f[0] == "extern"))):
+        raise Panic("spawn expects a function as its first argument")
+    nparams = len(f[0]) if len(f) == 3 else len(f[2])
+    if len(args) - 1 != nparams:
+        raise Panic("function passed to spawn takes %d argument(s) but %d "
+                    "were given" % (nparams, len(args) - 1))
+    cargs = [_spawn_arg(a) for a in args[1:]]
+    box = {}
+
+    def run():
+        try:
+            if len(f) == 4:
+                box["r"] = ip.ext_call(f[1], f[2], f[3], cargs)
+            else:
+                box["r"] = ip.call_fn(f, None, cargs, "spawn")
+        except ReturnEx as r:
+            box["r"] = r.value
+        except ErrEx as e:
+            box["r"] = e.value
+        except Panic as p:
+            sys.stderr.write("panic: %s\n" % p)
+            sys.stderr.flush()
+            os._exit(101)
+
+    th = threading.Thread(target=run)
+    th.start()
+    return PyThread(th, box)
+
+
+def bi_join(args, ip):
+    if not args or not isinstance(args[0], PyThread):
+        raise Panic("join expects a thread handle")
+    h = args[0]
+    if h.joined:
+        raise Panic("the thread has already been joined")
+    h.t.join()
+    h.joined = True
+    return copy.deepcopy(h.box.get("r"))
+
+
+def bi_mutex_new(args, ip):
+    return PyMutex()
+
+
+def bi_mutex_lock(args, ip):
+    if not args or not isinstance(args[0], PyMutex):
+        raise Panic("mutex_lock expects a Mutex")
+    args[0].lock.acquire()
+    return None
+
+
+def bi_mutex_unlock(args, ip):
+    if not args or not isinstance(args[0], PyMutex):
+        raise Panic("mutex_unlock expects a Mutex")
+    args[0].lock.release()
+    return None
+
+
+def bi_atomic_new(args, ip):
+    if not args or not isinstance(args[0], int) or isinstance(args[0], bool):
+        raise Panic("atomic_new expects an int")
+    return PyAtomic(args[0])
+
+
+def bi_atomic_add(args, ip):
+    if len(args) != 2 or not isinstance(args[0], PyAtomic):
+        raise Panic("atomic_add expects an Atomic and an int")
+    with args[0].lock:
+        args[0].v += args[1]
+    return args[0].v
+
+
+def bi_atomic_get(args, ip):
+    if not args or not isinstance(args[0], PyAtomic):
+        raise Panic("atomic_get expects an Atomic")
+    with args[0].lock:
+        return args[0].v
+
+
+def bi_atomic_set(args, ip):
+    if len(args) != 2 or not isinstance(args[0], PyAtomic):
+        raise Panic("atomic_set expects an Atomic and an int")
+    with args[0].lock:
+        args[0].v = args[1]
+    return None
 
 
 class MModule:
@@ -536,6 +680,9 @@ class Parser:
         return ["extern", name[1], params, ret, body, name[2], name[3]]
 
     def parse_type(self):
+        if self.at("kw", "nil"):
+            self.next()
+            return "nil"
         t = self.expect("id", None, "a type name")
         if t[1] == "list":
             self.expect("op", "[", "`[` after `list`")
@@ -1914,6 +2061,11 @@ BUILTINS = {
     "abs": bi_abs, "sqrt": bi_sqrt, "floor": bi_floor, "ceil": bi_ceil,
     "round": bi_round, "pow": bi_pow,
     "map": bi_map, "filter": bi_filter, "sort": bi_sort,
+    "spawn": bi_spawn, "join": bi_join,
+    "mutex_new": bi_mutex_new, "mutex_lock": bi_mutex_lock,
+    "mutex_unlock": bi_mutex_unlock,
+    "atomic_new": bi_atomic_new, "atomic_add": bi_atomic_add,
+    "atomic_get": bi_atomic_get, "atomic_set": bi_atomic_set,
 }
 
 
