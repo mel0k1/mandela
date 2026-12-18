@@ -96,16 +96,34 @@ class EDef:
                         "were given" % (self.name, self.sd.variants[tag],
                                         ar, len(args)))
         vals = {"tag": tag}
+        pts = self.variants[tag][1]
         for i, a in enumerate(args):
-            vals["p%d" % i] = a
+            vals["p%d" % i] = coerce(pts[i], a) if i < len(pts) else a
         return MStruct(self.sd, vals)
 
 
+class WL(list):
+    """list value carrying an optional declared element type; the type
+    rides on the object so push and index stores can narrow bare
+    literals without ever copying the list"""
+    def __init__(self, items=()):
+        super().__init__(items)
+        self.w = None
+
+
+def wl(items, w=None):
+    out = WL(items)
+    out.w = w
+    return out
+
+
 class MndDict:
-    __slots__ = ("d",)
+    __slots__ = ("d", "kw", "vw")
 
     def __init__(self):
         self.d = {}
+        self.kw = None
+        self.vw = None
 
 
 class MndArena:
@@ -401,10 +419,10 @@ def bi_spawn(args, ip):
     if not args:
         raise Panic("spawn expects a function as its first argument")
     f = args[0]
-    if not (isinstance(f, tuple) and (len(f) == 3 or
-            (len(f) == 4 and f[0] == "extern"))):
+    if not (isinstance(f, tuple) and len(f) == 4):
         raise Panic("spawn expects a function as its first argument")
-    nparams = len(f[0]) if len(f) == 3 else len(f[2])
+    is_ext = f[0] == "extern"
+    nparams = len(f[2]) if is_ext else len(f[0])
     if len(args) - 1 != nparams:
         raise Panic("function passed to spawn takes %d argument(s) but %d "
                     "were given" % (nparams, len(args) - 1))
@@ -418,7 +436,7 @@ def bi_spawn(args, ip):
 
     def run():
         try:
-            if len(f) == 4:
+            if is_ext:
                 box["r"] = ip.ext_call(f[1], f[2], f[3], cargs)
             else:
                 box["r"] = ip.call_fn(f, None, cargs, "spawn")
@@ -589,11 +607,13 @@ def tokenize(src):
                     toks.append(("fnum", float(content[j:k]), ln, col))
                     j = k
                     continue
+                suf = num_suffix(content, k, n)
                 v = 0
                 while j < k:
                     v = v * 10 + ord(content[j]) - 48
                     j += 1
-                toks.append(("int", v, ln, col))
+                toks.append(("int", v, ln, col, suf))
+                j = k + len(suf)
                 continue
             if c.isalpha() or c == "_":
                 k = j
@@ -976,7 +996,7 @@ class Parser:
         if t[0] in ("int", "fnum", "str"):
             self.next()
             if t[0] == "int":
-                e = ["num", t[1], t[2], t[3]]
+                e = ["num", t[1], t[2], t[3], t[4]]
             elif t[0] == "fnum":
                 e = ["fnum", t[1], t[2], t[3]]
             else:
@@ -988,7 +1008,7 @@ class Parser:
                 self.next()
                 self.next()
                 if nt[0] == "int":
-                    e = ["num", nt[1], nt[2], nt[3]]
+                    e = ["num", nt[1], nt[2], nt[3], nt[4]]
                 else:
                     e = ["fnum", nt[1], nt[2], nt[3]]
                 return ["pat", "lit", ["un", "-", e, t[2], t[3]], t[2], t[3]]
@@ -1371,7 +1391,7 @@ class Parser:
         t = self.peek()
         if t[0] == "int":
             self.next()
-            return ["num", t[1], t[2], t[3]]
+            return ["num", t[1], t[2], t[3], t[4]]
         if t[0] == "fnum":
             self.next()
             return ["fnum", t[1], t[2], t[3]]
@@ -1458,10 +1478,11 @@ class Parser:
 
 
 class Env:
-    __slots__ = ("vars", "parent")
+    __slots__ = ("vars", "wmap", "parent")
 
     def __init__(self, parent=None):
         self.vars = {}
+        self.wmap = {}
         self.parent = parent
 
 
@@ -1470,6 +1491,8 @@ def type_name(v):
         return "nil"
     if isinstance(v, bool):
         return "bool"
+    if isinstance(v, FI):
+        return "u64" if v.w == "u64" else "int"
     if isinstance(v, int):
         return "int"
     if isinstance(v, float):
@@ -1570,6 +1593,103 @@ def wrap64(v):
     return v
 
 
+class FI(int):
+    """fixed-width integer value: a python int in range plus its width;
+    signed widths keep the wrapped signed value, u64 the true magnitude"""
+
+    def __new__(cls, v, w):
+        self = super().__new__(cls, v)
+        self.w = w
+        return self
+
+
+FI_BITS = {"i8": 8, "i16": 16, "i32": 32, "i64": 64,
+           "u8": 8, "u16": 16, "u32": 32, "u64": 64}
+
+
+def fi_of(v):
+    """width carried by an int value, or None for plain int"""
+    return getattr(v, "w", None)
+
+
+def _ty_comma(s):
+    depth = 0
+    for i, c in enumerate(s):
+        if c == "[":
+            depth += 1
+        elif c == "]":
+            depth -= 1
+        elif c == "," and depth == 0:
+            return i
+    return -1
+
+
+def sd_field_ty(sd, name):
+    for f in sd.fields:
+        if f[0] == name:
+            return f[1]
+    return ""
+
+
+def coerce(ty, v):
+    """narrow a value at a typed boundary: fixed-width scalars wrap into
+    range and carry their width; containers take their declared element
+    types in place, so aliasing is never broken"""
+    if ty == "" or ty is None or v is None:
+        return v
+    if ty in FI_BITS:
+        if is_int(v):
+            return fi_wrap(v, ty)
+        return v
+    if isinstance(v, WL) and ty.startswith("list[") and ty.endswith("]"):
+        if v.w is None:
+            v.w = ty[5:-1]
+        return v
+    if isinstance(v, MndDict) and ty.startswith("dict[") and ty.endswith("]"):
+        inner = ty[5:-1]
+        ci = _ty_comma(inner)
+        if ci >= 0:
+            if v.kw is None:
+                v.kw = inner[:ci]
+            if v.vw is None:
+                v.vw = inner[ci + 1:]
+        return v
+    if isinstance(v, MStruct) and not getattr(v.sd, "is_enum", False):
+        if ty == v.sd.name or ty.startswith(v.sd.name + "["):
+            for fname, fty in ((f[0], f[1]) for f in v.sd.fields):
+                if fname in v.vals:
+                    v.vals[fname] = coerce(fty, v.vals[fname])
+        return v
+    return v
+
+
+def fi_wrap(v, w):
+    b = FI_BITS[w]
+    m = v & ((1 << b) - 1)
+    if w[0] == "i" and m >= 1 << (b - 1):
+        m -= 1 << b
+    return FI(m, w)
+
+
+def num_suffix(s, k, n):
+    """a width suffix must end the token: `42i8` is one literal, `42i8x`
+    stays a number followed by the identifier `i8x`"""
+    if k >= n:
+        return ""
+    c = s[k]
+    if c not in "iu":
+        return ""
+    for w in ("64", "32", "16"):
+        wl = len(w)
+        if k + 1 + wl <= n and s[k + 1:k + 1 + wl] == w:
+            if k + 1 + wl >= n or not (s[k + 1 + wl].isalnum() or s[k + 1 + wl] == "_"):
+                return s[k:k + 1 + wl]
+    if k + 2 <= n and s[k + 1] == "8":
+        if k + 2 >= n or not (s[k + 2].isalnum() or s[k + 2] == "_"):
+            return s[k:k + 2]
+    return ""
+
+
 def truthy(v):
     if not isinstance(v, bool):
         raise Panic("expected `bool`, found `%s`" % type_name(v))
@@ -1652,7 +1772,8 @@ def format_value(v, nested=False):
         return "[" + ", ".join(format_value(x, True) for x in v) + "]"
     if isinstance(v, PyBytes):
         return "bytes[" + ", ".join(str(x) for x in v.buf) + "]"
-    if isinstance(v, tuple) and len(v) == 3 and isinstance(v[1], list):
+    if (isinstance(v, tuple) and len(v) == 4 and isinstance(v[0], list)
+            and isinstance(v[2], list)):
         return "<fn>"
     if isinstance(v, MStruct) and getattr(v.sd, "is_enum", False):
         tag = v.vals["tag"]
@@ -1709,7 +1830,7 @@ def bi_str(args, ip):
 def bi_int(args, ip):
     v = one_arg(args, "int()")
     if is_int(v):
-        return v
+        return v + 0
     if isinstance(v, float):
         if v != v:
             raise Panic("cannot convert `nan` to `int`")
@@ -1765,9 +1886,25 @@ def bi_f64(args, ip):
     raise Panic("expected `str`, `int` or `f64` in f64(), found `%s`" % type_name(v))
 
 
+def make_bi_width(w):
+    """i8() .. u64(): truncate floats through int() semantics, wrap the
+    integer payload into the target range; strings stay rejected"""
+    def bi_width(args, ip):
+        v = one_arg(args, w + "()")
+        if is_int(v):
+            return fi_wrap(v, w)
+        if is_f64(v):
+            return fi_wrap(bi_int([v], ip), w)
+        raise Panic("expected a number in %s(), found `%s`" % (w, type_name(v)))
+    return bi_width
+
+
 def bi_abs(args, ip):
     v = one_arg(args, "abs()")
     if is_int(v):
+        w = fi_of(v)
+        if w is not None:
+            return fi_wrap(abs(v), w)
         return wrap64(abs(v))
     if is_f64(v):
         return abs(v)
@@ -1841,7 +1978,7 @@ def bi_push(args, ip):
     if len(args) != 2:
         raise Panic("push() takes exactly 2 arguments but %d were given" % len(args))
     require_list(args[0])
-    args[0].append(args[1])
+    args[0].append(coerce(getattr(args[0], "w", None), args[1]))
     return args[0]
 
 
@@ -1871,10 +2008,10 @@ def bi_map(args, ip):
     if not isinstance(lst, list):
         raise Panic("map() expects a `list` as its first argument, found `%s`"
                     % type_name(lst))
-    if not (isinstance(f, tuple) and len(f) == 3):
+    if not (isinstance(f, tuple) and len(f) == 4):
         raise Panic("map() expects a function as its second argument, found `%s`"
                     % type_name(f))
-    out = []
+    out = wl(())
     for item in lst:
         out.append(ip.call_fn(f, None, [item], "map"))
     return out
@@ -1887,10 +2024,10 @@ def bi_filter(args, ip):
     if not isinstance(lst, list):
         raise Panic("filter() expects a `list` as its first argument, found `%s`"
                     % type_name(lst))
-    if not (isinstance(f, tuple) and len(f) == 3):
+    if not (isinstance(f, tuple) and len(f) == 4):
         raise Panic("filter() expects a function as its second argument, found `%s`"
                     % type_name(f))
-    out = []
+    out = wl((), w=getattr(lst, "w", None))
     for item in lst:
         r = ip.call_fn(f, None, [item], "filter")
         if not isinstance(r, bool):
@@ -1908,7 +2045,8 @@ def bi_sort(args, ip):
     for x in v:
         if isinstance(x, list) or isinstance(x, MndDict):
             raise Panic("sort() cannot order `%s` values" % type_name(x))
-    return sorted(v, key=lambda x: (x is False, x is True, x))
+    return wl(sorted(v, key=lambda x: (x is False, x is True, x)),
+              getattr(v, "w", None))
 
 
 def bi_substr(args, ip):
@@ -2305,6 +2443,9 @@ BUILTINS = {
     "read_chunk": bi_read_chunk, "write_stdout": bi_write_stdout,
 }
 
+for _w in ("i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"):
+    BUILTINS[_w] = make_bi_width(_w)
+
 
 class Interp:
     def __init__(self, argv):
@@ -2401,7 +2542,7 @@ class Interp:
                 if item[0] == "enum":
                     self.decl_enum(item, menv, mod)
                 if item[0] == "def":
-                    fnval = (item[2], item[4], menv)
+                    fnval = (item[2], item[3], item[4], menv)
                     menv.vars[item[1]] = fnval
                     mod.members[item[1]] = fnval
                 if item[0] == "extern":
@@ -2426,7 +2567,7 @@ class Interp:
     def decl_struct(self, item, menv):
         methods = {}
         for m in item[3]:
-            methods[m[1]] = (m[2], m[4], menv)
+            methods[m[1]] = (m[2], m[3], m[4], menv)
         self.structs[item[1]] = StructDef(item[1], item[2], methods)
 
     def decl_enum(self, item, menv, mod=None):
@@ -2455,7 +2596,8 @@ class Interp:
         if tag == "expr":
             self.eval(node[1], env)
         elif tag == "let":
-            env.vars[node[1]] = self.eval(node[3], env)
+            env.vars[node[1]] = coerce(node[2], self.eval(node[3], env))
+            env.wmap[node[1]] = node[2]
         elif tag == "assign":
             self.exec_assign(node, env)
         elif tag == "return":
@@ -2582,7 +2724,10 @@ class Interp:
             scope = env
             while scope is not None:
                 if name in scope.vars:
-                    scope.vars[name] = self.eval(node[2], env)
+                    val = self.eval(node[2], env)
+                    if name in scope.wmap:
+                        val = coerce(scope.wmap[name], val)
+                    scope.vars[name] = val
                     return
                 scope = scope.parent
             raise Panic("undefined variable '%s'" % name)
@@ -2595,7 +2740,7 @@ class Interp:
             if target[2] not in base.vals:
                 raise Panic("no field `%s` on type `%s`"
                             % (target[2], base.sd.name))
-            base.vals[target[2]] = val
+            base.vals[target[2]] = coerce(sd_field_ty(base.sd, target[2]), val)
             return
         base = self.eval(target[1], env)
         raw = self.eval(target[2], env)
@@ -2603,7 +2748,7 @@ class Interp:
         if isinstance(base, MndDict):
             if not is_int(raw) and not isinstance(raw, str):
                 raise Panic("dict key must be `str` or `int`, found `%s`" % type_name(raw))
-            base.d[raw] = val
+            base.d[coerce(base.kw, raw)] = coerce(base.vw, val)
             return
         idx = require_index(raw)
         if isinstance(base, MndPtr):
@@ -2620,7 +2765,7 @@ class Interp:
         require_list(base)
         if idx < 0 or idx >= len(base):
             panic_index(len(base), idx)
-        base[idx] = val
+        base[idx] = coerce(getattr(base, "w", None), val)
 
     def eval(self, node, env):
         tag = node[0]
@@ -2646,9 +2791,12 @@ class Interp:
                         env2.vars[name] = scope.vars[name]
                         break
                     scope = scope.parent
-            return (node[1], node[3], env2)
+            return (node[1], node[2], node[3], env2)
         if tag == "num":
-            return node[1] if node[1] < (1 << 63) else wrap64(node[1])
+            suf = node[4] if len(node) > 4 else ""
+            if suf == "":
+                return node[1] if node[1] < (1 << 63) else wrap64(node[1])
+            return fi_wrap(node[1], suf)
         if tag == "fnum" or tag == "str" or tag == "bool":
             return node[1]
         if tag == "nil":
@@ -2662,7 +2810,7 @@ class Interp:
                 scope = scope.parent
             raise Panic("undefined variable '%s'" % name)
         if tag == "list":
-            return [self.eval(x, env) for x in node[1]]
+            return wl(self.eval(x, env) for x in node[1])
         if tag == "dict":
             d = MndDict()
             for p in node[1]:
@@ -2710,6 +2858,9 @@ class Interp:
                     return -v
                 if not is_int(v):
                     raise Panic("cannot apply unary `-` to type `%s`" % type_name(v))
+                w = fi_of(v)
+                if w is not None:
+                    return fi_wrap(0 - v, w)
                 return wrap64(-v)
             return not truthy(v)
         raise Panic("interpreter error: unknown expression '%s'" % tag)
@@ -2730,6 +2881,9 @@ class Interp:
             if f[0] in vals:
                 raise Panic("field `%s` specified more than once" % f[0])
             vals[f[0]] = self.eval(f[1], env)
+        for f in sd.fields:
+            if f[0] in vals:
+                vals[f[0]] = coerce(f[1], vals[f[0]])
         for f in sd.fields:
             if f[0] not in vals:
                 raise Panic("missing field `%s` in initializer for `%s`"
@@ -2793,19 +2947,19 @@ class Interp:
             return self.ext_call(f[1], f[2], f[3], args)
         if f is None or not isinstance(f, tuple):
             raise Panic("undefined function '%s'" % name)
-        params, body, menv = f
+        params, ret, body, menv = f
         if len(args) != len(params):
             raise Panic("function '%s' takes %d argument(s) but %d were given"
                         % (name, len(params), len(args)))
         fenv = Env(menv)
         for p, a in zip(params, args):
-            fenv.vars[p[0]] = a
+            fenv.vars[p[0]] = coerce(p[1], a)
         try:
             self.exec_block(body, fenv)
         except ReturnEx as r:
-            return r.value
+            return coerce(ret, r.value)
         except ErrEx as e:
-            return e.value
+            return coerce(ret, e.value)
         return None
 
     def ext_call(self, name, pts, ret, args):
@@ -2887,7 +3041,7 @@ class Interp:
             if base is not None:
                 raise Panic("extern functions cannot be methods")
             return self.ext_call(f[1], f[2], f[3], args)
-        params, body, menv = f
+        params, ret, body, menv = f
         rest = params[1:] if base is not None else params
         if len(args) != len(rest):
             kind = "method" if base is not None else "function"
@@ -2897,13 +3051,13 @@ class Interp:
         if base is not None:
             fenv.vars[params[0][0]] = base
         for p, a in zip(rest, args):
-            fenv.vars[p[0]] = a
+            fenv.vars[p[0]] = coerce(p[1], a)
         try:
             self.exec_block(body, fenv)
         except ReturnEx as r:
-            return r.value
+            return coerce(ret, r.value)
         except ErrEx as e:
-            return e.value
+            return coerce(ret, e.value)
         return None
 
     def eval_method(self, node, env):
@@ -2959,7 +3113,10 @@ class Interp:
             if is_f64(l) and is_f64(r):
                 return l + r
             if is_int(l) and is_int(r):
-                return wrap64(l + r)
+                w = fi_of(l) or fi_of(r)
+                if w is None:
+                    return wrap64(l + r)
+                return fi_wrap(l + r, w)
             raise Panic("cannot apply operator `+` to types `%s` and `%s`"
                         % (type_name(l), type_name(r)))
         if op == "-" and isinstance(l, MndPtr) and is_int(r):
@@ -2977,18 +3134,27 @@ class Interp:
                 raise Panic("cannot apply operator `%s` to types `%s` and `%s`"
                             % (op, type_name(l), type_name(r)))
             if op == "-":
-                return wrap64(l - r)
+                w = fi_of(l) or fi_of(r)
+                if w is None:
+                    return wrap64(l - r)
+                return fi_wrap(l - r, w)
             if op == "*":
-                return wrap64(l * r)
+                w = fi_of(l) or fi_of(r)
+                if w is None:
+                    return wrap64(l * r)
+                return fi_wrap(l * r, w)
             if r == 0:
                 if op == "/":
                     raise Panic("attempt to divide by zero")
                 raise Panic("attempt to calculate the remainder with a divisor of zero")
+            w = fi_of(l) or fi_of(r)
             if op == "/":
                 q = abs(l) // abs(r)
-                return wrap64(q if (l >= 0) == (r >= 0) else -q)
+                q = q if (l >= 0) == (r >= 0) else -q
+                return wrap64(q) if w is None else fi_wrap(q, w)
             m = abs(l) % abs(r)
-            return m if l >= 0 else -m
+            m = m if l >= 0 else -m
+            return wrap64(m) if w is None else fi_wrap(m, w)
         if op == "==":
             return ml_eq(l, r)
         if op == "!=":

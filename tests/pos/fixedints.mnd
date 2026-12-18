@@ -1,0 +1,78 @@
+let a: i8 = 127
+let mut b: i8 = a
+b = b + 1
+print(b)
+b = b * 2
+print(b)
+b = b - 1
+print(b)
+b = b / 3
+print(b)
+b = b % 5
+print(b)
+let m: i8 = -128
+print(m)
+print(m - 1i8)
+print(abs(m))
+print(-a)
+let mut u: u8 = 0
+u = u - 1
+print(u)
+u = u + 1
+print(u)
+let h: u16 = 65535
+print(h + 1u16)
+let w: u32 = u32(-1)
+print(w)
+print(w * 2u32)
+let s: i16 = i16(70000)
+print(s)
+let n: i32 = -2147483648
+print(n - 1i32)
+let i: i64 = 9223372036854775807
+print(i + 1i64)
+print(-9223372036854775807i64 - 1i64)
+print(i8(3.9))
+print(u8(255.7))
+print(i16(-70000))
+print(u16(70000))
+print(i32(2147483648))
+print(u64(9223372036854775807) + 1u64)
+let big: u64 = 18446744073709551615u64
+print(big)
+print(big + 1u64)
+print(big / 3u64)
+print(big % 7u64)
+print(-(-1))
+let from_int: u8 = u8(300)
+print(from_int)
+let lst: list[i16] = [1i16, 2i16, 3i16]
+let mut acc: i16 = 0
+for v in lst:
+    acc = acc + v
+print(acc)
+push(lst, 30000i16)
+print(lst[len(lst) - 1])
+print(sort([3i8, 1i8, 2i8]))
+let d: dict[i8, str] = {1i8: "one", 2i8: "two"}
+print(d[2i8])
+d[127i8] = "max"
+print(d[127i8])
+let x: i8 = -5
+print(x == -5)
+print(x < 0i8)
+print(200u8 > 100u8)
+let half: u64 = 9223372036854775808u64
+print(half > 0u64)
+print(u64(9223372036854775807) < half)
+print(str(big))
+print(str(u8(255)))
+let mut st: Pair = Pair{w: 255u8, h: 65535u16}
+print(st.w)
+print(st.h)
+st.w = st.w + 1u8
+print(st.w)
+
+struct Pair:
+    w: u8
+    h: u16

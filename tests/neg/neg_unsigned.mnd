@@ -1,0 +1,2 @@
+let a: u8 = 5
+print(-a)

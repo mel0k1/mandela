@@ -8,7 +8,7 @@ import lsp
 import testrun
 from ast import Node, Token, Pair
 
-let VERSION: str = "1.29.0"
+let VERSION: str = "1.30.0"
 
 def dbg_pad(s: str, w: int) -> str:
     let mut out = s
@@ -167,6 +167,16 @@ def main_cli():
                 bi = bi + 1
         if sdir != "":
             codegen.set_split_dir(sdir)
+        # the generator reads the static types the checker writes onto the
+        # AST nodes, so a build always types the program first; the parse
+        # cache below hands both subsystems the very same AST objects
+        checker.set_quiet()
+        let text = read_file(a[1])
+        err.err_set_source(a[1], split(text, "\n"))
+        let ast = parser.parse_cached(text)
+        let nerr = checker.check_program(ast)
+        if nerr > 0:
+            exit(1)
         codegen.emit_entry(a[1])
         exit(0)
     if cmd == "fmt":

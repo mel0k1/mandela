@@ -1,6 +1,5 @@
 from ast import Node, Pair, EnumDef, EVar, mk_enumdef, mk_evar, mk_pair, Binding, FnSig, StructDef, MethSig, FieldDef, LetSig, SubRef, ModRec, Saved, mk_fnsig, mk_structdef, mk_fielddef, mk_methsig, mk_binding, mk_letsig, mk_subref, mk_modrec, mk_saved
 from err import fmt_error, err_set_source, err_cur_path, err_cur_lines, arg_word, arg_tword
-import lexer
 import parser
 
 let mut c_funcs: list[FnSig] = []
@@ -32,6 +31,9 @@ let mut c_enums: list[EnumDef] = []
 let mut c_skip: list[str] = []
 let mut c_skipwarn: list[str] = []
 let mut c_report = false
+# the build pipeline types the program with its own check pass; the check
+# command has already reported the warnings, so the build pass stays quiet
+let mut c_quiet = false
 
 let CK_BUILTINS = ["print", "eprint", "len", "str", "int", "f64", "chr", "ord",
                    "push", "pop", "split", "substr", "read_file", "write_file",
@@ -45,7 +47,76 @@ let CK_BUILTINS = ["print", "eprint", "len", "str", "int", "f64", "chr", "ord",
                    "exec", "exec_capture", "list_dir", "file_size",
                    "rename_file", "remove_file", "bytes_new", "bytes_len",
                    "bytes_get", "bytes_set", "str_to_bytes", "bytes_to_str",
-                   "read_chunk", "write_stdout"]
+                   "read_chunk", "write_stdout",
+                   "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"]
+
+let CK_WIDTHS = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"]
+
+def ck_is_width(t: str) -> bool:
+    return ck_in_list(CK_WIDTHS, t)
+
+def ck_is_swidth(t: str) -> bool:
+    return t == "i8" or t == "i16" or t == "i32" or t == "i64"
+
+# range check of an integer literal against a fixed width, done on the
+# digit string: a magnitude above 2^63 wraps when parsed into an i64 on
+# some hosts, so the boundary cases i64 and u64 compare the digits instead
+def ck_num_fits(t: str, digits: str, neg: bool) -> bool:
+    let dl = len(digits)
+    if t == "u64":
+        if neg:
+            return false
+        if dl < 20:
+            return true
+        if dl > 20:
+            return false
+        return digits <= "18446744073709551615"
+    if t == "i64":
+        if dl > 19:
+            return false
+        if dl < 19:
+            return true
+        if neg:
+            return digits <= "9223372036854775808"
+        return digits <= "9223372036854775807"
+    if dl > 18:
+        return false
+    let v = parser.p_intval(digits)
+    if t == "i8":
+        if neg:
+            return v <= 128
+        return v >= -128 and v <= 127
+    if t == "i16":
+        if neg:
+            return v <= 32768
+        return v >= -32768 and v <= 32767
+    if t == "i32":
+        if neg:
+            return v <= 2147483648
+        return v >= -2147483648 and v <= 2147483647
+    if t == "u8":
+        return not neg and v >= 0 and v <= 255
+    if t == "u16":
+        return not neg and v >= 0 and v <= 65535
+    return not neg and v >= 0 and v <= 4294967295
+
+# a bare (unsuffixed) literal, optionally under a unary minus, may adopt a
+# fixed-width type it fits; conversions between widths stay explicit
+def ck_fit(t: str, node: Node) -> bool:
+    if not ck_is_width(t):
+        return false
+    let mut neg = false
+    let mut base = node
+    if node.tag == "un" and node.s1 == "-" and node.x.tag == "num":
+        neg = true
+        base = node.x
+    if base.tag != "num" or base.s2 != "":
+        return false
+    if not ck_num_fits(t, base.s1, neg):
+        return false
+    base.ty = t
+    node.ty = t
+    return true
 
 def ck_ffi_type(t: str) -> bool:
     # bytes crosses as a raw char* buffer the C side may write into; a
@@ -219,7 +290,7 @@ def ck_valid_type(t: str) -> bool:
         return true
     if ck_in_list(c_tps, t):
         return true
-    if t == "int" or t == "f64" or t == "str" or t == "bool" or t == "nil" or t == "Arena" or t == "Mutex" or t == "Atomic" or t == "bytes":
+    if t == "int" or t == "f64" or t == "str" or t == "bool" or t == "nil" or t == "Arena" or t == "Mutex" or t == "Atomic" or t == "bytes" or ck_is_width(t):
         return true
     if ck_find_struct(t) != nil:
         let mut ie = ck_lookup(t)
@@ -678,7 +749,7 @@ def ck_check_sig(f: FnSig, args: list[Node], tas: list[str], pos: list[int]) -> 
     let mut i = 0
     while i < len(args) and i < len(ptypes):
         let at = ck_expr(args[i])
-        if at != ptypes[i] and at != "list[_]" and not ck_result_wild(ptypes[i], at) and not ck_nil_or_wild_ptr(ptypes[i], at) and not ck_nil_into(ptypes[i], at):
+        if at != ptypes[i] and at != "list[_]" and not ck_fit(ptypes[i], args[i]) and not ck_result_wild(ptypes[i], at) and not ck_nil_or_wild_ptr(ptypes[i], at) and not ck_nil_into(ptypes[i], at):
             let apos = args[i]
             ck_err("E0308", "mismatched types: expected `" + ptypes[i] + "`, found `" + at + "`", apos.line, apos.col)
         i = i + 1
@@ -774,8 +845,7 @@ def ck_load_unit(dotted: str, path: str, line: int, col: int) -> ModRec:
     push(c_loading, path)
     let text = read_file(path)
     let lines = split(text, "\n")
-    let toks = lexer.lex(text)
-    let ast = parser.parse(toks)
+    let ast = parser.parse_cached(text)
     let saved = mk_saved(c_funcs, c_structs, c_enums, c_scopes, c_loop, c_fn,
                          c_infor, c_unsafe, c_ret, c_retc, err_cur_path(),
                          err_cur_lines())
@@ -987,6 +1057,9 @@ def set_skip(xs: list[str]):
 def set_report():
     c_report = true
 
+def set_quiet():
+    c_quiet = true
+
 def ck_skip_warnfile(path: str) -> str:
     let mut i = 0
     while i < len(c_skip):
@@ -1074,7 +1147,7 @@ def check_program(ast: Node) -> int:
         ck_verify_items(ast.xs)
     for e in c_errs:
         eprint(e)
-    if len(c_errs) == 0:
+    if len(c_errs) == 0 and not c_quiet:
         for rec in c_mods:
             for w in rec.warns:
                 eprint(w)
@@ -1235,7 +1308,7 @@ def ck_enum_by_variant(vname: str) -> EnumDef:
 def ck_check_pat(pat: Node, t: str) -> list[Pair]:
     if pat.s1 == "lit":
         let lt = ck_expr(pat.x)
-        if lt != t:
+        if lt != t and not ck_fit(t, pat.x):
             ck_err("E0308", "mismatched types in pattern: expected `" + t + "`, found `" + lt + "`", pat.line, pat.col)
         return []
     if pat.s1 == "bind":
@@ -1410,7 +1483,10 @@ def ck_let(node: Node):
         elif t == "nil" and (ck_is_ptr(ann) or ck_is_struct_name(ann)):
             t = ann
         elif t != ann:
-            ck_err("E0308", "mismatched types: expected `" + ann + "`, found `" + t + "`", node.line, node.col)
+            if ck_fit(ann, node.x):
+                t = ann
+            else:
+                ck_err("E0308", "mismatched types: expected `" + ann + "`, found `" + t + "`", node.line, node.col)
     elif t == "list[_]" or t == "dict[_,_]" or t == "ptr[_]":
         ck_err("E0282", "type annotations needed", node.line, node.col)
     ck_declare(node.s1, t, node.b1, "let", node.line, node.col)
@@ -1429,7 +1505,7 @@ def ck_assign(node: Node):
         elif not e.rw:
             ck_err("E0384", "cannot assign to `" + target.s1 + "`, as it is not declared as mutable", target.line, target.col)
         let rt = ck_expr(node.y)
-        if rt != e.ty and rt != "list[_]" and rt != "dict[_,_]" and not ck_result_wild(e.ty, rt) and not ck_nil_or_wild_ptr(e.ty, rt) and not ck_nil_into(e.ty, rt):
+        if rt != e.ty and rt != "list[_]" and rt != "dict[_,_]" and not ck_fit(e.ty, node.y) and not ck_result_wild(e.ty, rt) and not ck_nil_or_wild_ptr(e.ty, rt) and not ck_nil_into(e.ty, rt):
             ck_err("E0308", "mismatched types: expected `" + e.ty + "`, found `" + rt + "`", target.line, target.col)
     elif target.tag == "field":
         ck_assign_field(node, target)
@@ -1442,7 +1518,7 @@ def ck_assign(node: Node):
                 ck_err("E0308", "mismatched types: expected a `" + kv[0] + "` key, found `" + it + "`", target.line, target.col)
             let et = kv[1]
             let rt = ck_expr(node.y)
-            if rt != et and rt != "list[_]" and rt != "dict[_,_]" and not ck_result_wild(et, rt) and not ck_nil_or_wild_ptr(et, rt) and not ck_nil_into(et, rt):
+            if rt != et and rt != "list[_]" and rt != "dict[_,_]" and not ck_fit(et, node.y) and not ck_result_wild(et, rt) and not ck_nil_or_wild_ptr(et, rt) and not ck_nil_into(et, rt):
                 ck_err("E0308", "mismatched types: expected `" + et + "`, found `" + rt + "`", target.line, target.col)
         elif ck_is_ptr(bt):
             if it != "int":
@@ -1451,7 +1527,7 @@ def ck_assign(node: Node):
                 ck_err("E0133", "indexing a `" + bt + "` is unsafe and requires an `unsafe` block", target.line, target.col)
             let et = ck_ptr_elem(bt)
             let rt = ck_expr(node.y)
-            if rt != et and rt != "list[_]" and not ck_result_wild(et, rt) and not ck_nil_or_wild_ptr(et, rt) and not ck_nil_into(et, rt):
+            if rt != et and rt != "list[_]" and not ck_fit(et, node.y) and not ck_result_wild(et, rt) and not ck_nil_or_wild_ptr(et, rt) and not ck_nil_into(et, rt):
                 ck_err("E0308", "mismatched types: expected `" + et + "`, found `" + rt + "`", target.line, target.col)
         else:
             if it != "int":
@@ -1463,7 +1539,7 @@ def ck_assign(node: Node):
             else:
                 let et = ck_elem(bt)
                 let rt = ck_expr(node.y)
-                if rt != et and rt != "list[_]" and rt != "dict[_,_]" and not ck_result_wild(et, rt) and not ck_nil_or_wild_ptr(et, rt) and not ck_nil_into(et, rt):
+                if rt != et and rt != "list[_]" and rt != "dict[_,_]" and not ck_fit(et, node.y) and not ck_result_wild(et, rt) and not ck_nil_or_wild_ptr(et, rt) and not ck_nil_into(et, rt):
                     ck_err("E0308", "mismatched types: expected `" + et + "`, found `" + rt + "`", target.line, target.col)
 
 def ck_assign_field(node: Node, target: Node):
@@ -1511,7 +1587,7 @@ def ck_return(node: Node):
     let t = ck_expr(node.x)
     if c_ret == "":
         ck_err("E0308", "this function has no return type, so it cannot return a value", node.line, node.col)
-    elif t != c_ret and t != "list[_]" and t != "dict[_,_]" and not ck_result_wild(c_ret, t) and not ck_nil_or_wild_ptr(c_ret, t) and not ck_nil_into(c_ret, t):
+    elif t != c_ret and t != "list[_]" and t != "dict[_,_]" and not ck_fit(c_ret, node.x) and not ck_result_wild(c_ret, t) and not ck_nil_or_wild_ptr(c_ret, t) and not ck_nil_into(c_ret, t):
         ck_err("E0308", "mismatched types: expected `" + c_ret + "`, found `" + t + "`", node.line, node.col)
 
 def ck_for(node: Node):
@@ -1542,6 +1618,10 @@ def ck_expr(node: Node) -> str:
     let mut t = "nil"
     if tag == "num":
         t = "int"
+        if node.s2 != "":
+            t = node.s2
+            if not ck_num_fits(t, node.s1, false):
+                ck_err("E0623", "integer literal `" + node.s1 + node.s2 + "` is out of range for `" + t + "`", node.line, node.col)
     elif tag == "fnum":
         t = "f64"
     elif tag == "str":
@@ -1668,7 +1748,7 @@ def ck_expr(node: Node) -> str:
     elif tag == "un":
         let et = ck_expr(node.x)
         if node.s1 == "-":
-            if et != "int" and et != "f64":
+            if et != "int" and et != "f64" and not ck_is_swidth(et):
                 ck_err("E0369", "cannot apply unary operator `-` to type `" + et + "`", node.line, node.col)
             t = et
         else:
@@ -1699,17 +1779,17 @@ def ck_dict(node: Node) -> str:
         return "dict[_,_]"
     let p0 = node.ps[0]
     let k0 = ck_expr(p0.k)
-    if k0 != "str" and k0 != "int":
+    if k0 != "str" and k0 != "int" and not ck_is_width(k0):
         ck_err("E0308", "dict key must be `str` or `int`, found `" + k0 + "`", p0.k.line, p0.k.col)
     let v0 = ck_expr(p0.v)
     let mut i = 1
     while i < len(node.ps):
         let p = node.ps[i]
         let kt = ck_expr(p.k)
-        if kt != k0:
+        if kt != k0 and not ck_fit(k0, p.k):
             ck_err("E0308", "mismatched types in a dict literal: expected `" + k0 + "`, found `" + kt + "`", p.k.line, p.k.col)
         let vt = ck_expr(p.v)
-        if vt != v0:
+        if vt != v0 and not ck_fit(v0, p.v):
             ck_err("E0308", "mismatched types in a dict literal: expected `" + v0 + "`, found `" + vt + "`", p.v.line, p.v.col)
         i = i + 1
     return "dict[" + k0 + "," + v0 + "]"
@@ -1720,8 +1800,13 @@ def ck_bin(node: Node) -> str:
         ck_bool_arg(node.x)
         ck_bool_arg(node.y)
         return "bool"
-    let lt = ck_expr(node.x)
-    let rt = ck_expr(node.y)
+    let mut lt = ck_expr(node.x)
+    let mut rt = ck_expr(node.y)
+    # a bare literal next to a fixed-width operand adopts that width
+    if ck_is_width(lt) and rt == "int" and ck_fit(lt, node.y):
+        rt = lt
+    elif ck_is_width(rt) and lt == "int" and ck_fit(rt, node.x):
+        lt = rt
     if op == "==" or op == "!=":
         if ck_is_fn(lt) or ck_is_fn(rt):
             ck_err("E0369", "functions cannot be compared with `" + op + "`", node.line, node.col)
@@ -1730,13 +1815,15 @@ def ck_bin(node: Node) -> str:
             ck_err("E0308", "mismatched types: cannot compare `" + lt + "` with `" + rt + "`", node.line, node.col)
         return "bool"
     if op == "<" or op == "<=" or op == ">" or op == ">=":
-        if (lt == "int" and rt == "int") or (lt == "f64" and rt == "f64") or (lt == "str" and rt == "str"):
+        if (lt == "int" and rt == "int") or (lt == "f64" and rt == "f64") or (lt == "str" and rt == "str") or (lt == rt and ck_is_width(lt)):
             return "bool"
         ck_err("E0369", "cannot compare `" + lt + "` with `" + rt + "`", node.line, node.col)
         return "bool"
     if op == "+":
         if lt == "int" and rt == "int":
             return "int"
+        if lt == rt and ck_is_width(lt):
+            return lt
         if lt == "f64" and rt == "f64":
             return "f64"
         if lt == "str" and rt == "str":
@@ -1748,6 +1835,8 @@ def ck_bin(node: Node) -> str:
     if op == "-" or op == "*" or op == "/" or op == "%":
         if lt == "int" and rt == "int":
             return "int"
+        if lt == rt and ck_is_width(lt):
+            return lt
         if lt == "f64" and rt == "f64":
             return "f64"
     ck_err("E0369", "cannot apply operator `" + op + "` to types `" + lt + "` and `" + rt + "`", node.line, node.col)
@@ -1793,7 +1882,7 @@ def ck_slit(node: Node) -> str:
             push(given, f.a)
             let ft = ck_subst(ftraw, sd.tps, tseff)
             let rt = ck_expr(f.v)
-            if rt != ft and rt != "list[_]" and not ck_result_wild(ft, rt) and not ck_nil_or_wild_ptr(ft, rt) and not ck_nil_into(ft, rt):
+            if rt != ft and rt != "list[_]" and not ck_fit(ft, f.v) and not ck_result_wild(ft, rt) and not ck_nil_or_wild_ptr(ft, rt) and not ck_nil_into(ft, rt):
                 ck_err("E0308", "mismatched types: expected `" + ft + "`, found `" + rt + "`", f.line, f.col)
     let mut miss: list[str] = []
     for sf in sd.fields:
@@ -1857,7 +1946,7 @@ def ck_method_call(node: Node, fnode: Node) -> str:
         let at = ck_expr(args[i])
         if i < want:
             let pt = ptypes[i + 1]
-            if at != pt and at != "list[_]" and not ck_nil_or_wild_ptr(pt, at) and not ck_nil_into(pt, at):
+            if at != pt and at != "list[_]" and not ck_fit(pt, args[i]) and not ck_nil_or_wild_ptr(pt, at) and not ck_nil_into(pt, at):
                 ck_err("E0308", "mismatched types: expected `" + pt + "`, found `" + at + "`", args[i].line, args[i].col)
         i = i + 1
     if ret == "":
@@ -1952,7 +2041,7 @@ def ck_call(node: Node) -> str:
                 let mut i = 0
                 while i < len(args) and i < len(v.ptypes):
                     let at = ck_expr(args[i])
-                    if at != v.ptypes[i] and at != "list[_]" and not ck_nil_or_wild_ptr(v.ptypes[i], at) and not ck_nil_into(v.ptypes[i], at):
+                    if at != v.ptypes[i] and at != "list[_]" and not ck_fit(v.ptypes[i], args[i]) and not ck_nil_or_wild_ptr(v.ptypes[i], at) and not ck_nil_into(v.ptypes[i], at):
                         let apos = args[i]
                         ck_err("E0308", "mismatched types: expected `" + v.ptypes[i] + "`, found `" + at + "`", apos.line, apos.col)
                     i = i + 1
@@ -2000,11 +2089,17 @@ def ck_call(node: Node) -> str:
         if t != "str" and t != "int" and t != "f64":
             ck_err("E0308", "expected `str`, `int` or `f64`, found `" + t + "`", pos[0], pos[1])
         return "f64"
+    if ck_is_width(name):
+        ck_arity(1, n, pos)
+        let t = ck_expr(args[0])
+        if t != "int" and t != "f64" and not ck_is_width(t):
+            ck_err("E0308", "expected a number in " + name + "(), found `" + t + "`", pos[0], pos[1])
+        return name
     if name == "abs":
         ck_arity(1, n, pos)
         let t = ck_expr(args[0])
-        if t != "int" and t != "f64":
-            ck_err("E0308", "expected `int` or `f64`, found `" + t + "`", pos[0], pos[1])
+        if t != "int" and t != "f64" and not ck_is_width(t):
+            ck_err("E0308", "expected `int`, `f64` or a fixed-width integer, found `" + t + "`", pos[0], pos[1])
         return t
     if name == "sqrt" or name == "floor" or name == "ceil" or name == "round":
         ck_arity(1, n, pos)
@@ -2053,7 +2148,7 @@ def ck_call(node: Node) -> str:
         let bi = ck_top_bracket(elem)
         if bi > 0:
             base = substr(elem, 0, bi)
-        if base != "int" and base != "f64" and base != "str":
+        if base != "int" and base != "f64" and base != "str" and not ck_is_width(base):
             ck_err("E0308", "sort() expects a list of `int`, `f64` or `str`, found a list of `" + elem + "`", pos[0], pos[1])
             return "int"
         return t
@@ -2080,7 +2175,7 @@ def ck_call(node: Node) -> str:
         if lt == "list[_]":
             ck_err("E0282", "type annotations needed", pos[0], pos[1])
         let vt = ck_expr(args[1])
-        if vt != et and vt != "list[_]" and not ck_result_wild(et, vt) and not ck_nil_or_wild_ptr(et, vt) and not ck_nil_into(et, vt):
+        if vt != et and vt != "list[_]" and not ck_fit(et, args[1]) and not ck_result_wild(et, vt) and not ck_nil_or_wild_ptr(et, vt) and not ck_nil_into(et, vt):
             ck_err("E0308", "mismatched types: expected `" + et + "`, found `" + vt + "`", pos[0], pos[1])
         return lt
     if name == "pop":
@@ -2348,5 +2443,5 @@ def ck_ptr_arg(arg: Node, name: str):
 
 def ck_typed_arg(node: Node, want: str):
     let t = ck_expr(node)
-    if t != want:
+    if t != want and not ck_fit(want, node):
         ck_err("E0308", "mismatched types: expected `" + want + "`, found `" + t + "`", node.line, node.col)
