@@ -1,0 +1,1 @@
+error[E0625]: cannot spawn `fn(&P)->int`: a reference parameter cannot cross a thread boundary

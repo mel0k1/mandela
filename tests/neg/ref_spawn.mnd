@@ -1,0 +1,12 @@
+struct P:
+    x: int
+
+def job(p: &P) -> int:
+    return p.x
+
+def main():
+    let p = P { x: 1 }
+    let t = spawn(job, p)
+    print(join(t))
+
+main()

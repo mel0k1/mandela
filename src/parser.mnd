@@ -221,13 +221,20 @@ def p_def() -> Node:
     return mk_def(name.val, tps, params, ret, body, name.line, name.col)
 
 def p_type() -> str:
+    if p_at("op", "&"):
+        p_next()
+        if p_eat("kw", "mut") != nil:
+            return "&mut " + p_type()
+        return "&" + p_type()
     if p_at("op", "["):
         p_next()
         let inner = p_type()
-        p_expect("op", ";", "`;` after the array element type")
-        let ntok = p_expect("int", "", "an array length")
+        if p_eat("op", ";") != nil:
+            let ntok = p_expect("int", "", "an array length")
+            p_expect("op", "]", "`]`")
+            return "[" + inner + ";" + ntok.val + "]"
         p_expect("op", "]", "`]`")
-        return "[" + inner + ";" + ntok.val + "]"
+        return "[" + inner + "]"
     if p_at("kw", "nil"):
         p_next()
         return "nil"
@@ -301,7 +308,7 @@ def p_pattern() -> Node:
         if t.kind == "int":
             e = p_num_node(t)
         elif t.kind == "fnum":
-            e = mk_fnum(f64(t.val), t.line, t.col)
+            e = p_fnum_node(t)
         else:
             e = mk_strn(t.val, t.line, t.col)
         return mk_pat_lit(e, t.line, t.col)
@@ -314,7 +321,7 @@ def p_pattern() -> Node:
             if nt.kind == "int":
                 e = p_num_node(nt)
             else:
-                e = mk_fnum(f64(nt.val), nt.line, nt.col)
+                e = p_fnum_node(nt)
             return mk_pat_lit(mk_un("-", e, t.line, t.col), t.line, t.col)
     if t.kind == "kw" and (t.val == "true" or t.val == "false" or t.val == "nil"):
         p_next()
@@ -718,7 +725,13 @@ def p_postfix() -> Node:
             e = mk_call(e, tas, args, op.line, op.col)
         elif p_at("op", "["):
             let op = p_next()
-            let idx = p_expr()
+            let mut idx = p_expr()
+            if p_eat("op", "..") != nil:
+                let hi = p_expr()
+                let mut rng = mk_node("rng", op.line, op.col)
+                rng.x = idx
+                rng.y = hi
+                idx = rng
             p_expect("op", "]", "`]`")
             e = mk_index(e, idx, op.line, op.col)
         elif p_at("op", "."):
@@ -759,6 +772,28 @@ def p_num_node(t: Token) -> Node:
     e.s2 = pp.b
     return e
 
+def p_fnum_parts(s: str) -> Pair:
+    # split a float literal into its numeric text and width suffix:
+    # `2.5f32` -> ("2.5", "f32"), `1.5e-10f32` -> ("1.5e-10", "f32")
+    let n = len(s)
+    let mut i = 0
+    while i < n:
+        let c = s[i]
+        if (c >= "0" and c <= "9") or c == "." or c == "e" or c == "E":
+            i = i + 1
+        elif (c == "+" or c == "-") and i > 0 and (s[i - 1] == "e" or s[i - 1] == "E"):
+            i = i + 1
+        else:
+            break
+    return mk_pair(substr(s, 0, i), substr(s, i, n - i), false, 0, 0)
+
+def p_fnum_node(t: Token) -> Node:
+    let pp = p_fnum_parts(t.val)
+    let mut e = mk_fnum(f64(pp.a), t.line, t.col)
+    e.s1 = pp.a
+    e.s2 = pp.b
+    return e
+
 def p_atom() -> Node:
     let t = p_peek()
     if t.kind == "int":
@@ -766,7 +801,7 @@ def p_atom() -> Node:
         return p_num_node(t)
     if t.kind == "fnum":
         p_next()
-        return mk_fnum(f64(t.val), t.line, t.col)
+        return p_fnum_node(t)
     if t.kind == "str":
         p_next()
         return mk_strn(t.val, t.line, t.col)

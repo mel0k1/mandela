@@ -1,0 +1,6 @@
+def main():
+    let a = 0.5f32
+    let b = 1.0
+    print(a + b)
+
+main()

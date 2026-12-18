@@ -960,6 +960,7 @@ def cg_module_value(node: Node) -> str:
 let cg_builtins: dict[str, str] = {
     "print": "mnd_bi_print", "eprint": "mnd_bi_eprint", "len": "mnd_bi_len",
     "str": "mnd_bi_str", "int": "mnd_bi_int", "f64": "mnd_bi_f64",
+    "f32": "mnd_bi_f32",
     "chr": "mnd_bi_chr", "ord": "mnd_bi_ord", "push": "mnd_bi_push",
     "pop": "mnd_bi_pop",
     "join": "mnd_bi_join",
@@ -1009,6 +1010,8 @@ def cg_wrap_ty(ty: str, e: str) -> str:
         return "mnd_wu16v(" + e + ")"
     if ty == "u32":
         return "mnd_wu32v(" + e + ")"
+    if ty == "f32":
+        return "mnd_f32v(" + e + ")"
     return e
 
 # an array type `[T;N]`: one top-level `;` between the element and the
@@ -1042,6 +1045,13 @@ def cg_expr(node: Node) -> str:
             return "mnd_int_v((-9223372036854775807LL) - 1)"
         return "mnd_int_v(" + str(n) + "LL)"
     if tag == "fnum":
+        if node.s2 == "f32":
+            # the digits ride on the node: C rounds the same decimal the
+            # reference interpreter rounds, no double rounding through f64
+            let mut digits = str(node.f1)
+            if node.s1 != "":
+                digits = node.s1
+            return "mnd_f32_c(" + digits + "f)"
         let v = node.f1
         let inf = 1.0 / 0.0
         if v == inf:
@@ -1133,6 +1143,12 @@ def cg_expr(node: Node) -> str:
         return "mnd_struct_get(" + cg_expr(node.x) + ", " + cg_c_str_lit(node.s1) + ")"
     if tag == "index":
         let base = cg_expr(node.x)
+        if node.y.tag == "rng":
+            let lo = cg_expr(node.y.x)
+            let hi = cg_expr(node.y.y)
+            let pre3 = cg_temps([base, lo, hi])
+            let ns3 = cg_temps_out
+            return "({ " + pre3 + " mnd_slice_view(" + ns3[0] + ", " + ns3[1] + ", " + ns3[2] + "); })"
         let key = cg_expr(node.y)
         let pre = cg_temps([base, key])
         let ns = cg_temps_out

@@ -43,6 +43,15 @@ def lx_num_suffix(s: str, k: int, n: int) -> str:
             return substr(s, k, 2)
     return ""
 
+def lx_f32_suffix(s: str, k: int, n: int) -> int:
+    # the float width suffix must end the token: `2.5f32` is one literal,
+    # `2.5f32x` stays a float followed by the identifier `f32x`
+    if k + 3 > n or substr(s, k, 3) != "f32":
+        return 0
+    if k + 3 < n and lx_is_ident_char(s[k + 3]):
+        return 0
+    return 3
+
 def lx_strip_indent(s: str) -> Indent:
     let mut i = 0
     let mut width = 0
@@ -183,8 +192,9 @@ def lx_line(st: LexState, content: str, basecol: int):
                             k = m2
                             while k < n and content[k] >= "0" and content[k] <= "9":
                                 k = k + 1
-                    lx_emit(st, "fnum", substr(content, j, k - j), line, col)
-                    j = k
+                    let fs = lx_f32_suffix(content, k, n)
+                    lx_emit(st, "fnum", substr(content, j, k + fs - j), line, col)
+                    j = k + fs
                 else:
                     let suf = lx_num_suffix(content, k, n)
                     let send = k + len(suf)
@@ -202,7 +212,17 @@ def lx_line(st: LexState, content: str, basecol: int):
                     if st.depth > 0:
                         st.depth = st.depth - 1
                     j = j + 1
-                elif c == "." or c == "," or c == ":" or c == "?" or c == ";":
+                elif c == ".":
+                    if j + 1 < n and content[j + 1] == ".":
+                        lx_emit(st, "op", "..", line, col)
+                        j = j + 2
+                    else:
+                        lx_emit(st, "op", c, line, col)
+                        j = j + 1
+                elif c == "," or c == ":" or c == "?" or c == ";":
+                    lx_emit(st, "op", c, line, col)
+                    j = j + 1
+                elif c == "&":
                     lx_emit(st, "op", c, line, col)
                     j = j + 1
                 elif c == "+" or c == "*" or c == "/" or c == "%":

@@ -1,0 +1,1 @@
+error[E0624]: `&P` is only allowed as a function parameter type

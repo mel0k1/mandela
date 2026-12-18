@@ -8,6 +8,7 @@ until the toolchain emits native code. Not part of the language itself.
 import copy
 import ctypes
 import math
+from fractions import Fraction
 import os
 import subprocess
 import sys
@@ -421,6 +422,9 @@ def _spawn_share_check(v, _depth=0):
     elif isinstance(v, MndPtr):
         for slot in v.slots:
             _spawn_share_check(slot, _depth + 1)
+    elif isinstance(v, SL):
+        for i in range(v.lo, v.hi):
+            _spawn_share_check(v.w[i], _depth + 1)
 
 
 def bi_spawn(args, ip):
@@ -538,8 +542,8 @@ KEYWORDS = {
     "match", "case", "enum",
 }
 
-OPS2 = ("->", "==", "!=", "<=", ">=")
-OPS1 = set("+-*/%=<>()[],:.{}?;")
+OPS2 = ("->", "==", "!=", "<=", ">=", "..")
+OPS1 = set("+-*/%=<>()[],:.{}?;&")
 
 
 def strip_indent(raw):
@@ -612,8 +616,18 @@ def tokenize(src):
                             k = m
                             while k < n and content[k].isdigit():
                                 k += 1
-                    toks.append(("fnum", float(content[j:k]), ln, col))
-                    j = k
+                    if content[k:k + 3] == "f32" and (
+                            k + 3 >= n or not (content[k + 3].isalnum()
+                                               or content[k + 3] == "_")):
+                        # the digits round to f32 once, straight from the
+                        # decimal text, exactly like C strtof on the other
+                        # side
+                        toks.append(("fnum", f32_from_str(content[j:k]),
+                                     ln, col, "f32"))
+                        j = k + 3
+                    else:
+                        toks.append(("fnum", float(content[j:k]), ln, col))
+                        j = k
                     continue
                 suf = num_suffix(content, k, n)
                 v = 0
@@ -934,13 +948,20 @@ class Parser:
         return ["extern", name[1], params, ret, body, name[2], name[3]]
 
     def parse_type(self):
+        if self.at("op", "&"):
+            self.next()
+            if self.eat("kw", "mut"):
+                return "&mut " + self.parse_type()
+            return "&" + self.parse_type()
         if self.at("op", "["):
             self.next()
             inner = self.parse_type()
-            self.expect("op", ";", "`;` after the array element type")
-            ntok = self.expect("int", None, "an array length")
+            if self.eat("op", ";"):
+                ntok = self.expect("int", None, "an array length")
+                self.expect("op", "]", "`]`")
+                return "[%s;%s]" % (inner, ntok[1])
             self.expect("op", "]", "`]`")
-            return "[%s;%s]" % (inner, ntok[1])
+            return "[%s]" % inner
         if self.at("kw", "nil"):
             self.next()
             return "nil"
@@ -1014,6 +1035,8 @@ class Parser:
                 e = ["num", t[1], t[2], t[3], t[4]]
             elif t[0] == "fnum":
                 e = ["fnum", t[1], t[2], t[3]]
+                if len(t) > 4:
+                    e.append(t[4])
             else:
                 e = ["str", t[1], t[2], t[3]]
             return ["pat", "lit", e, t[2], t[3]]
@@ -1026,6 +1049,8 @@ class Parser:
                     e = ["num", nt[1], nt[2], nt[3], nt[4]]
                 else:
                     e = ["fnum", nt[1], nt[2], nt[3]]
+                if len(nt) > 4:
+                    e.append(nt[4])
                 return ["pat", "lit", ["un", "-", e, t[2], t[3]], t[2], t[3]]
         if t[0] == "kw" and t[1] in ("true", "false", "nil"):
             self.next()
@@ -1389,6 +1414,10 @@ class Parser:
             elif self.at("op", "["):
                 op = self.next()
                 idx = self.parse_expr()
+                if self.at("op", ".."):
+                    self.next()
+                    hi = self.parse_expr()
+                    idx = ["rng", idx, hi, op[2], op[3]]
                 self.expect("op", "]", "`]`")
                 e = ["index", e, idx, op[2], op[3]]
             elif self.at("op", "."):
@@ -1409,7 +1438,10 @@ class Parser:
             return ["num", t[1], t[2], t[3], t[4]]
         if t[0] == "fnum":
             self.next()
-            return ["fnum", t[1], t[2], t[3]]
+            e = ["fnum", t[1], t[2], t[3]]
+            if len(t) > 4:
+                e.append(t[4])
+            return e
         if t[0] == "str":
             self.next()
             return ["str", t[1], t[2], t[3]]
@@ -1514,6 +1546,10 @@ def type_name(v):
         return "f64"
     if isinstance(v, str):
         return "str"
+    if isinstance(v, F32):
+        return "f32"
+    if isinstance(v, SL):
+        return "slice"
     if isinstance(v, WA):
         return "array"
     if isinstance(v, list):
@@ -1629,6 +1665,126 @@ def fi_of(v):
     return getattr(v, "w", None)
 
 
+class F32(float):
+    """single-precision float value: the exact f32 riding as an f64"""
+    __slots__ = ()
+
+
+class SL:
+    """a slice: a borrowed view over the slots of an array or another
+    slice; the base never grows, so the window stays valid"""
+    __slots__ = ("w", "lo", "hi")
+
+    def __init__(self, w, lo, hi):
+        self.w = w
+        self.lo = lo
+        self.hi = hi
+
+
+def _halfeven(fr):
+    """round a non-negative Fraction to the nearest integer, ties to even"""
+    q, r = divmod(fr.numerator, fr.denominator)
+    twice = 2 * r
+    if twice > fr.denominator or (twice == fr.denominator and q % 2 == 1):
+        q += 1
+    return q
+
+
+def f32_round(fr):
+    """correctly rounded f32 (as an f64) of an exact Fraction"""
+    if fr == 0:
+        return 0.0
+    sign = -1.0 if fr < 0 else 1.0
+    a = -fr if fr < 0 else fr
+    e = a.numerator.bit_length() - a.denominator.bit_length()
+    if 2 ** e > a:
+        e -= 1
+    if e > 127:
+        return sign * float("inf")
+    if e >= -126:
+        m = _halfeven(a * Fraction(2) ** (23 - e))
+        if m == 1 << 24:
+            e += 1
+            if e > 127:
+                return sign * float("inf")
+            m = 1 << 23
+        return sign * float(Fraction(m) * Fraction(2) ** (e - 23))
+    m = _halfeven(a * (Fraction(1) * Fraction(2) ** 149))
+    return sign * float(Fraction(m) / Fraction(2) ** 149)
+
+
+def f32_from_str(text):
+    """correctly rounded f32 of a decimal literal, like C strtof"""
+    return F32(f32_round(Fraction(text)))
+
+
+def f32_bin(op, l, r):
+    """f32 arithmetic: compute the exact rational result of the two f32
+    operands, round once to f32; inf and nan follow IEEE"""
+    if l != l or r != r:
+        return F32(float("nan"))
+    if math.isinf(l) or math.isinf(r):
+        if op == "+":
+            return F32(l + r)
+        if op == "-":
+            return F32(l - r)
+        if op == "*":
+            return F32(l * r)
+        if op == "/":
+            if math.isinf(l) and math.isinf(r):
+                return F32(float("nan"))
+            neg = (l < 0) != (r < 0)
+            if math.isinf(r):
+                return F32(-0.0 if neg else 0.0)
+            return F32(-float("inf") if neg else float("inf"))
+    a = Fraction(l)
+    b = Fraction(r)
+    if op == "+":
+        res = a + b
+    elif op == "-":
+        res = a - b
+    elif op == "*":
+        res = a * b
+    else:
+        if b == 0:
+            if a == 0:
+                return F32(float("nan"))
+            neg = (a < 0) != (b < 0)
+            return F32(-float("inf") if neg else float("inf"))
+        res = a / b
+    return F32(f32_round(res))
+
+
+def f32_rem(l, r):
+    if l != l or r != r or math.isinf(l):
+        return F32(float("nan"))
+    if r == 0:
+        return F32(float("nan"))
+    if math.isinf(r):
+        return F32(l)
+    return F32(math.fmod(l, r))
+
+
+def slice_view(base, lo, hi):
+    """bounds-checked window over an array or a slice, C-parity panics"""
+    if isinstance(base, SL):
+        n = base.hi - base.lo
+        off = base.lo
+    elif isinstance(base, WA):
+        n = len(base)
+        off = 0
+    else:
+        raise Panic("cannot slice into a value of type `%s`: a slice views an array or another slice" % type_name(base))
+    if not is_int(lo) or not is_int(hi):
+        raise Panic("slice bounds must be `int`")
+    if lo > hi:
+        raise Panic("slice start %d is greater than end %d" % (lo, hi))
+    if lo < 0 or hi > n:
+        raise Panic("slice bounds: the len is %d but the range is %d..%d"
+                    % (n, lo, hi))
+    return SL(base.w if isinstance(base, SL) else base, off + lo, off + hi)
+
+
 def _ty_comma(s):
     depth = 0
     for i, c in enumerate(s):
@@ -1676,6 +1832,14 @@ def coerce(ty, v):
     if ty in FI_BITS:
         if is_int(v):
             return fi_wrap(v, ty)
+        return v
+    if ty == "f32":
+        if isinstance(v, F32) or isinstance(v, bool):
+            return v
+        if is_int(v) or isinstance(v, float):
+            if v != v or math.isinf(v):
+                return F32(v)
+            return F32(f32_round(Fraction(v)))
         return v
     parts = _arr_split(ty)
     if parts is not None:
@@ -1764,6 +1928,13 @@ def ml_eq(a, b):
         return a is None and b is None
     if isinstance(a, str) or isinstance(b, str):
         return isinstance(a, str) and isinstance(b, str) and a == b
+    if isinstance(a, SL) or isinstance(b, SL):
+        if not (isinstance(a, SL) and isinstance(b, SL)):
+            return False
+        if a.hi - a.lo != b.hi - b.lo:
+            return False
+        return all(ml_eq(a.w[a.lo + i], b.w[b.lo + i])
+                   for i in range(a.hi - a.lo))
     if isinstance(a, list) or isinstance(b, list):
         if not (isinstance(a, list) and isinstance(b, list)):
             return False
@@ -1829,6 +2000,9 @@ def format_value(v, nested=False):
                   .replace("\n", "\\n").replace("\t", "\\t"))
             return '"%s"' % s
         return v
+    if isinstance(v, SL):
+        return "[" + ", ".join(
+            format_value(v.w[i], True) for i in range(v.lo, v.hi)) + "]"
     if isinstance(v, list):
         return "[" + ", ".join(format_value(x, True) for x in v) + "]"
     if isinstance(v, PyBytes):
@@ -1877,6 +2051,8 @@ def bi_eprint(args, ip):
 
 def bi_len(args, ip):
     v = one_arg(args, "len()")
+    if isinstance(v, SL):
+        return v.hi - v.lo
     if isinstance(v, str) or isinstance(v, list):
         return len(v)
     if isinstance(v, MndDict):
@@ -1938,6 +2114,8 @@ def bi_ord(args, ip):
 
 def bi_f64(args, ip):
     v = one_arg(args, "f64()")
+    if isinstance(v, F32):
+        return v + 0.0
     if is_f64(v):
         return v
     if is_int(v):
@@ -1945,6 +2123,17 @@ def bi_f64(args, ip):
     if isinstance(v, str):
         return parse_f64_str(v)
     raise Panic("expected `str`, `int` or `f64` in f64(), found `%s`" % type_name(v))
+
+
+def bi_f32(args, ip):
+    v = one_arg(args, "f32()")
+    if isinstance(v, F32):
+        return v
+    if is_int(v) or isinstance(v, float):
+        if isinstance(v, float) and (v != v or math.isinf(v)):
+            return F32(v)
+        return F32(f32_round(Fraction(v)))
+    raise Panic("expected `int`, `f64` or `f32` in f32(), found `%s`" % type_name(v))
 
 
 def make_bi_width(w):
@@ -1967,9 +2156,11 @@ def bi_abs(args, ip):
         if w is not None:
             return fi_wrap(abs(v), w)
         return wrap64(abs(v))
+    if isinstance(v, F32):
+        return F32(abs(v))
     if is_f64(v):
         return abs(v)
-    raise Panic("expected `int` or `f64` in abs(), found `%s`" % type_name(v))
+    raise Panic("expected `int`, `f64`, `f32` or a fixed-width integer in abs(), found `%s`" % type_name(v))
 
 
 def bi_sqrt(args, ip):
@@ -2508,6 +2699,8 @@ BUILTINS = {
     "read_chunk": bi_read_chunk, "write_stdout": bi_write_stdout,
 }
 
+BUILTINS["f32"] = bi_f32
+
 for _w in ("i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"):
     BUILTINS[_w] = make_bi_width(_w)
 
@@ -2769,6 +2962,8 @@ class Interp:
             seq = list(it)
         elif isinstance(it, MndDict):
             seq = list(it.d.keys())
+        elif isinstance(it, SL):
+            seq = [it.w[i] for i in range(it.lo, it.hi)]
         else:
             require_list(it)
             seq = it
@@ -2827,6 +3022,12 @@ class Interp:
             raise Panic("null pointer access")
         if isinstance(base, str):
             raise Panic("strings are immutable: cannot assign to a string index")
+        if isinstance(base, SL):
+            n = base.hi - base.lo
+            if idx < 0 or idx >= n:
+                panic_index(n, idx)
+            base.w[base.lo + idx] = val
+            return
         require_list(base)
         if idx < 0 or idx >= len(base):
             panic_index(len(base), idx)
@@ -2862,7 +3063,11 @@ class Interp:
             if suf == "":
                 return node[1] if node[1] < (1 << 63) else wrap64(node[1])
             return fi_wrap(node[1], suf)
-        if tag == "fnum" or tag == "str" or tag == "bool":
+        if tag == "fnum":
+            if len(node) > 4 and node[4] == "f32":
+                return F32(node[1])
+            return node[1]
+        if tag == "str" or tag == "bool":
             return node[1]
         if tag == "nil":
             return None
@@ -2889,6 +3094,10 @@ class Interp:
             return self.eval_call(node, env)
         if tag == "index":
             base = self.eval(node[1], env)
+            if node[2][0] == "rng":
+                lo = self.eval(node[2][1], env)
+                hi = self.eval(node[2][2], env)
+                return slice_view(base, lo, hi)
             raw = self.eval(node[2], env)
             if isinstance(base, MndDict):
                 if not is_int(raw) and not isinstance(raw, str):
@@ -2910,6 +3119,11 @@ class Interp:
                 if idx < 0 or idx >= len(base):
                     panic_index(len(base), idx)
                 return base[idx]
+            if isinstance(base, SL):
+                n = base.hi - base.lo
+                if idx < 0 or idx >= n:
+                    panic_index(n, idx)
+                return base.w[base.lo + idx]
             require_list(base)
             if idx < 0 or idx >= len(base):
                 panic_index(len(base), idx)
@@ -2919,6 +3133,8 @@ class Interp:
         if tag == "un":
             v = self.eval(node[2], env)
             if node[1] == "-":
+                if isinstance(v, F32):
+                    return F32(-v)
                 if is_f64(v):
                     return -v
                 if not is_int(v):
@@ -3171,6 +3387,8 @@ class Interp:
         l = self.eval(node[2], env)
         r = self.eval(node[3], env)
         if op == "+":
+            if isinstance(l, F32) and isinstance(r, F32):
+                return f32_bin("+", l, r)
             if isinstance(l, str) and isinstance(r, str):
                 return l + r
             if isinstance(l, MndPtr) and is_int(r):
@@ -3187,6 +3405,14 @@ class Interp:
         if op == "-" and isinstance(l, MndPtr) and is_int(r):
             return MndPtr(l.slots, l.ln, l.off - r, l.owner)
         if op in ("-", "*", "/", "%"):
+            if isinstance(l, F32) and isinstance(r, F32):
+                if op == "-":
+                    return f32_bin("-", l, r)
+                if op == "*":
+                    return f32_bin("*", l, r)
+                if op == "/":
+                    return f32_bin("/", l, r)
+                return f32_rem(l, r)
             if is_f64(l) and is_f64(r):
                 if op == "-":
                     return l - r

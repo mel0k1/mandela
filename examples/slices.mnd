@@ -1,0 +1,39 @@
+# Slices (v1.32): a length-carrying view over an array
+
+def window_sum(w: [f64]) -> f64:
+    let mut s = 0.0
+    for v in w:
+        s = s + v
+    return s
+
+let readings: [f64; 6] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+let mid = readings[1..4]           # a view of 2.0, 3.0, 4.0
+print(len(mid))                    # 3
+mid[0] = 2.5                       # writes reach the array
+print(readings[1])                 # 2.5
+print(window_sum(mid))             # 9.5
+print(window_sum(readings))        # the array coerces to its slice
+print(mid == readings[1..4])       # true
+
+# References (v1.32): borrowed parameters, checked by the compiler
+
+struct Acc:
+    total: int
+    hits: int
+
+    def bump(mut self, by: int):
+        self.total = self.total + by
+        self.hits = self.hits + 1
+
+def drain(a: &mut Acc, src: &[f64]) -> f64:
+    let mut s = 0.0
+    for v in src:
+        s = s + v
+    a.bump(1)
+    return s
+
+let mut acc = Acc { total: 0, hits: 0 }
+let got = drain(acc, readings[2..5])
+print(acc.total)                   # 1
+print(acc.hits)                    # 1
+print(got)                         # 12.0
