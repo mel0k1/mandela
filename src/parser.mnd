@@ -221,6 +221,13 @@ def p_def() -> Node:
     return mk_def(name.val, tps, params, ret, body, name.line, name.col)
 
 def p_type() -> str:
+    if p_at("op", "["):
+        p_next()
+        let inner = p_type()
+        p_expect("op", ";", "`;` after the array element type")
+        let ntok = p_expect("int", "", "an array length")
+        p_expect("op", "]", "`]`")
+        return "[" + inner + ";" + ntok.val + "]"
     if p_at("kw", "nil"):
         p_next()
         return "nil"

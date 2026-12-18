@@ -622,7 +622,7 @@ if command -v "${CC:-cc}" >/dev/null 2>&1; then
         mv "$saved_bin" "$ROOT/build/mandela-bin.saved"
     fi
     if out="$("$ROOT/bin/mandela" version 2>&1)" && \
-            printf '%s' "$out" | grep -qE "Mandela v1\.30" && \
+            printf '%s' "$out" | grep -qE "Mandela v1\.31" && \
             [ -x "$ROOT/build/mandela-bin" ]; then
         pass=$((pass + 1))
     else
@@ -698,7 +698,7 @@ else
 fi
 
 # v1.27: toolchain packaging — the version command answers on both engines
-if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.30"; then
+if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.31"; then
     pass=$((pass + 1))
 else
     fail=$((fail + 1))

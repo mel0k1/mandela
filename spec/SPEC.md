@@ -61,6 +61,7 @@ import  from  as
 | `bool` | `true` or `false`. Conditions must be `bool`; there is no truthiness coercion. |
 | `nil` | The unit-ish value `nil`, returned by functions without `->`; the empty value of `ptr[T]` (§9) and struct types (§5). |
 | `list[T]` | Growable array of `T`. Empty literals require an annotation: `let a: list[int] = []`. |
+| `[T; N]` | Fixed-length array of `N` elements of `T`; see §2.1. |
 | `dict[K, V]` | Insertion-ordered map from `K` keys to `V` values; see §7. |
 | `ptr[T]` | Raw pointer to `T` slots; see §9. `nil` is the null pointer. |
 | `Arena` | A memory region; pointers are allocated from it and released together; see §9. |
@@ -69,6 +70,47 @@ import  from  as
 There is no implicit conversion between any two types. In particular an
 integer never becomes a float on its own: `let x: f64 = 2` is `E0308` — write
 `2.0`, or convert explicitly with `f64(2)`.
+
+### 2.1 Fixed-length arrays
+
+`[T; N]` is a sequence of exactly `N` values of one type `T`; `N` is a
+positive integer constant written in the type itself (`[int; 3]`,
+`[u8; 16]`, `[[f64; 2]; 2]` for nested arrays). A literal filling an
+array slot must carry exactly `N` elements of `T`, and the checker
+rejects the program otherwise: a wrong count is `E0308`, a wrong
+element type is `E0308`, and a length that is not a positive integer
+constant makes the whole type invalid (`E0435`).
+
+```text
+let a: [int; 3] = [1, 2, 3]     # three ints
+a[1] = 20                       # bounds-checked store
+print(a[1])                     # 20
+print(len(a))                   # 3
+let g: [[int; 2]; 2] = [[1, 0], [0, 1]]
+print(g[1][0])                  # 0
+for v in a:                     # elements in order
+    print(v)
+```
+
+- `len(a)` returns `N`; `for` iterates the elements in order; `==` and
+  `!=` compare two arrays of the same type element by element, so two
+  arrays holding equal elements are equal.
+- Arrays share the list semantics: an assignment or an argument copies
+  the handle, not the slots, so mutations through one name are visible
+  through every alias, and spawn/join pass an array by reference like
+  any collection.
+- Arrays are checked, not unsafe: every access reports
+  `index out of bounds: the len is N but the index is I` and traps.
+- Arrays refuse to grow: `push`, `pop`, `map`, `filter` and `sort`
+  expect a `list` and reject `[T; N]` (`E0308`); the length never
+  changes after the literal.
+- Arrays sit in every typed slot: variables, parameters, return types,
+  struct fields (a generic field like `data: [T; 4]` substitutes like
+  any other type), list elements and dict values. An array literal
+  inside another composite literal has no slot type to adopt, so a
+  nested literal takes its type from an annotated binding.
+- `nil` never substitutes for an array, and arrays do not cross the
+  FFI boundary.
 
 ## 3. Declarations
 
@@ -546,6 +588,7 @@ while cond:
 for x in range(0, 10):   # int values
 for c in "abc":          # one-character strings
 for item in list_value:  # elements
+for v in array_value:    # elements of `[T; N]`
 for k in dict_value:     # keys in insertion order
 ```
 
@@ -663,7 +706,7 @@ Fixed notation holds for magnitudes below `1e16`, scientific notation from
 | --- | --- | --- |
 | `print(x)` | any -> nil | One argument, newline-terminated, to stdout. |
 | `eprint(x)` | any -> nil | One argument, newline-terminated, to stderr. |
-| `len(x)` | str/list[T]/dict[K, V] -> int | |
+| `len(x)` | str/list[T]/dict[K, V]/[T; N] -> int | |
 | `str(x)` | any -> str | Debug formatting. |
 | `int(x)` | str/int/f64 -> int | Strict parse; panics on invalid digits. `f64` truncates toward zero. |
 | `f64(x)` | str/int/f64 -> f64 | Conversion or strict parse; see §12. |

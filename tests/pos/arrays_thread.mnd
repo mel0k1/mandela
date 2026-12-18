@@ -1,0 +1,31 @@
+let mut shared: [int; 3] = [1, 2, 3]
+
+def writer(a: [int; 3], v: int):
+    a[0] = v
+
+def reader(a: [int; 3]) -> int:
+    return a[0]
+
+writer(shared, 41)
+print(shared[0])
+let h = spawn(writer, shared, 99)
+join(h)
+print(shared[0])
+let h2 = spawn(reader, shared)
+print(join(h2))
+let mut guarded: [int; 2] = [0, 0]
+let mx = mutex_new()
+def bump(a: [int; 2], m: Mutex):
+    unsafe:
+        mutex_lock(m)
+        a[1] = a[1] + 1
+        mutex_unlock(m)
+
+let hs: list[thread[nil]] = []
+let mut i = 0
+while i < 4:
+    push(hs, spawn(bump, guarded, mx))
+    i = i + 1
+for h in hs:
+    join(h)
+print(guarded[1])

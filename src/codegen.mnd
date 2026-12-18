@@ -1011,6 +1011,25 @@ def cg_wrap_ty(ty: str, e: str) -> str:
         return "mnd_wu32v(" + e + ")"
     return e
 
+# an array type `[T;N]`: one top-level `;` between the element and the
+# length, counted on the same bracket walk the checker uses
+def cg_is_arr(ty: str) -> bool:
+    if len(ty) < 4 or ty[0] != "[" or ty[len(ty) - 1] != "]":
+        return false
+    let mut depth = 0
+    let mut semi = -1
+    let mut i = 0
+    while i < len(ty):
+        let c = ty[i]
+        if c == "[" or c == "(":
+            depth = depth + 1
+        elif c == "]" or c == ")":
+            depth = depth - 1
+        elif c == ";" and depth == 1:
+            semi = i
+        i = i + 1
+    return semi > 0
+
 def cg_expr(node: Node) -> str:
     let tag = node.tag
     if tag == "num":
@@ -1062,6 +1081,10 @@ def cg_expr(node: Node) -> str:
         let mut es: list[str] = []
         for x in node.xs:
             push(es, cg_expr(x))
+        # the checker retypes a list literal into `[T;N]` when it fills a
+        # typed array slot, so the tag decides between the two constructors
+        if cg_is_arr(node.ty):
+            return cg_call_arr("mnd_arr_lit", es)
         return cg_call_arr("mnd_list_lit", es)
     if tag == "dict":
         let mut es: list[str] = []

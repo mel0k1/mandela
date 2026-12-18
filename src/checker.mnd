@@ -118,6 +118,35 @@ def ck_fit(t: str, node: Node) -> bool:
     node.ty = t
     return true
 
+# a list literal may become an array in a typed slot `[T;N]`: the item
+# count must equal N and every item must already carry T, adopt T as a
+# bare numeric literal, or nest the same way; on success the node is
+# retyped and the caller binds the annotation, on a mismatch the precise
+# error is emitted here and true is still returned so no second,
+# generic message lands on the same spot
+def ck_fit_array(ann: str, node: Node) -> bool:
+    if not ck_is_arr(ann) or node.tag != "list":
+        return false
+    let parts = ck_arr_parts(ann)
+    let et = parts[0]
+    let want = parser.p_intval(parts[1])
+    if len(node.xs) != want:
+        ck_err("E0308", "an array literal for `" + ann + "` needs " + parts[1] + " elements, but " + str(len(node.xs)) + " were supplied", node.line, node.col)
+        node.ty = ann
+        return true
+    let mut i = 0
+    while i < len(node.xs):
+        let x = node.xs[i]
+        let xt = x.ty
+        if xt != et:
+            if not ck_fit(et, x) and not (ck_is_arr(et) and x.tag == "list" and ck_fit_array(et, x)):
+                ck_err("E0308", "mismatched types in an array literal: expected `" + et + "`, found `" + xt + "`", x.line, x.col)
+                node.ty = ann
+                return true
+        i = i + 1
+    node.ty = ann
+    return true
+
 def ck_ffi_type(t: str) -> bool:
     # bytes crosses as a raw char* buffer the C side may write into; a
     # bytes return would be a char* with no length, so it stays rejected;
@@ -299,6 +328,9 @@ def ck_valid_type(t: str) -> bool:
         return len(ck_find_struct(t).tps) == 0
     if len(t) >= 7 and substr(t, 0, 5) == "list[" and substr(t, len(t) - 1, 1) == "]":
         return ck_valid_type(substr(t, 5, len(t) - 6))
+    if ck_is_arr(t):
+        let parts = ck_arr_parts(t)
+        return ck_valid_type(parts[0]) and ck_arr_len_ok(parts[1])
     if len(t) >= 8 and substr(t, 0, 5) == "dict[" and substr(t, len(t) - 1, 1) == "]":
         let inner = substr(t, 5, len(t) - 6)
         let ci = ck_comma_at(inner)
@@ -333,6 +365,52 @@ def ck_is_ptr(t: str) -> bool:
 
 def ck_ptr_elem(t: str) -> str:
     return substr(t, 4, len(t) - 5)
+
+# an array type `[T;N]` starts with `[`, ends with `]` and carries one
+# top-level `;` separating the element type from the length
+def ck_arr_semi(t: str) -> int:
+    let mut depth = 0
+    let mut semi = -1
+    let mut i = 0
+    while i < len(t):
+        let c = t[i]
+        if c == "[" or c == "(":
+            depth = depth + 1
+        elif c == "]" or c == ")":
+            depth = depth - 1
+        elif c == ";" and depth == 1:
+            semi = i
+        i = i + 1
+    return semi
+
+def ck_is_arr(t: str) -> bool:
+    if len(t) < 4 or t[0] != "[" or t[len(t) - 1] != "]":
+        return false
+    return ck_arr_semi(t) > 0
+
+def ck_arr_parts(t: str) -> list[str]:
+    let si = ck_arr_semi(t)
+    return [substr(t, 1, si - 1), substr(t, si + 1, len(t) - si - 2)]
+
+def ck_arr_len_ok(n: str) -> bool:
+    if len(n) == 0:
+        return false
+    let mut i = 0
+    while i < len(n):
+        if n[i] < "0" or n[i] > "9":
+            return false
+        i = i + 1
+    if len(n) > 1 and n[0] == "0":
+        return false
+    if n == "0":
+        return false
+    # a length is a plain int literal: compare digit strings so the
+    # i64 boundary holds without parsing into a host int
+    if len(n) > 19:
+        return false
+    if len(n) == 19 and n > "9223372036854775807":
+        return false
+    return true
 
 def ck_nil_or_wild_ptr(expected: str, actual: str) -> bool:
     if not ck_is_ptr(expected):
@@ -383,6 +461,9 @@ def ck_subst(t: str, tps: list[str], tas: list[str]) -> str:
         i = i + 1
     if ck_is_ptr(t):
         return "ptr[" + ck_subst(ck_ptr_elem(t), tps, tas) + "]"
+    if ck_is_arr(t):
+        let parts = ck_arr_parts(t)
+        return "[" + ck_subst(parts[0], tps, tas) + ";" + parts[1] + "]"
     if len(t) >= 7 and substr(t, 0, 5) == "list[" and substr(t, len(t) - 1, 1) == "]":
         return "list[" + ck_subst(substr(t, 5, len(t) - 6), tps, tas) + "]"
     if len(t) >= 8 and substr(t, 0, 5) == "dict[" and substr(t, len(t) - 1, 1) == "]":
@@ -410,6 +491,9 @@ def ck_subst_all(ts: list[str], tps: list[str], tas: list[str]) -> list[str]:
     return out
 
 def ck_bad_type(t: str, line: int, col: int):
+    if t != "" and t[0] == "[" and ck_arr_semi(t) > 0:
+        ck_err("E0435", "invalid array type `" + t + "`: the length must be a positive integer constant", line, col)
+        return
     let bi = ck_top_bracket(t)
     if bi >= 0:
         let sd = ck_find_struct(substr(t, 0, bi))
@@ -749,7 +833,7 @@ def ck_check_sig(f: FnSig, args: list[Node], tas: list[str], pos: list[int]) -> 
     let mut i = 0
     while i < len(args) and i < len(ptypes):
         let at = ck_expr(args[i])
-        if at != ptypes[i] and at != "list[_]" and not ck_fit(ptypes[i], args[i]) and not ck_result_wild(ptypes[i], at) and not ck_nil_or_wild_ptr(ptypes[i], at) and not ck_nil_into(ptypes[i], at):
+        if at != ptypes[i] and at != "list[_]" and not ck_fit(ptypes[i], args[i]) and not ck_fit_array(ptypes[i], args[i]) and not ck_result_wild(ptypes[i], at) and not ck_nil_or_wild_ptr(ptypes[i], at) and not ck_nil_into(ptypes[i], at):
             let apos = args[i]
             ck_err("E0308", "mismatched types: expected `" + ptypes[i] + "`, found `" + at + "`", apos.line, apos.col)
         i = i + 1
@@ -1476,7 +1560,11 @@ def ck_let(node: Node):
     if ann != "":
         if not ck_valid_type(ann):
             ck_bad_type(ann, node.line, node.col)
-        if t == "list[_]" or t == "dict[_,_]" or ck_result_wild(t, ann):
+        if ck_is_arr(ann):
+            if t != ann and not ck_fit_array(ann, node.x):
+                ck_err("E0308", "mismatched types: expected `" + ann + "`, found `" + t + "`", node.line, node.col)
+            t = ann
+        elif t == "list[_]" or t == "dict[_,_]" or ck_result_wild(t, ann):
             t = ann
         elif t == "ptr[_]" and ck_is_ptr(ann):
             t = ann
@@ -1505,7 +1593,7 @@ def ck_assign(node: Node):
         elif not e.rw:
             ck_err("E0384", "cannot assign to `" + target.s1 + "`, as it is not declared as mutable", target.line, target.col)
         let rt = ck_expr(node.y)
-        if rt != e.ty and rt != "list[_]" and rt != "dict[_,_]" and not ck_fit(e.ty, node.y) and not ck_result_wild(e.ty, rt) and not ck_nil_or_wild_ptr(e.ty, rt) and not ck_nil_into(e.ty, rt):
+        if rt != e.ty and rt != "list[_]" and rt != "dict[_,_]" and not ck_fit(e.ty, node.y) and not ck_fit_array(e.ty, node.y) and not ck_result_wild(e.ty, rt) and not ck_nil_or_wild_ptr(e.ty, rt) and not ck_nil_into(e.ty, rt):
             ck_err("E0308", "mismatched types: expected `" + e.ty + "`, found `" + rt + "`", target.line, target.col)
     elif target.tag == "field":
         ck_assign_field(node, target)
@@ -1518,7 +1606,7 @@ def ck_assign(node: Node):
                 ck_err("E0308", "mismatched types: expected a `" + kv[0] + "` key, found `" + it + "`", target.line, target.col)
             let et = kv[1]
             let rt = ck_expr(node.y)
-            if rt != et and rt != "list[_]" and rt != "dict[_,_]" and not ck_fit(et, node.y) and not ck_result_wild(et, rt) and not ck_nil_or_wild_ptr(et, rt) and not ck_nil_into(et, rt):
+            if rt != et and rt != "list[_]" and rt != "dict[_,_]" and not ck_fit(et, node.y) and not ck_fit_array(et, node.y) and not ck_result_wild(et, rt) and not ck_nil_or_wild_ptr(et, rt) and not ck_nil_into(et, rt):
                 ck_err("E0308", "mismatched types: expected `" + et + "`, found `" + rt + "`", target.line, target.col)
         elif ck_is_ptr(bt):
             if it != "int":
@@ -1527,19 +1615,24 @@ def ck_assign(node: Node):
                 ck_err("E0133", "indexing a `" + bt + "` is unsafe and requires an `unsafe` block", target.line, target.col)
             let et = ck_ptr_elem(bt)
             let rt = ck_expr(node.y)
-            if rt != et and rt != "list[_]" and not ck_fit(et, node.y) and not ck_result_wild(et, rt) and not ck_nil_or_wild_ptr(et, rt) and not ck_nil_into(et, rt):
+            if rt != et and rt != "list[_]" and not ck_fit(et, node.y) and not ck_fit_array(et, node.y) and not ck_result_wild(et, rt) and not ck_nil_or_wild_ptr(et, rt) and not ck_nil_into(et, rt):
                 ck_err("E0308", "mismatched types: expected `" + et + "`, found `" + rt + "`", target.line, target.col)
         else:
             if it != "int":
                 ck_err("E0308", "mismatched types: index must be `int`, found `" + it + "`", target.line, target.col)
             if bt == "str":
                 ck_err("E0594", "`str` is immutable: cannot assign to a string index", target.line, target.col)
+            elif ck_is_arr(bt):
+                let et = ck_arr_parts(bt)[0]
+                let rt = ck_expr(node.y)
+                if rt != et and rt != "list[_]" and not ck_fit(et, node.y) and not ck_fit_array(et, node.y) and not ck_result_wild(et, rt) and not ck_nil_or_wild_ptr(et, rt) and not ck_nil_into(et, rt):
+                    ck_err("E0308", "mismatched types: expected `" + et + "`, found `" + rt + "`", target.line, target.col)
             elif bt != "list[_]" and substr(bt, 0, 5) != "list[":
                 ck_err("E0308", "cannot assign to an index of type `" + bt + "`", target.line, target.col)
             else:
                 let et = ck_elem(bt)
                 let rt = ck_expr(node.y)
-                if rt != et and rt != "list[_]" and rt != "dict[_,_]" and not ck_fit(et, node.y) and not ck_result_wild(et, rt) and not ck_nil_or_wild_ptr(et, rt) and not ck_nil_into(et, rt):
+                if rt != et and rt != "list[_]" and rt != "dict[_,_]" and not ck_fit(et, node.y) and not ck_fit_array(et, node.y) and not ck_result_wild(et, rt) and not ck_nil_or_wild_ptr(et, rt) and not ck_nil_into(et, rt):
                     ck_err("E0308", "mismatched types: expected `" + et + "`, found `" + rt + "`", target.line, target.col)
 
 def ck_assign_field(node: Node, target: Node):
@@ -1587,7 +1680,7 @@ def ck_return(node: Node):
     let t = ck_expr(node.x)
     if c_ret == "":
         ck_err("E0308", "this function has no return type, so it cannot return a value", node.line, node.col)
-    elif t != c_ret and t != "list[_]" and t != "dict[_,_]" and not ck_fit(c_ret, node.x) and not ck_result_wild(c_ret, t) and not ck_nil_or_wild_ptr(c_ret, t) and not ck_nil_into(c_ret, t):
+    elif t != c_ret and t != "list[_]" and t != "dict[_,_]" and not ck_fit(c_ret, node.x) and not ck_fit_array(c_ret, node.x) and not ck_result_wild(c_ret, t) and not ck_nil_or_wild_ptr(c_ret, t) and not ck_nil_into(c_ret, t):
         ck_err("E0308", "mismatched types: expected `" + c_ret + "`, found `" + t + "`", node.line, node.col)
 
 def ck_for(node: Node):
@@ -1604,6 +1697,8 @@ def ck_for(node: Node):
         ck_declare(node.s1, ck_dict_kv(vt)[0], false, "loopvar", node.line, node.col)
     elif substr(vt, 0, 5) == "list[":
         ck_declare(node.s1, ck_elem(vt), false, "loopvar", node.line, node.col)
+    elif ck_is_arr(vt):
+        ck_declare(node.s1, ck_arr_parts(vt)[0], false, "loopvar", node.line, node.col)
     else:
         ck_err("E0277", "`" + vt + "` is not an iterator", iter.line, iter.col)
         ck_declare(node.s1, "int", false, "loopvar", node.line, node.col)
@@ -1736,6 +1831,8 @@ def ck_expr(node: Node) -> str:
                 if c_unsafe == 0:
                     ck_err("E0133", "indexing a `" + bt + "` is unsafe and requires an `unsafe` block", node.line, node.col)
                 t = ck_ptr_elem(bt)
+            elif ck_is_arr(bt):
+                t = ck_arr_parts(bt)[0]
             elif bt == "str":
                 t = "str"
             elif bt == "list[_]" or substr(bt, 0, 5) == "list[":
@@ -1882,7 +1979,7 @@ def ck_slit(node: Node) -> str:
             push(given, f.a)
             let ft = ck_subst(ftraw, sd.tps, tseff)
             let rt = ck_expr(f.v)
-            if rt != ft and rt != "list[_]" and not ck_fit(ft, f.v) and not ck_result_wild(ft, rt) and not ck_nil_or_wild_ptr(ft, rt) and not ck_nil_into(ft, rt):
+            if rt != ft and rt != "list[_]" and not ck_fit(ft, f.v) and not ck_fit_array(ft, f.v) and not ck_result_wild(ft, rt) and not ck_nil_or_wild_ptr(ft, rt) and not ck_nil_into(ft, rt):
                 ck_err("E0308", "mismatched types: expected `" + ft + "`, found `" + rt + "`", f.line, f.col)
     let mut miss: list[str] = []
     for sf in sd.fields:
@@ -1946,7 +2043,7 @@ def ck_method_call(node: Node, fnode: Node) -> str:
         let at = ck_expr(args[i])
         if i < want:
             let pt = ptypes[i + 1]
-            if at != pt and at != "list[_]" and not ck_fit(pt, args[i]) and not ck_nil_or_wild_ptr(pt, at) and not ck_nil_into(pt, at):
+            if at != pt and at != "list[_]" and not ck_fit(pt, args[i]) and not ck_fit_array(pt, args[i]) and not ck_nil_or_wild_ptr(pt, at) and not ck_nil_into(pt, at):
                 ck_err("E0308", "mismatched types: expected `" + pt + "`, found `" + at + "`", args[i].line, args[i].col)
         i = i + 1
     if ret == "":
@@ -2041,7 +2138,7 @@ def ck_call(node: Node) -> str:
                 let mut i = 0
                 while i < len(args) and i < len(v.ptypes):
                     let at = ck_expr(args[i])
-                    if at != v.ptypes[i] and at != "list[_]" and not ck_fit(v.ptypes[i], args[i]) and not ck_nil_or_wild_ptr(v.ptypes[i], at) and not ck_nil_into(v.ptypes[i], at):
+                    if at != v.ptypes[i] and at != "list[_]" and not ck_fit(v.ptypes[i], args[i]) and not ck_fit_array(v.ptypes[i], args[i]) and not ck_nil_or_wild_ptr(v.ptypes[i], at) and not ck_nil_into(v.ptypes[i], at):
                         let apos = args[i]
                         ck_err("E0308", "mismatched types: expected `" + v.ptypes[i] + "`, found `" + at + "`", apos.line, apos.col)
                     i = i + 1
@@ -2069,8 +2166,8 @@ def ck_call(node: Node) -> str:
     if name == "len":
         ck_arity(1, n, pos)
         let t = ck_expr(args[0])
-        if t != "str" and substr(t, 0, 5) != "list[" and substr(t, 0, 5) != "dict[":
-            ck_err("E0308", "expected `str`, a list or a dict, found `" + t + "`", pos[0], pos[1])
+        if t != "str" and substr(t, 0, 5) != "list[" and substr(t, 0, 5) != "dict[" and not ck_is_arr(t):
+            ck_err("E0308", "expected `str`, a list, an array or a dict, found `" + t + "`", pos[0], pos[1])
         return "int"
     if name == "str":
         ck_arity(1, n, pos)
@@ -2175,7 +2272,7 @@ def ck_call(node: Node) -> str:
         if lt == "list[_]":
             ck_err("E0282", "type annotations needed", pos[0], pos[1])
         let vt = ck_expr(args[1])
-        if vt != et and vt != "list[_]" and not ck_fit(et, args[1]) and not ck_result_wild(et, vt) and not ck_nil_or_wild_ptr(et, vt) and not ck_nil_into(et, vt):
+        if vt != et and vt != "list[_]" and not ck_fit(et, args[1]) and not ck_fit_array(et, args[1]) and not ck_result_wild(et, vt) and not ck_nil_or_wild_ptr(et, vt) and not ck_nil_into(et, vt):
             ck_err("E0308", "mismatched types: expected `" + et + "`, found `" + vt + "`", pos[0], pos[1])
         return lt
     if name == "pop":

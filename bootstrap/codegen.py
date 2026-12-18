@@ -227,7 +227,7 @@ typedef MndValue (*MndCfn)(void *env, int64_t n, const MndValue *args);
 
 typedef struct { MndCfn fn; void *env; int64_t nparams; } MndFnPair;
 
-typedef enum { MND_NIL = 0, MND_INT, MND_U64, MND_FLOAT, MND_BOOL, MND_STR, MND_LIST, MND_STRUCT, MND_DICT, MND_PTR, MND_ARENA, MND_FN, MND_MUTEX, MND_ATOMIC, MND_THREAD, MND_BYTES } MndTag;
+typedef enum { MND_NIL = 0, MND_INT, MND_U64, MND_FLOAT, MND_BOOL, MND_STR, MND_LIST, MND_ARR, MND_STRUCT, MND_DICT, MND_PTR, MND_ARENA, MND_FN, MND_MUTEX, MND_ATOMIC, MND_THREAD, MND_BYTES } MndTag;
 
 struct MndValue {
     MndTag tag;
@@ -365,6 +365,7 @@ static const char *mnd_type_name(MndValue v) {
     case MND_FLOAT: return "f64";
     case MND_STR: return "str";
     case MND_LIST: return "list";
+    case MND_ARR: return "array";
     case MND_DICT: return "dict";
     case MND_PTR: return "ptr";
     case MND_ARENA: return "arena";
@@ -699,6 +700,7 @@ static void mnd_format_into(MndBuf *b, MndValue v, int nested) {
         }
         break;
     case MND_LIST:
+    case MND_ARR:
         mnd_buf_put(b, "[", 1);
         for (int64_t i = 0; i < v.u.l->len; i++) {
             if (i > 0) mnd_buf_cstr(b, ", ");
@@ -983,6 +985,7 @@ static int mnd_eq(MndValue a, MndValue b) {
         return a.u.s->len == b.u.s->len &&
                memcmp(a.u.s->data, b.u.s->data, (size_t)a.u.s->len) == 0;
     case MND_LIST:
+    case MND_ARR:
         if (a.u.l->len != b.u.l->len) return 0;
         for (int64_t i = 0; i < a.u.l->len; i++)
             if (!mnd_eq(a.u.l->items[i], b.u.l->items[i])) return 0;
@@ -1233,6 +1236,15 @@ static MndValue mnd_list_lit(int64_t n, const MndValue *items) {
     return mnd_ptr_v(MND_LIST, l);
 }
 
+static MndValue mnd_arr_lit(int64_t n, const MndValue *items) {
+    MndList *l = mnd_alloc(sizeof(MndList));
+    l->len = n;
+    l->cap = n;
+    l->items = n > 0 ? mnd_alloc(sizeof(MndValue) * (size_t)n) : NULL;
+    for (int64_t i = 0; items != NULL && i < n; i++) l->items[i] = items[i];
+    return mnd_ptr_v(MND_ARR, l);
+}
+
 static MndValue mnd_dict_lit(int64_t n, const MndValue *items) {
     MndDict *d = mnd_dict_new();
     for (int64_t i = 0; i + 1 < n; i += 2) mnd_dict_set(d, items[i], items[i + 1]);
@@ -1366,7 +1378,7 @@ static MndValue mnd_index_get(MndValue base, MndValue key) {
         }
         return mnd_str_char(s, i);
     }
-    if (base.tag == MND_LIST) {
+    if (base.tag == MND_LIST || base.tag == MND_ARR) {
         if (i < 0 || i >= base.u.l->len) mnd_panic_index(base.u.l->len, i);
         return base.u.l->items[i];
     }
@@ -1398,7 +1410,7 @@ static void mnd_index_set(MndValue base, MndValue key, MndValue val) {
     }
     if (base.tag == MND_STR)
         mnd_panic("strings are immutable: cannot assign to a string index");
-    if (base.tag == MND_LIST) {
+    if (base.tag == MND_LIST || base.tag == MND_ARR) {
         if (i < 0 || i >= base.u.l->len) mnd_panic_index(base.u.l->len, i);
         base.u.l->items[i] = val;
         return;
@@ -1409,7 +1421,7 @@ static void mnd_index_set(MndValue base, MndValue key, MndValue val) {
 }
 
 static MndValue mnd_iter_view(MndValue v) {
-    if (v.tag == MND_STR || v.tag == MND_LIST) return v;
+    if (v.tag == MND_STR || v.tag == MND_LIST || v.tag == MND_ARR) return v;
     if (v.tag == MND_DICT) return mnd_dict_keys(v.u.d);
     char msg[192];
     snprintf(msg, sizeof(msg), "expected a `list`, found `%s`", mnd_type_name(v));
@@ -1419,7 +1431,7 @@ static MndValue mnd_iter_view(MndValue v) {
 
 static int64_t mnd_iter_len(MndValue v) {
     if (v.tag == MND_STR) return mnd_str_clen(v.u.s);
-    if (v.tag == MND_LIST) return v.u.l->len;
+    if (v.tag == MND_LIST || v.tag == MND_ARR) return v.u.l->len;
     char msg[192];
     snprintf(msg, sizeof(msg), "expected a `list`, found `%s`", mnd_type_name(v));
     mnd_panic(msg);
@@ -2192,6 +2204,14 @@ static MndValue mnd_deep_copy(MndValue v) {
             items[i] = mnd_deep_copy(v.u.l->items[i]);
         return mnd_list_lit(v.u.l->len, items);
     }
+    case MND_ARR: {
+        MndValue *items = v.u.l->len > 0
+            ? (MndValue *)mnd_alloc(sizeof(MndValue) * (size_t)v.u.l->len)
+            : NULL;
+        for (int64_t i = 0; i < v.u.l->len; i++)
+            items[i] = mnd_deep_copy(v.u.l->items[i]);
+        return mnd_arr_lit(v.u.l->len, items);
+    }
     case MND_STRUCT: {
         MndStruct *st = (MndStruct *)mnd_alloc(sizeof(MndStruct));
         st->def = v.u.st->def;
@@ -2264,6 +2284,7 @@ static MndValue mnd_deep_copy(MndValue v) {
 static void mnd_share_check(MndValue v) {
     switch (v.tag) {
     case MND_LIST:
+    case MND_ARR:
         for (int64_t i = 0; i < v.u.l->len; i++)
             mnd_share_check(v.u.l->items[i]);
         return;
@@ -2418,7 +2439,7 @@ static MndValue mnd_bi_atomic_set(MndValue a, MndValue n) {
 
 static MndValue mnd_bi_len(MndValue v) {
     if (v.tag == MND_STR) return mnd_int_v(mnd_str_clen(v.u.s));
-    if (v.tag == MND_LIST) return mnd_int_v(v.u.l->len);
+    if (v.tag == MND_LIST || v.tag == MND_ARR) return mnd_int_v(v.u.l->len);
     if (v.tag == MND_DICT) return mnd_int_v(v.u.d->len);
     char msg[192];
     snprintf(msg, sizeof(msg), "expected `str`, a list or a dict in len(), found `%s`",
@@ -2846,6 +2867,22 @@ static MndValue mnd_rt_args(int argc, char **argv) {
 '''
 
 
+def _cg_arr_split(ty):
+    """split `[T;N]` into (T, N) on the top-level `;`, or None"""
+    depth = 0
+    semi = -1
+    for i, c in enumerate(ty):
+        if c == "[":
+            depth += 1
+        elif c == "]":
+            depth -= 1
+        elif c == ";" and depth == 1:
+            semi = i
+    if semi <= 0:
+        return None
+    return ty[1:semi], ty[semi + 1:-1]
+
+
 class CodeGen:
     def __init__(self):
         self.head = []      # runtime C
@@ -2856,6 +2893,11 @@ class CodeGen:
         self.main = []      # top-level statements (main body)
         self.tmpn = 0
         self.scopes = [{}]
+        self.tys = [{}]      # declared type per name, parallel to scopes
+        self.global_ty = {}  # annotation of every global let
+        self.fn_sig = {}     # name -> (ptypes, ret) of user functions
+        self.struct_fty = {} # struct name -> [(fname, fty)]
+        self.cur_ret = [None]
         self.globals = {}
         self.structmap = {}
         self.struct_order = []
@@ -2887,9 +2929,62 @@ class CodeGen:
 
     def push_scope(self):
         self.scopes.append({})
+        self.tys.append({})
 
     def pop_scope(self):
         self.scopes.pop()
+        self.tys.pop()
+
+    def ty_of_name(self, name):
+        for sc in reversed(self.tys):
+            if name in sc:
+                return sc[name]
+        return self.global_ty.get(name)
+
+    def ty_of(self, node):
+        # a lean type resolver: just enough to hand array-typed slots the
+        # expected element type for literal emission
+        tag = node[0]
+        if tag == "num":
+            return "int"
+        if tag == "fnum":
+            return "f64"
+        if tag == "str":
+            return "str"
+        if tag == "bool":
+            return "bool"
+        if tag == "nil":
+            return "nil"
+        if tag == "var":
+            return self.ty_of_name(node[1])
+        if tag == "field":
+            bt = self.ty_of(node[1])
+            if bt:
+                base = bt
+                bi = bt.find("[")
+                if bi > 0:
+                    base = bt[:bi]
+                for f in self.struct_fty.get(base, ()):
+                    if f[0] == node[2]:
+                        return f[1]
+        if tag == "index":
+            bt = self.ty_of(node[1])
+            if bt:
+                parts = _cg_arr_split(bt)
+                if parts:
+                    return parts[0]
+                if bt.startswith("list[") and bt.endswith("]"):
+                    return bt[5:-1]
+        if tag == "call" and node[1][0] == "var":
+            sig = self.fn_sig.get(node[1][1])
+            if sig:
+                return sig[1]
+        return None
+
+    def is_arr_ty(self, ty):
+        if not ty or ty[0] != "[" or ty[-1] != "]":
+            return False
+        return _cg_arr_split(ty) is not None
 
     def declare(self, name):
         cname = self.newname("v_" + name)
@@ -2965,6 +3060,7 @@ class CodeGen:
                 unit.structs.append(it[1])
                 self.struct_order.append(name)
                 self.struct_fields[name] = [f[0] for f in it[2]]
+                self.struct_fty[it[1]] = it[2]
                 self.struct_methods[name] = [(m[1], name) for m in it[3]]
                 self.struct_display[name] = it[1]
                 for m in it[3]:
@@ -2986,6 +3082,7 @@ class CodeGen:
                 self.fns.append((unit, it))
                 unit.fns.append(it[1])
                 unit.fn_params[it[1]] = len(it[2])
+                self.fn_sig[it[1]] = ([p[1] for p in it[2]], it[3])
                 self.fn_arity["mnd_fn_%s%s" % (unit.prefix, it[1])] = len(it[2])
             elif it[0] == "extern":
                 pts = [p[1] for p in it[2]]
@@ -3008,18 +3105,20 @@ class CodeGen:
         out = self.main if out is None else out
         tag = node[0]
         if tag == "let":
-            val = self.expr(node[3])
+            val = self.expr(node[3], want=node[2] or None)
             if len(self.scopes) == 1 and node[1] in self.globals:
+                self.global_ty[node[1]] = node[2] or None
                 out.append("%s = %s;" % (self.globals[node[1]], val))
             else:
                 cname = self.declare(node[1])
+                self.tys[-1][node[1]] = node[2] or None
                 out.append("MndValue %s = %s;" % (cname, val))
         elif tag == "assign":
             self.assign(node, out)
         elif tag == "expr":
             out.append("(void)(%s);" % self.expr(node[1]))
         elif tag == "return":
-            v = self.expr(node[1]) if node[1] is not None else "mnd_nil_v()"
+            v = self.expr(node[1], want=self.cur_ret[-1]) if node[1] is not None else "mnd_nil_v()"
             out.append("return %s;" % v)
         elif tag == "if":
             self.gen_if(node, out)
@@ -3057,17 +3156,35 @@ class CodeGen:
                 return
             if isinstance(cname, tuple):
                 fail("error: cannot assign to `%s` here" % target[1])
-            out.append("%s = %s;" % (cname, self.expr(node[2])))
+            out.append("%s = %s;" % (cname, self.expr(node[2], want=self.ty_of_name(target[1]))))
         elif target[0] == "field":
             base = self.expr(target[1])
-            val = self.expr(node[2])
+            want = None
+            bt = self.ty_of(target[1])
+            if bt:
+                bname = bt
+                bi = bt.find("[")
+                if bi > 0:
+                    bname = bt[:bi]
+                for f in self.struct_fty.get(bname, ()):
+                    if f[0] == target[2]:
+                        want = f[1]
+            val = self.expr(node[2], want=want)
             pre, ns = self.temps([base, val])
             name_lit, _ = c_str(target[2])
             out.append("%s mnd_struct_set(%s, %s, %s);" % (pre, ns[0], name_lit, ns[1]))
         else:
             base = self.expr(target[1])
             key = self.expr(target[2])
-            val = self.expr(node[2])
+            want = None
+            bt = self.ty_of(target[1])
+            if bt:
+                parts = _cg_arr_split(bt)
+                if parts:
+                    want = parts[0]
+                elif bt.startswith("list[") and bt.endswith("]"):
+                    want = bt[5:-1]
+            val = self.expr(node[2], want=want)
             pre, ns = self.temps([base, key, val])
             out.append("%s mnd_index_set(%s, %s, %s);" % (pre, ns[0], ns[1], ns[2]))
 
@@ -3173,7 +3290,7 @@ class CodeGen:
                  "`%s{...}`" % (m.dotted, node[2], node[2]))
         fail("error: cannot use module `%s` as a value" % m.dotted)
 
-    def expr(self, node):
+    def expr(self, node, want=None):
         tag = node[0]
         if tag == "num":
             n = node[1]
@@ -3212,6 +3329,11 @@ class CodeGen:
                 return self.fn_value(cname)
             return cname
         if tag == "list":
+            ewant = None
+            if want and self.is_arr_ty(want):
+                ewant = _cg_arr_split(want)[0]
+                return self.call_arr("mnd_arr_lit",
+                                     [self.expr(x, want=ewant) for x in node[1]])
             return self.call_arr("mnd_list_lit", [self.expr(x) for x in node[1]])
         if tag == "dict":
             es = []
@@ -3220,7 +3342,8 @@ class CodeGen:
                 es.append(self.expr(p[1]))
             return self.call_arr("mnd_dict_lit", es)
         if tag == "slit":
-            es = [self.expr(p[1]) for p in node[2]]
+            fty = dict((f[0], f[1]) for f in self.struct_fty.get(node[1], ()))
+            es = [self.expr(p[1], want=fty.get(p[0])) for p in node[2]]
             names = ", ".join(c_str(p[0])[0] for p in node[2])
             if es:
                 pre, ns = self.temps(es)
@@ -3410,7 +3533,12 @@ class CodeGen:
             tag = 0 if name == "Ok" else 1
             return ("({ %s mnd_enum_lit(&mnd_def_Result, %d, 1, "
                     "(const MndValue[]){%s}); })" % (pre, tag, na[0]))
-        es = [self.expr(a) for a in node[2]]
+        sig = self.fn_sig.get(name)
+        if sig:
+            es = [self.expr(a, want=sig[0][i] if i < len(sig[0]) else None)
+                  for i, a in enumerate(node[2])]
+        else:
+            es = [self.expr(a) for a in node[2]]
         builtins = {
             "print": "mnd_bi_print", "eprint": "mnd_bi_eprint", "len": "mnd_bi_len",
             "str": "mnd_bi_str", "int": "mnd_bi_int", "f64": "mnd_bi_f64",
@@ -3471,6 +3599,7 @@ class CodeGen:
     # -- functions ------------------------------------------------------------
 
     def gen_fn(self, unit, f, sname=None):
+        self.cur_ret.append(f[3] or None)
         name, params, body = f[1], f[2], f[4]
         self.globals = unit.namemap
         self.structmap = unit.structmap
@@ -3484,6 +3613,7 @@ class CodeGen:
             decls.append("MndValue %s = recv;" % self.lookup("self"))
             for i, p in enumerate(params[1:]):
                 pc = self.declare(p[0])
+                self.tys[-1][p[0]] = p[1] or None
                 decls.append("MndValue %s = args[%d];" % (pc, i))
             sig = ("static MndValue mnd_m_%s_%s(MndValue recv, int64_t n, "
                    "const MndValue *args)") % (sname, name)
@@ -3491,6 +3621,7 @@ class CodeGen:
             psigs = []
             for p in params:
                 pc = self.declare(p[0])
+                self.tys[-1][p[0]] = p[1] or None
                 psigs.append("MndValue %s" % pc)
             sig = "static MndValue mnd_fn_%s%s(%s)" % (
                 unit.prefix, name, ", ".join(psigs) or "void")
@@ -3504,6 +3635,7 @@ class CodeGen:
         self.bodies.append("    return mnd_nil_v();")
         self.bodies.append("}")
         self.pop_scope()
+        self.cur_ret.pop()
 
     # -- generics ---------------------------------------------------------------
 
@@ -3720,6 +3852,7 @@ class CodeGen:
             self.need_stmts(e[3], inner_bound, out)
 
     def gen_fnexpr(self, node):
+        self.cur_ret.append(node[2] or None)
         params, body = node[1], node[3]
         self.lam_n += 1
         cname = "mnd_fn_lam_%d" % self.lam_n
@@ -3737,6 +3870,7 @@ class CodeGen:
         decls = []
         for i, p in enumerate(params):
             pc = self.declare(p[0])
+            self.tys[-1][p[0]] = p[1] or None
             decls.append("MndValue %s = args[%d];" % (pc, i))
         lam_body.append("static MndValue %s(void *mnd_cl, int64_t n, const MndValue *args) {" % cname)
         lam_body.append("    (void)n;")
@@ -3753,6 +3887,7 @@ class CodeGen:
         lam_body.append("    return mnd_nil_v();")
         lam_body.append("}")
         self.pop_scope()
+        self.cur_ret.pop()
         k = len(params)
         if not caps:
             return "mnd_fn_val(%s, NULL, %d)" % (cname, k)
