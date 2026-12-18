@@ -25,6 +25,24 @@ def lx_is_ident_start(c: str) -> bool:
 def lx_is_ident_char(c: str) -> bool:
     return lx_is_ident_start(c) or lx_is_digit(c)
 
+def lx_num_suffix(s: str, k: int, n: int) -> str:
+    # a width suffix must end the token: `42i8` is one literal, `42i8x`
+    # stays a number followed by the identifier `i8x`
+    if k >= n:
+        return ""
+    let c = s[k]
+    if c != "i" and c != "u":
+        return ""
+    for w in ["64", "32", "16"]:
+        let wl = len(w)
+        if k + 1 + wl <= n and substr(s, k + 1, wl) == w:
+            if k + 1 + wl >= n or not lx_is_ident_char(s[k + 1 + wl]):
+                return substr(s, k, 1 + wl)
+    if k + 2 <= n and substr(s, k + 1, 1) == "8":
+        if k + 2 >= n or not lx_is_ident_char(s[k + 2]):
+            return substr(s, k, 2)
+    return ""
+
 def lx_strip_indent(s: str) -> Indent:
     let mut i = 0
     let mut width = 0
@@ -168,8 +186,10 @@ def lx_line(st: LexState, content: str, basecol: int):
                     lx_emit(st, "fnum", substr(content, j, k - j), line, col)
                     j = k
                 else:
-                    lx_emit(st, "int", substr(content, j, k - j), line, col)
-                    j = k
+                    let suf = lx_num_suffix(content, k, n)
+                    let send = k + len(suf)
+                    lx_emit(st, "int", substr(content, j, send - j), line, col)
+                    j = send
             elif c == "\"":
                 j = lx_string(st, content, j, line, col)
             else:

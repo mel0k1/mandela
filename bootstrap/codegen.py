@@ -227,7 +227,7 @@ typedef MndValue (*MndCfn)(void *env, int64_t n, const MndValue *args);
 
 typedef struct { MndCfn fn; void *env; int64_t nparams; } MndFnPair;
 
-typedef enum { MND_NIL = 0, MND_INT, MND_FLOAT, MND_BOOL, MND_STR, MND_LIST, MND_STRUCT, MND_DICT, MND_PTR, MND_ARENA, MND_FN, MND_MUTEX, MND_ATOMIC, MND_THREAD, MND_BYTES } MndTag;
+typedef enum { MND_NIL = 0, MND_INT, MND_U64, MND_FLOAT, MND_BOOL, MND_STR, MND_LIST, MND_STRUCT, MND_DICT, MND_PTR, MND_ARENA, MND_FN, MND_MUTEX, MND_ATOMIC, MND_THREAD, MND_BYTES } MndTag;
 
 struct MndValue {
     MndTag tag;
@@ -361,6 +361,7 @@ static const char *mnd_type_name(MndValue v) {
     case MND_NIL: return "nil";
     case MND_BOOL: return "bool";
     case MND_INT: return "int";
+    case MND_U64: return "u64";
     case MND_FLOAT: return "f64";
     case MND_STR: return "str";
     case MND_LIST: return "list";
@@ -379,6 +380,15 @@ static const char *mnd_type_name(MndValue v) {
 
 static MndValue mnd_nil_v(void) { MndValue v; v.tag = MND_NIL; v.u.i = 0; return v; }
 static MndValue mnd_int_v(int64_t i) { MndValue v; v.tag = MND_INT; v.u.i = i; return v; }
+static MndValue mnd_u64_v(uint64_t x) { MndValue v; v.tag = MND_U64; v.u.i = (int64_t)x; return v; }
+/* fixed-width results are normalized right after the producing op; signed
+ * widths keep an in-range signed payload, u64 keeps the raw bit pattern */
+static MndValue mnd_w8v(MndValue v) { v.u.i = (int64_t)(int8_t)v.u.i; return v; }
+static MndValue mnd_w16v(MndValue v) { v.u.i = (int64_t)(int16_t)v.u.i; return v; }
+static MndValue mnd_w32v(MndValue v) { v.u.i = (int64_t)(int32_t)v.u.i; return v; }
+static MndValue mnd_wu8v(MndValue v) { v.u.i = (int64_t)(uint8_t)(uint64_t)v.u.i; return v; }
+static MndValue mnd_wu16v(MndValue v) { v.u.i = (int64_t)(uint16_t)(uint64_t)v.u.i; return v; }
+static MndValue mnd_wu32v(MndValue v) { v.u.i = (int64_t)(uint32_t)(uint64_t)v.u.i; return v; }
 static MndValue mnd_f64_v(double d) { MndValue v; v.tag = MND_FLOAT; v.u.f = d; return v; }
 static MndValue mnd_bool_v(int b) { MndValue v; v.tag = MND_BOOL; v.u.b = b ? 1 : 0; return v; }
 static MndValue mnd_ptr_v(int tag, void *p) { MndValue v; v.tag = (MndTag)tag; v.u.s = p; return v; }
@@ -571,6 +581,12 @@ static void mnd_buf_i64(MndBuf *b, int64_t x) {
     mnd_buf_put(b, tmp, n);
 }
 
+static void mnd_buf_u64(MndBuf *b, uint64_t x) {
+    char tmp[32];
+    int n = snprintf(tmp, sizeof(tmp), "%llu", (unsigned long long)x);
+    mnd_buf_put(b, tmp, n);
+}
+
 /* Formats a double exactly like Python's repr(): the shortest decimal string
  * that round-trips, fixed notation for |x| in [1e-4, 1e16), scientific
  * otherwise, always with a fraction or exponent so the value reads as a
@@ -666,6 +682,9 @@ static void mnd_format_into(MndBuf *b, MndValue v, int nested) {
         break;
     case MND_INT:
         mnd_buf_i64(b, v.u.i);
+        break;
+    case MND_U64:
+        mnd_buf_u64(b, (uint64_t)v.u.i);
         break;
     case MND_FLOAT:
         mnd_buf_f64(b, v.u.f);
@@ -783,6 +802,7 @@ static uint64_t mnd_hash(MndValue v) {
     case MND_NIL: return 0;
     case MND_BOOL: return mnd_hash_mix((uint64_t)v.u.b);
     case MND_INT: return mnd_hash_mix((uint64_t)v.u.i);
+    case MND_U64: return mnd_hash_mix((uint64_t)v.u.i);
     case MND_FLOAT: return 0;   /* float keys are rejected before hashing */
     case MND_STR: {
         uint64_t h = 1469598103934665603ULL;
@@ -847,7 +867,7 @@ static void mnd_dict_rebuild(MndDict *d) {
 }
 
 static void mnd_dict_set(MndDict *d, MndValue key, MndValue val) {
-    if (key.tag != MND_INT && key.tag != MND_STR && key.tag != MND_BOOL) {
+    if (key.tag != MND_INT && key.tag != MND_U64 && key.tag != MND_STR && key.tag != MND_BOOL) {
         char msg[160];
         snprintf(msg, sizeof(msg), "dict key must be `str` or `int`, found `%s`",
                  mnd_type_name(key));
@@ -880,7 +900,7 @@ static void mnd_dict_set(MndDict *d, MndValue key, MndValue val) {
 }
 
 static MndValue mnd_dict_get(MndDict *d, MndValue key) {
-    if (key.tag != MND_INT && key.tag != MND_STR && key.tag != MND_BOOL) {
+    if (key.tag != MND_INT && key.tag != MND_U64 && key.tag != MND_STR && key.tag != MND_BOOL) {
         char msg[160];
         snprintf(msg, sizeof(msg), "dict key must be `str` or `int`, found `%s`",
                  mnd_type_name(key));
@@ -899,7 +919,7 @@ static MndValue mnd_dict_get(MndDict *d, MndValue key) {
 }
 
 static int mnd_dict_has(MndDict *d, MndValue key) {
-    if (key.tag != MND_INT && key.tag != MND_STR && key.tag != MND_BOOL) {
+    if (key.tag != MND_INT && key.tag != MND_U64 && key.tag != MND_STR && key.tag != MND_BOOL) {
         char msg[160];
         snprintf(msg, sizeof(msg), "dict key must be `str` or `int`, found `%s`",
                  mnd_type_name(key));
@@ -909,7 +929,7 @@ static int mnd_dict_has(MndDict *d, MndValue key) {
 }
 
 static int mnd_dict_remove(MndDict *d, MndValue key) {
-    if (key.tag != MND_INT && key.tag != MND_STR && key.tag != MND_BOOL) {
+    if (key.tag != MND_INT && key.tag != MND_U64 && key.tag != MND_STR && key.tag != MND_BOOL) {
         char msg[160];
         snprintf(msg, sizeof(msg), "dict key must be `str` or `int`, found `%s`",
                  mnd_type_name(key));
@@ -956,6 +976,7 @@ static int mnd_eq(MndValue a, MndValue b) {
     case MND_NIL: return 1;
     case MND_BOOL: return a.u.b == b.u.b;
     case MND_INT: return a.u.i == b.u.i;
+    case MND_U64: return a.u.i == b.u.i;
     case MND_FLOAT: return a.u.f == b.u.f;
     case MND_STR:
         if (a.u.s == b.u.s) return 1;
@@ -1032,6 +1053,8 @@ static MndValue mnd_add(MndValue l, MndValue r) {
     }
     if (l.tag == MND_PTR && r.tag == MND_INT) return mnd_ptr_off(l.u.pt, r.u.i);
     if (l.tag == MND_FLOAT && r.tag == MND_FLOAT) return mnd_f64_v(l.u.f + r.u.f);
+    if (l.tag == MND_U64 && r.tag == MND_U64)
+        return mnd_u64_v((uint64_t)l.u.i + (uint64_t)r.u.i);
     if (l.tag != MND_INT || r.tag != MND_INT) return mnd_arith_fail("+", l, r);
     return mnd_int_v((int64_t)((uint64_t)l.u.i + (uint64_t)r.u.i));
 }
@@ -1039,18 +1062,26 @@ static MndValue mnd_add(MndValue l, MndValue r) {
 static MndValue mnd_sub(MndValue l, MndValue r) {
     if (l.tag == MND_PTR && r.tag == MND_INT) return mnd_ptr_off(l.u.pt, (int64_t)(0 - (uint64_t)r.u.i));
     if (l.tag == MND_FLOAT && r.tag == MND_FLOAT) return mnd_f64_v(l.u.f - r.u.f);
+    if (l.tag == MND_U64 && r.tag == MND_U64)
+        return mnd_u64_v((uint64_t)l.u.i - (uint64_t)r.u.i);
     if (l.tag != MND_INT || r.tag != MND_INT) return mnd_arith_fail("-", l, r);
     return mnd_int_v((int64_t)((uint64_t)l.u.i - (uint64_t)r.u.i));
 }
 
 static MndValue mnd_mul(MndValue l, MndValue r) {
     if (l.tag == MND_FLOAT && r.tag == MND_FLOAT) return mnd_f64_v(l.u.f * r.u.f);
+    if (l.tag == MND_U64 && r.tag == MND_U64)
+        return mnd_u64_v((uint64_t)l.u.i * (uint64_t)r.u.i);
     if (l.tag != MND_INT || r.tag != MND_INT) return mnd_arith_fail("*", l, r);
     return mnd_int_v((int64_t)((uint64_t)l.u.i * (uint64_t)r.u.i));
 }
 
 static MndValue mnd_div(MndValue l, MndValue r) {
     if (l.tag == MND_FLOAT && r.tag == MND_FLOAT) return mnd_f64_v(l.u.f / r.u.f);
+    if (l.tag == MND_U64 && r.tag == MND_U64) {
+        if ((uint64_t)r.u.i == 0) mnd_panic("attempt to divide by zero");
+        return mnd_u64_v((uint64_t)l.u.i / (uint64_t)r.u.i);
+    }
     if (l.tag != MND_INT || r.tag != MND_INT) return mnd_arith_fail("/", l, r);
     if (r.u.i == 0) mnd_panic("attempt to divide by zero");
     if (r.u.i == -1) return mnd_int_v((int64_t)(0 - (uint64_t)l.u.i));
@@ -1059,6 +1090,10 @@ static MndValue mnd_div(MndValue l, MndValue r) {
 
 static MndValue mnd_rem(MndValue l, MndValue r) {
     if (l.tag == MND_FLOAT && r.tag == MND_FLOAT) return mnd_f64_v(fmod(l.u.f, r.u.f));
+    if (l.tag == MND_U64 && r.tag == MND_U64) {
+        if ((uint64_t)r.u.i == 0) mnd_panic("attempt to calculate the remainder with a divisor of zero");
+        return mnd_u64_v((uint64_t)l.u.i % (uint64_t)r.u.i);
+    }
     if (l.tag != MND_INT || r.tag != MND_INT) return mnd_arith_fail("%", l, r);
     if (r.u.i == 0) mnd_panic("attempt to calculate the remainder with a divisor of zero");
     if (r.u.i == -1) return mnd_int_v(0);
@@ -1067,6 +1102,7 @@ static MndValue mnd_rem(MndValue l, MndValue r) {
 
 static MndValue mnd_neg(MndValue v) {
     if (v.tag == MND_FLOAT) return mnd_f64_v(-v.u.f);
+    if (v.tag == MND_U64) return mnd_u64_v(0 - (uint64_t)v.u.i);
     if (v.tag != MND_INT) {
         char msg[192];
         snprintf(msg, sizeof(msg), "cannot apply unary `-` to type `%s`", mnd_type_name(v));
@@ -1094,6 +1130,8 @@ static int mnd_str_cmp(MndStr *a, MndStr *b) {
 
 static MndValue mnd_lt(MndValue l, MndValue r) {
     if (l.tag == MND_INT && r.tag == MND_INT) return mnd_bool_v(l.u.i < r.u.i);
+    if (l.tag == MND_U64 && r.tag == MND_U64)
+        return mnd_bool_v((uint64_t)l.u.i < (uint64_t)r.u.i);
     if (l.tag == MND_FLOAT && r.tag == MND_FLOAT) return mnd_bool_v(l.u.f < r.u.f);
     if (l.tag == MND_STR && r.tag == MND_STR) return mnd_bool_v(mnd_str_cmp(l.u.s, r.u.s));
     return mnd_cmp_fail(l, r);
@@ -1101,6 +1139,8 @@ static MndValue mnd_lt(MndValue l, MndValue r) {
 
 static MndValue mnd_le(MndValue l, MndValue r) {
     if (l.tag == MND_INT && r.tag == MND_INT) return mnd_bool_v(l.u.i <= r.u.i);
+    if (l.tag == MND_U64 && r.tag == MND_U64)
+        return mnd_bool_v((uint64_t)l.u.i <= (uint64_t)r.u.i);
     if (l.tag == MND_FLOAT && r.tag == MND_FLOAT) return mnd_bool_v(l.u.f <= r.u.f);
     if (l.tag == MND_STR && r.tag == MND_STR)
         return mnd_bool_v(!mnd_str_cmp(r.u.s, l.u.s));
@@ -1109,6 +1149,8 @@ static MndValue mnd_le(MndValue l, MndValue r) {
 
 static MndValue mnd_gt(MndValue l, MndValue r) {
     if (l.tag == MND_INT && r.tag == MND_INT) return mnd_bool_v(l.u.i > r.u.i);
+    if (l.tag == MND_U64 && r.tag == MND_U64)
+        return mnd_bool_v((uint64_t)l.u.i > (uint64_t)r.u.i);
     if (l.tag == MND_FLOAT && r.tag == MND_FLOAT) return mnd_bool_v(l.u.f > r.u.f);
     if (l.tag == MND_STR && r.tag == MND_STR) return mnd_bool_v(mnd_str_cmp(r.u.s, l.u.s));
     return mnd_cmp_fail(l, r);
@@ -1116,6 +1158,8 @@ static MndValue mnd_gt(MndValue l, MndValue r) {
 
 static MndValue mnd_ge(MndValue l, MndValue r) {
     if (l.tag == MND_INT && r.tag == MND_INT) return mnd_bool_v(l.u.i >= r.u.i);
+    if (l.tag == MND_U64 && r.tag == MND_U64)
+        return mnd_bool_v((uint64_t)l.u.i >= (uint64_t)r.u.i);
     if (l.tag == MND_FLOAT && r.tag == MND_FLOAT) return mnd_bool_v(l.u.f >= r.u.f);
     if (l.tag == MND_STR && r.tag == MND_STR)
         return mnd_bool_v(!mnd_str_cmp(l.u.s, r.u.s));
@@ -1295,7 +1339,7 @@ static MndValue mnd_str_char(MndStr *s, int64_t k) {
 
 static MndValue mnd_index_get(MndValue base, MndValue key) {
     if (base.tag == MND_DICT) {
-        if (key.tag != MND_INT && key.tag != MND_STR && key.tag != MND_BOOL) {
+        if (key.tag != MND_INT && key.tag != MND_U64 && key.tag != MND_STR && key.tag != MND_BOOL) {
             char msg[160];
             snprintf(msg, sizeof(msg), "dict key must be `str` or `int`, found `%s`",
                      mnd_type_name(key));
@@ -1334,7 +1378,7 @@ static MndValue mnd_index_get(MndValue base, MndValue key) {
 
 static void mnd_index_set(MndValue base, MndValue key, MndValue val) {
     if (base.tag == MND_DICT) {
-        if (key.tag != MND_INT && key.tag != MND_STR && key.tag != MND_BOOL) {
+        if (key.tag != MND_INT && key.tag != MND_U64 && key.tag != MND_STR && key.tag != MND_BOOL) {
             char msg[160];
             snprintf(msg, sizeof(msg), "dict key must be `str` or `int`, found `%s`",
                      mnd_type_name(key));
@@ -2420,6 +2464,28 @@ static MndValue mnd_bi_int(MndValue v) {
     }
     return mnd_int_v(neg ? (int64_t)(0 - acc) : (int64_t)acc);
 }
+
+/* explicit width conversions: any integer payload or a float that passes
+ * int() truncates and then wraps into the target range; u64 keeps bits */
+static int64_t mnd_cv_int_bits(MndValue v, const char *who) {
+    if (v.tag == MND_INT) return v.u.i;
+    if (v.tag == MND_U64) return (int64_t)(uint64_t)v.u.i;
+    if (v.tag == MND_FLOAT) return mnd_bi_int(v).u.i;
+    char msg[192];
+    snprintf(msg, sizeof(msg), "expected a number in %s(), found `%s`", who,
+             mnd_type_name(v));
+    mnd_panic(msg);
+    return 0;
+}
+
+static MndValue mnd_cv_i8(MndValue v) { return mnd_int_v((int64_t)(int8_t)mnd_cv_int_bits(v, "i8")); }
+static MndValue mnd_cv_i16(MndValue v) { return mnd_int_v((int64_t)(int16_t)mnd_cv_int_bits(v, "i16")); }
+static MndValue mnd_cv_i32(MndValue v) { return mnd_int_v((int64_t)(int32_t)mnd_cv_int_bits(v, "i32")); }
+static MndValue mnd_cv_i64(MndValue v) { return mnd_int_v(mnd_cv_int_bits(v, "i64")); }
+static MndValue mnd_cv_u8(MndValue v) { return mnd_int_v((int64_t)(uint8_t)(uint64_t)mnd_cv_int_bits(v, "u8")); }
+static MndValue mnd_cv_u16(MndValue v) { return mnd_int_v((int64_t)(uint16_t)(uint64_t)mnd_cv_int_bits(v, "u16")); }
+static MndValue mnd_cv_u32(MndValue v) { return mnd_int_v((int64_t)(uint32_t)(uint64_t)mnd_cv_int_bits(v, "u32")); }
+static MndValue mnd_cv_u64(MndValue v) { return mnd_u64_v((uint64_t)mnd_cv_int_bits(v, "u64")); }
 
 static MndValue mnd_bi_chr(MndValue v) {
     if (v.tag != MND_INT) {

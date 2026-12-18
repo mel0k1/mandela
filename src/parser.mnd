@@ -1,4 +1,18 @@
 from ast import Token, Node, Pair, mk_program, mk_import, mk_from, mk_struct, mk_def, mk_unsafe, mk_break, mk_continue, mk_let, mk_return, mk_assign, mk_expr, mk_branch, mk_block, mk_if, mk_while, mk_for, mk_num, mk_fnum, mk_strn, mk_bool, mk_nilnode, mk_var, mk_list, mk_dict, mk_slit, mk_call, mk_index, mk_field, mk_bin, mk_un, mk_pair, mk_kv, mk_pairv, mk_fnexpr, mk_enum, mk_evar_node, mk_match, mk_case, mk_pat_lit, mk_pat_variant, mk_pat_bind, mk_pat_wild, mk_node, mk_extern
+import lexer
+
+# the checker and the code generator parse the same files within one
+# compiler run; keying the parse by source text gives both subsystems the
+# very same AST objects, so the types the checker writes onto the nodes
+# are the ones the generator reads back
+let P_CACHE: dict[str, Node] = {}
+
+def parse_cached(text: str) -> Node:
+    if P_CACHE.has(text):
+        return P_CACHE[text]
+    let ast = parse(lexer.lex(text))
+    P_CACHE[text] = ast
+    return ast
 from err import die_parse
 
 let mut p_toks: list[Token] = []
@@ -278,7 +292,7 @@ def p_pattern() -> Node:
         p_next()
         let mut e = mk_nilnode(t.line, t.col)
         if t.kind == "int":
-            e = mk_num(p_intval(t.val), t.line, t.col)
+            e = p_num_node(t)
         elif t.kind == "fnum":
             e = mk_fnum(f64(t.val), t.line, t.col)
         else:
@@ -291,7 +305,7 @@ def p_pattern() -> Node:
             p_next()
             let mut e = mk_nilnode(nt.line, nt.col)
             if nt.kind == "int":
-                e = mk_num(p_intval(nt.val), nt.line, nt.col)
+                e = p_num_node(nt)
             else:
                 e = mk_fnum(f64(nt.val), nt.line, nt.col)
             return mk_pat_lit(mk_un("-", e, t.line, t.col), t.line, t.col)
@@ -716,16 +730,33 @@ def p_postfix() -> Node:
 def p_intval(s: str) -> int:
     let mut v = 0
     let mut i = 0
-    while i < len(s):
+    while i < len(s) and s[i] >= "0" and s[i] <= "9":
         v = v * 10 + ord(s[i]) - 48
         i = i + 1
     return v
+
+# split an int token into its digit run and its width suffix; the digits
+# ride along on the node so the checker can range-check the literal by
+# string length even where the parsed value wrapped at the 64-bit boundary
+def p_num_parts(s: str) -> Pair:
+    let n = len(s)
+    let mut i = 0
+    while i < n and s[i] >= "0" and s[i] <= "9":
+        i = i + 1
+    return mk_pair(substr(s, 0, i), substr(s, i, n - i), false, 0, 0)
+
+def p_num_node(t: Token) -> Node:
+    let pp = p_num_parts(t.val)
+    let mut e = mk_num(p_intval(t.val), t.line, t.col)
+    e.s1 = pp.a
+    e.s2 = pp.b
+    return e
 
 def p_atom() -> Node:
     let t = p_peek()
     if t.kind == "int":
         p_next()
-        return mk_num(p_intval(t.val), t.line, t.col)
+        return p_num_node(t)
     if t.kind == "fnum":
         p_next()
         return mk_fnum(f64(t.val), t.line, t.col)

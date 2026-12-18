@@ -54,7 +54,9 @@ import  from  as
 | Type | Description |
 | --- | --- |
 | `int` | Signed 64-bit integer. Division `/` and remainder `%` truncate toward zero. Overflow wraps in two's complement. |
+| `i8` `i16` `i32` `i64` | Fixed-width signed integers with the same truncating division and two's-complement wrap-around at their width. |
 | `f64` | IEEE 754 double-precision float; see §12. |
+| `u8` `u16` `u32` `u64` | Fixed-width unsigned integers; arithmetic wraps modulo 2^width, `u64` keeps the full unsigned range. |
 | `str` | Immutable string. Indexing yields a one-character string. In native builds strings are byte sequences, so string offsets and lengths are reliable for ASCII input in v0.5. |
 | `bool` | `true` or `false`. Conditions must be `bool`; there is no truthiness coercion. |
 | `nil` | The unit-ish value `nil`, returned by functions without `->`; the empty value of `ptr[T]` (§9) and struct types (§5). |
@@ -608,6 +610,21 @@ part (`2.0`, `0.5`) and may carry an exponent (`1.5e-3`, `6.02e23`); unary
 `±inf` instead of an error.
 
 ### 11.2 Mixing with int
+
+The fixed-width integers `i8`/`i16`/`i32`/`i64` and `u8`/`u16`/`u32`/`u64`
+are distinct types, each wrapping at its own width after every arithmetic
+operation, unary minus and `abs()`. A literal carries an optional width
+suffix (`42i8`, `65535u16`, `18446744073709551615u64`); a bare literal in a
+slot of fixed width adopts that width when the value fits, otherwise the
+program is rejected at compile time. Values of different widths never mix:
+`x + y` needs both operands of one width, and crossing widths is done only
+through the explicit conversions `i8(x)`, `i16(x)`, `i32(x)`, `i64(x)`,
+`u8(x)`, `u16(x)`, `u32(x)`, `u64(x)`, which truncate floats through the
+`int()` rules and wrap the integer payload into the target range. `u64`
+keeps the full unsigned range, so `u64(9223372036854775807) + 1u64` is
+`9223372036854775808`; unary minus is rejected on unsigned widths. A width
+suffix does not extend across a unary minus: `-128i8` is out of range for
+the literal `128i8` itself, while the bare form `-128` fits an `i8` slot.
 
 `int` and `f64` are distinct types; every combination must be explicit:
 

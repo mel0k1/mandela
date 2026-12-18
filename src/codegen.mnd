@@ -1,5 +1,4 @@
 import err
-import lexer
 import parser
 import cruntime
 from ast import Node, Pair
@@ -324,8 +323,7 @@ def cg_load(dotted: str, path: str, line: int, col: int) -> int:
         cg_fail("cannot read module file `" + path + "`", line, col)
     let text = read_file(path)
     err.err_set_source(path, split(text, "\n"))
-    let toks = lexer.lex(text)
-    let prog = parser.parse(toks)
+    let prog = parser.parse_cached(text)
     let idx = cg_register_unit(dotted, path)
     u_by_path[key] = idx
     if len(u_loading) > 0:
@@ -990,12 +988,37 @@ let cg_builtins: dict[str, str] = {
     "map": "mnd_bi_map", "filter": "mnd_bi_filter", "sort": "mnd_bi_sort",
     "abs": "mnd_bi_abs", "sqrt": "mnd_bi_sqrt", "floor": "mnd_bi_floor",
     "ceil": "mnd_bi_ceil", "round": "mnd_bi_round", "pow": "mnd_bi_pow",
+    "i8": "mnd_cv_i8", "i16": "mnd_cv_i16", "i32": "mnd_cv_i32",
+    "i64": "mnd_cv_i64", "u8": "mnd_cv_u8", "u16": "mnd_cv_u16",
+    "u32": "mnd_cv_u32", "u64": "mnd_cv_u64",
 }
+
+# every arithmetic result of a width below 64 bits is normalized back into
+# its range right after the op; u64 wraps bitwise on its own, int and i64
+# wrap inside the mnd_arith helpers
+def cg_wrap_ty(ty: str, e: str) -> str:
+    if ty == "i8":
+        return "mnd_w8v(" + e + ")"
+    if ty == "i16":
+        return "mnd_w16v(" + e + ")"
+    if ty == "i32":
+        return "mnd_w32v(" + e + ")"
+    if ty == "u8":
+        return "mnd_wu8v(" + e + ")"
+    if ty == "u16":
+        return "mnd_wu16v(" + e + ")"
+    if ty == "u32":
+        return "mnd_wu32v(" + e + ")"
+    return e
 
 def cg_expr(node: Node) -> str:
     let tag = node.tag
     if tag == "num":
         let n = node.i1
+        if node.ty == "u64":
+            if n == -9223372036854775808:
+                return "mnd_u64_v((uint64_t)((-9223372036854775807LL) - 1))"
+            return "mnd_u64_v((uint64_t)(" + str(n) + "LL))"
         if n == -9223372036854775808:
             return "mnd_int_v((-9223372036854775807LL) - 1)"
         return "mnd_int_v(" + str(n) + "LL)"
@@ -1095,7 +1118,7 @@ def cg_expr(node: Node) -> str:
         return cg_gen_bin(node)
     if tag == "un":
         if node.s1 == "-":
-            return "mnd_neg(" + cg_expr(node.x) + ")"
+            return cg_wrap_ty(node.ty, "mnd_neg(" + cg_expr(node.x) + ")")
         return "mnd_not(" + cg_expr(node.x) + ")"
     if tag == "call":
         return cg_gen_call(node)
@@ -1129,14 +1152,14 @@ def cg_gen_bin(node: Node) -> str:
     if op == ">=":
         return "({ " + pre + " mnd_ge(" + a + ", " + b + "); })"
     if op == "+":
-        return "({ " + pre + " mnd_add(" + a + ", " + b + "); })"
+        return "({ " + pre + " " + cg_wrap_ty(node.ty, "mnd_add(" + a + ", " + b + ")") + "; })"
     if op == "-":
-        return "({ " + pre + " mnd_sub(" + a + ", " + b + "); })"
+        return "({ " + pre + " " + cg_wrap_ty(node.ty, "mnd_sub(" + a + ", " + b + ")") + "; })"
     if op == "*":
-        return "({ " + pre + " mnd_mul(" + a + ", " + b + "); })"
+        return "({ " + pre + " " + cg_wrap_ty(node.ty, "mnd_mul(" + a + ", " + b + ")") + "; })"
     if op == "/":
-        return "({ " + pre + " mnd_div(" + a + ", " + b + "); })"
-    return "({ " + pre + " mnd_rem(" + a + ", " + b + "); })"
+        return "({ " + pre + " " + cg_wrap_ty(node.ty, "mnd_div(" + a + ", " + b + ")") + "; })"
+    return "({ " + pre + " " + cg_wrap_ty(node.ty, "mnd_rem(" + a + ", " + b + ")") + "; })"
 
 def cg_gen_call(node: Node) -> str:
     let fnode = node.x
@@ -1217,6 +1240,8 @@ def cg_gen_call(node: Node) -> str:
         let pre = cg_temps(es)
         let na = cg_temps_out
         return "({ " + pre + " mnd_bi_spawn(" + str(len(es)) + ", (const MndValue[]){" + cg_join(na, ", ") + "}); })"
+    if name == "abs":
+        return cg_wrap_ty(node.ty, cg_calln("mnd_bi_abs", es))
     if cg_builtins.has(name):
         return cg_calln(cg_builtins[name], es)
     if cg_ext_find(name) != "":
