@@ -324,7 +324,7 @@ directory of the importing file, then the directory of the entry program.
 The first base directory under which the leaf resolves wins; all components
 resolve under that same base.
 
-Names. `import a.b` binds the top package `a`, matching Python; the submodule
+Names. `import a.b` binds the top package `a`; the submodule
 is reached as `a.b`. An alias (`as`) binds the imported module itself.
 `from a.b import name` binds `name` directly; functions keep their signatures,
 `let` values are imported read-only, and structs are imported by name — a
@@ -601,7 +601,7 @@ part (`2.0`, `0.5`) and may carry an exponent (`1.5e-3`, `6.02e23`); unary
 1.0 / 0.0      # inf
 -1.0 / 0.0     # -inf
 0.0 / 0.0      # nan
-1.0 % 0.0      # nan; otherwise % is C fmod: 7.5 % 2.0 == 1.5
+1.0 % 0.0      # nan; otherwise % follows the native fmod: 7.5 % 2.0 == 1.5
 ```
 
 `nan` compares false with everything, including itself. Overflow produces
@@ -672,7 +672,7 @@ Fixed notation holds for magnitudes below `1e16`, scientific notation from
 | `sqrt(x)` | f64 -> f64 | `sqrt` of a negative is `nan`. |
 | `floor(x)` / `ceil(x)` | f64 -> f64 | |
 | `round(x)` | f64 -> f64 | Half away from zero. |
-| `pow(a, b)` | f64, f64 -> f64 | C `pow`. |
+| `pow(a, b)` | f64, f64 -> f64 | Native `pow`. |
 | `range(...)` | int -> iterable | Only in `for`. |
 | `alloc(n, fill)` | int, T -> ptr[T] | See §9. |
 | `arena_new()` | -> Arena | See §9. |
@@ -812,29 +812,30 @@ error: expected `(`, found identifier `x`
    `parser.mnd`, `checker.mnd`, wired together by `main.mnd` over the module
    system) validates the program. Import graphs are resolved by the checker;
    every imported module is checked once.
-2. **Lower** — the AST is lowered to a single self-contained C source file.
+2. **Lower** — the AST is lowered to a single self-contained intermediate
+   source file.
    Since v1.3 the default lowerer is the compiler's own code generator
    (`src/codegen.mnd`, running inside the self-built `mandela-bin`); its
-   output must stay byte-identical to the reference python lowerer
+   output must stay byte-identical to the reference lowerer
    (`bootstrap/codegen.py`), which remains the stage-1 bootstrap builder and
    the fallback engine under `MANDALA_BOOTSTRAP=1`. The runtime is a small
-   set of C structs: a tagged `MndValue`, `MndStr`, `MndList`, `MndStruct`
+   set of structs: a tagged `MndValue`, `MndStr`, `MndList`, `MndStruct`
    and an open-addressed insertion-ordered `MndDict`. User structs become
    definition tables (field names + method table); methods become plain
    functions dispatched by name. The runtime template travels with the
    compiler in `src/cruntime.mnd` (regenerate with `scripts/gen_cruntime.py`
    after changing it).
-3. **Assemble** — the system C toolchain (`cc`, honoured via `$CC`) compiles
+3. **Assemble** — the system toolchain (`cc`, honoured via `$CC`) compiles
    the intermediate representation to native machine code with `-O2`.
 
 `--emit c` writes the intermediate representation as `.c` source, `--emit asm`
 writes the assembly listing, `--emit bin` (default) writes the executable.
 `mandela run` (v1.3) checks the program, lowers and assembles it through the
-self-hosted pipeline, and executes the resulting binary — no Python is
-involved. `MANDALA_BOOTSTRAP=1 run` restores the old behaviour: the bootstrap
+self-hosted pipeline, and executes the resulting binary — no external
+interpreter is involved. `MANDALA_BOOTSTRAP=1 run` restores the old behaviour: the bootstrap
 interpreter executes the program directly. The test suite keeps the two
 engines honest: every positive test runs on both, and the compiler's own
-rebuild must reproduce its C byte for byte.
+rebuild must reproduce its code byte for byte.
 
 Since v1.4, `run` and `build` consult a build cache before touching the
 pipeline. The key is a sha256 over: the entry path, the content hash of every
@@ -842,7 +843,7 @@ module the loader loads for the entry (`mandela deps <file>` prints the list
 in loader order), the compiler binary hash and version, and the system
 toolchain identity (`cc` path, size, mtime). A hit executes the cached
 binary (`run`) or installs it into the output path (`build`); `--emit c` and
-`--emit asm` are served from the cached C source. The cache lives under
+`--emit asm` are served from the cached source. The cache lives under
 `$MANDELA_CACHE` (default `~/.cache/mandela/obj/<key>/{prog.c,prog,meta}`),
 keeps at most `MANDELA_CACHE_MAX` entries (default 400) and is disabled by
 `MANDELA_CACHE=off` or `MANDALA_BOOTSTRAP=1`. Every input — including the
@@ -894,7 +895,7 @@ hash, the cc identity, the entry path and content hash, the stored obj key
 and one "mod path content_sha" line per dependency in load order. A run or
 build re-hashes the files first; when everything matches it reuses the
 stored obj key and skips the compiler entirely, executing the cached
-binary or copying the cached C (the debug hit line ends with
+binary or copying the cached source (the debug hit line ends with
 "(manifest)"). Any change falls back to the regular key computation, a
 successful build rewrites the manifest through cache_store, and a valid
 manifest with a missing obj entry rebuilds using the manifest's dep list
@@ -917,8 +918,8 @@ byte-offset hint. Strings are immutable, so `mnd_str_clen` computes the
 length once and `mnd_str_coff` resumes from the last resolved
 char-to-byte boundary; the hint is only advanced, never rolled back, so
 the out-of-range panic path in `mnd_str_char` still reports the true
-length. Both engines emit the same runtime text, so the generated C
-stays identical between them while string-heavy pipelines (the lexer on
+length. Both engines emit the same runtime text, so the generated code stays
+identical between them while string-heavy pipelines (the lexer on
 long literals, `len()` loops in the checker and the codegen) drop from
 quadratic to linear scanning. The self-build profile before the change
 was 98.5% time in `mnd_str_clen` and `mnd_str_coff`.
@@ -1066,8 +1067,8 @@ from 0.143s to 0.135s; the values themselves are unchanged.
 
 ## 18. FFI: `extern` declarations
 
-An `extern` declaration names a C function that the generated program
-calls directly. The declaration has no body and a required return type:
+An `extern` declaration names a native library function that the
+generated program calls directly. The declaration has no body and a required return type:
 
 ```text
 extern def strlen(s: str) -> int
@@ -1077,16 +1078,16 @@ extern def fmod(a: f64, b: f64) -> f64
 ```
 
 FFI types are `int`, `f64`, `bool`, `str` and `bytes` for parameters,
-plus `nil` and `ptr[T]` for the return type (`nil` is a C `void`; a
-`ptr[T]` return is a C address). Lists, dicts, structs, enums and
+plus `nil` and `ptr[T]` for the return type (`nil` is a void return; a
+`ptr[T]` return is a raw address). Lists, dicts, structs, enums and
 function values cannot cross the boundary (E0620).
 
-`ptr[T]` crosses as an opaque C address since v1.29. Only
+`ptr[T]` crosses as an opaque native address since v1.29. Only
 address-backed pointers travel: a `ptr[T]` returned by an extern
 function wraps the raw address (NULL maps to `nil`, and `is_null`
 reports it), and passing it to another extern passes the address back.
 A `ptr` view produced by `alloc` or `arena_alloc` points at Mandela
-values, not C memory, and panics when it reaches an extern parameter
+values, not native memory, and panics when it reaches an extern parameter
 (`only opaque pointers cross the FFI boundary`); `nil` passes as NULL.
 Opaque pointers support identity comparison, `is_null` and pointer
 arithmetic (`p + i` moves the address); indexing one is out of bounds
@@ -1097,28 +1098,27 @@ must not start with `mnd_` (E0621), collide with an existing definition
 (E0428) or carry a body (E0619); an extern function is not a value and
 can only be called (E0622).
 
-The generator emits one C prototype per declared name as an asm-labeled
-alias, `extern long long mnd_ext_strlen(char *) __asm__("strlen");`, so
-the declared signature is the contract and never conflicts with the
-system headers. At the call site the arguments convert by type: a `str`
-passes its NUL-terminated UTF-8 buffer (every Mandela string is stored
-NUL-terminated), `int` and `bool` pass their raw words, `f64` its
-double, `bytes` a writable `char *` whose content is copied back after
-the call, and a `ptr[T]` its stored address. A returned `char *` is
-copied into a Mandela string, with NULL
-mapping to `nil`; a returned `int` maps to `int`, and a nonzero `int`
-result of a `bool` declaration maps to `true`; a returned `void *`
-wraps as an opaque `ptr[T]` with NULL mapping to `nil`. The declared
-parameter
-and return types must be ABI-compatible with the real C signature;
-`int` covers 64-bit and pointer-sized results.
+The generator emits one prototype per declared name as an alias with an
+`__asm__` label (`__asm__("strlen")`), so the declared signature is the
+contract and never conflicts with the system headers. At the call site
+the arguments convert by type: a `str` passes its NUL-terminated UTF-8
+buffer (every Mandela string is stored NUL-terminated), `int` and `bool`
+pass their raw words, `f64` its double, `bytes` a writable raw byte
+pointer whose content is copied back after the call, and a `ptr[T]` its
+stored address. A returned raw pointer is copied into a Mandela string,
+with NULL mapping to `nil`; a returned `int` maps to `int`, and a
+nonzero `int` result of a `bool` declaration maps to `true`; a returned
+raw address wraps as an opaque `ptr[T]` with NULL mapping to `nil`. The
+declared parameter and return types must be ABI-compatible with the
+real signature in the library; `int` covers 64-bit and pointer-sized
+results.
 
 External functions live in libraries chosen at link time: `mandela
 build x.mnd -o app -lm` and `mandela run x.mnd -lm` accept repeatable
-`-l name` and `-L dir` flags that are appended to the C compiler
+`-l name` and `-L dir` flags that are appended to the system compiler
 command and take part in the build cache key, so changing the flags
 rebuilds. The direct machine-code backend does not support extern
-functions yet; programs using them build through the C toolchain.
+functions yet; programs using them build through the system toolchain.
 
 ## 19. Concurrency: `spawn`, `join`, `Mutex` and `Atomic`
 
@@ -1169,7 +1169,7 @@ returns the current UNIX epoch time and `mono_millis()` a
 never-going-back counter for measuring durations. The environment is
 read and written with `env_get(name)` (an empty string for a variable
 that is not set) and `env_set(name, value)`; the names deliberately
-differ from the libc symbols, so a program may still declare
+differ from the standard system symbols, so a program may still declare
 `extern def getenv` and cross the FFI boundary itself.
 
 Processes run as argument lists with no shell in the middle:
@@ -1192,10 +1192,11 @@ buffer of `n` bytes with one value, `bytes_len`, `bytes_get` and
 `str_to_bytes` / `bytes_to_str` convert UTF-8 text. Bytes compare and
 hash by content, print as `bytes[65, 65, 66]`, and are deep-copied
 across a spawn boundary. An extern parameter of type `bytes` crosses
-the FFI boundary as a writable `char *` pointing at the raw data: the
-C side may fill it, the content lands back in the caller's buffer, and
-the results are read with `bytes_get`. A `bytes` return type is
-rejected (E0620), because a `char *` carries no length.
+the FFI boundary as a writable raw byte pointer pointing at the raw
+data: the native side may fill it, the content lands back in the
+caller's buffer, and the results are read with `bytes_get`. A `bytes`
+return type is rejected (E0620), because a raw pointer carries no
+length.
 
 ## 21. Tooling: fmt, test, lsp
 
@@ -1230,7 +1231,8 @@ the check runs in a child process (`check <file> --json-errors`, the
 error count first, then one tab-separated record per error), so the
 server survives whatever the document contains.
 
-In v0.8 the C backend compiles the whole import graph: each module is lowered
+In v0.8 the lowering backend compiles the whole import graph: each module is
+lowered
 once, its top-level names are placed under a module prefix (`err.die_parse`
 becomes `mnd_fn_err__die_parse`), and module top-level statements run in an
 init function in import order, the same order the interpreter uses. The
@@ -1265,8 +1267,8 @@ self-built native compiler:
   to ~0.2 s.
 - `bin/mandela` resolves the engine in order: `$MANDALA_BIN`, then
   `build/mandela-bin` (or `mandela-bin` next to the wrapper), then — since
-  v1.28 — a self-build through the C seed when no binary exists yet, and
-  only after that the Python reference. `MANDALA_BOOTSTRAP=1` forces the
+  v1.28 — a self-build through the native seed when no binary exists yet, and
+  only after that the reference interpreter. `MANDALA_BOOTSTRAP=1` forces the
   reference engine. Without a built binary every command transparently
   falls back, so a fresh clone works out of the box with cc alone.
 - `make install` runs `install.sh [PREFIX]` (default `~/.local`): the
@@ -1278,16 +1280,17 @@ self-built native compiler:
 - `make release` produces `dist/mandela-v<VERSION>.tar.gz`: the toolchain
   tree (`src/`, `bootstrap/`, `spec/`, `tests/`, `bin/`, `Makefile`,
   `install.sh`) plus the prebuilt native compiler for the host architecture.
-  The Python layer stays in the package as the reference engine and the
-  fallback (`MANDALA_BOOTSTRAP=1`); once `mandela-bin` exists nothing in
-  the front-end touches it.
+  The reference interpreter stays in the package as the second engine and
+  the fallback (`MANDALA_BOOTSTRAP=1`); once `mandela-bin` exists nothing
+  in the front-end touches it.
 
-## 22. Bootstrap: python-free self-hosting (v1.28)
+## 22. Bootstrap: self-hosting without an external interpreter (v1.28)
 
-Since v1.28 the first stage of the build needs nothing but a C compiler.
-`bootstrap/stage0.c` is a hand-written C interpreter for the subset of
-Mandela the compiler source itself uses, and it is the seed that breaks
-the last dependency of the toolchain on Python:
+Since v1.28 the first stage of the build needs nothing but a system
+compiler. `bootstrap/stage0.c` is a hand-written native interpreter for
+the subset of Mandela the compiler source itself uses, and it is the
+seed that breaks the last dependency of the toolchain on an external
+interpreter:
 
 ```bash
 cc -O2 -o build/stage0 bootstrap/stage0.c -lm
@@ -1299,19 +1302,20 @@ cc -O2 -o build/mandela-bin build/mandela-stage2.c -lm
 ```
 
 `make bootstrap` runs exactly these three stages and `make reference`
-adds the comparison leg: the Python reference interpreter
+adds the comparison leg: the reference interpreter
 (`bootstrap/mandela.py`) runs the same compiler source, and its emitted
-C must be byte-identical to stage 0's. Three engines now exist for the
-compiler source — the C seed, the Python reference and the self-built
-native compiler — and all three agree on the output byte for byte.
+code must be byte-identical to stage 0's. Three engines now exist for
+the compiler source — the native seed, the reference interpreter and
+the self-built compiler — and all three agree on the output byte for
+byte.
 
 stage0 covers the core language and the runtime the compiler source
 exercises: modules and packages with the same search order and circular
 import detection, structs with methods, enums and `match` with the
 same arm semantics, lambdas with the same free-variable capture
 analysis, insertion-ordered dicts that iterate exactly like the
-reference's Python dicts, UTF-32 strings indexed by code point, i64
-wrap-around arithmetic, Python-repr float formatting (the codegen emits
+reference's, UTF-32 strings indexed by code point, i64 wrap-around
+arithmetic, shortest round-trip float formatting (the codegen emits
 float literals through the `str()` builtin, so this has to be exact),
 and the full set of list/string/dict methods plus the file, process,
 environment and bytes built-ins. What it deliberately does not carry
@@ -1323,13 +1327,14 @@ Errors unwind the same way the reference reports them: checker
 diagnostics go through the compiler source itself; a stage0-level
 failure prints `panic: ...` (exit 101), `error: ...` with the
 `--> file:line:col` pointer (exit 1), or the `fatal`/`exit` message
-with its code, so a broken tree fails loudly before any C is emitted.
+with its code, so a broken tree fails loudly before any code is emitted.
 
 The wrapper closes the loop on a fresh checkout: with no
-`build/mandela-bin` and a C compiler present, `bin/mandela` self-builds
-one through the seed (compile stage0, emit the compiler's C, cc it)
-before falling back to the Python reference. Python stays in the tree
-as the reference engine — the second engine of every positive test, the
+`build/mandela-bin` and a system compiler present, `bin/mandela`
+self-builds one through the seed (compile stage0, emit the compiler's
+code, cc it) before falling back to the reference interpreter. The
+reference stays in the tree — the second engine of every positive
+test, the
 `run` interpreter under `MANDALA_BOOTSTRAP=1`, and the agreement check
 in `make reference` — but no build or install step requires it:
 `install.sh` self-builds through the seed with cc alone.
