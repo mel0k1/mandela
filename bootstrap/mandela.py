@@ -117,6 +117,14 @@ def wl(items, w=None):
     return out
 
 
+class WA(list):
+    """fixed-length array value: a list subclass retyped in place at a
+    typed boundary; the declared element type and length ride on the
+    object so push and pop can refuse it without copying slots"""
+    n = 0
+    w = None
+
+
 class MndDict:
     __slots__ = ("d", "kw", "vw")
 
@@ -531,7 +539,7 @@ KEYWORDS = {
 }
 
 OPS2 = ("->", "==", "!=", "<=", ">=")
-OPS1 = set("+-*/%=<>()[],:.{}?")
+OPS1 = set("+-*/%=<>()[],:.{}?;")
 
 
 def strip_indent(raw):
@@ -926,6 +934,13 @@ class Parser:
         return ["extern", name[1], params, ret, body, name[2], name[3]]
 
     def parse_type(self):
+        if self.at("op", "["):
+            self.next()
+            inner = self.parse_type()
+            self.expect("op", ";", "`;` after the array element type")
+            ntok = self.expect("int", None, "an array length")
+            self.expect("op", "]", "`]`")
+            return "[%s;%s]" % (inner, ntok[1])
         if self.at("kw", "nil"):
             self.next()
             return "nil"
@@ -1499,6 +1514,8 @@ def type_name(v):
         return "f64"
     if isinstance(v, str):
         return "str"
+    if isinstance(v, WA):
+        return "array"
     if isinstance(v, list):
         return "list"
     if isinstance(v, MndDict):
@@ -1624,6 +1641,24 @@ def _ty_comma(s):
     return -1
 
 
+def _arr_split(ty):
+    """split `[T;N]` into (T, N) on the top-level `;`, or None"""
+    if not (ty.startswith("[") and ty.endswith("]")):
+        return None
+    depth = 0
+    semi = -1
+    for i, c in enumerate(ty):
+        if c == "[":
+            depth += 1
+        elif c == "]":
+            depth -= 1
+        elif c == ";" and depth == 1:
+            semi = i
+    if semi <= 0:
+        return None
+    return ty[1:semi], ty[semi + 1:-1]
+
+
 def sd_field_ty(sd, name):
     for f in sd.fields:
         if f[0] == name:
@@ -1634,12 +1669,38 @@ def sd_field_ty(sd, name):
 def coerce(ty, v):
     """narrow a value at a typed boundary: fixed-width scalars wrap into
     range and carry their width; containers take their declared element
-    types in place, so aliasing is never broken"""
+    types in place, so aliasing is never broken; a list literal sitting
+    in an array slot is retyped into a WA on the same object"""
     if ty == "" or ty is None or v is None:
         return v
     if ty in FI_BITS:
         if is_int(v):
             return fi_wrap(v, ty)
+        return v
+    parts = _arr_split(ty)
+    if parts is not None:
+        if isinstance(v, WA):
+            v.n = int(parts[1])
+            v.w = parts[0]
+        elif isinstance(v, WL):
+            # a list literal filling an array slot: flip the class on the
+            # same object so every alias sees the array
+            v.__class__ = WA
+            v.n = int(parts[1])
+            v.w = parts[0]
+        elif isinstance(v, list):
+            # a fresh plain list (split results and friends): wrap it;
+            # nothing else aliases a fresh list
+            nv = WA(v)
+            nv.n = int(parts[1])
+            nv.w = parts[0]
+            return nv
+        if isinstance(v, WA):
+            et = parts[0]
+            ep = _arr_split(et)
+            if ep is not None:
+                for x in v:
+                    coerce(et, x)
         return v
     if isinstance(v, WL) and ty.startswith("list[") and ty.endswith("]"):
         if v.w is None:
@@ -1978,6 +2039,8 @@ def bi_push(args, ip):
     if len(args) != 2:
         raise Panic("push() takes exactly 2 arguments but %d were given" % len(args))
     require_list(args[0])
+    if isinstance(args[0], WA):
+        raise Panic("expected a `list`, found `%s`" % type_name(args[0]))
     args[0].append(coerce(getattr(args[0], "w", None), args[1]))
     return args[0]
 
@@ -1985,6 +2048,8 @@ def bi_push(args, ip):
 def bi_pop(args, ip):
     l = one_arg(args, "pop()")
     require_list(l)
+    if isinstance(l, WA):
+        raise Panic("expected a `list`, found `%s`" % type_name(l))
     if len(l) == 0:
         raise Panic("pop from an empty list")
     return l.pop()
@@ -2005,7 +2070,7 @@ def bi_map(args, ip):
     if len(args) != 2:
         raise Panic("map() takes exactly 2 arguments but %d were given" % len(args))
     lst, f = args
-    if not isinstance(lst, list):
+    if not isinstance(lst, list) or isinstance(lst, WA):
         raise Panic("map() expects a `list` as its first argument, found `%s`"
                     % type_name(lst))
     if not (isinstance(f, tuple) and len(f) == 4):
@@ -2021,7 +2086,7 @@ def bi_filter(args, ip):
     if len(args) != 2:
         raise Panic("filter() takes exactly 2 arguments but %d were given" % len(args))
     lst, f = args
-    if not isinstance(lst, list):
+    if not isinstance(lst, list) or isinstance(lst, WA):
         raise Panic("filter() expects a `list` as its first argument, found `%s`"
                     % type_name(lst))
     if not (isinstance(f, tuple) and len(f) == 4):
@@ -2040,7 +2105,7 @@ def bi_filter(args, ip):
 
 def bi_sort(args, ip):
     v = one_arg(args, "sort()")
-    if not isinstance(v, list):
+    if not isinstance(v, list) or isinstance(v, WA):
         raise Panic("sort() expects a `list`, found `%s`" % type_name(v))
     for x in v:
         if isinstance(x, list) or isinstance(x, MndDict):

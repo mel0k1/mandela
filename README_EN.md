@@ -9,8 +9,8 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.30%20fixed%20width-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-356%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v1.31%20arrays-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-372%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -281,7 +281,7 @@ binary, the wrapper builds one through the seed on first use.
 ./bin/mandela ast file.mnd              # AST dump as s-expressions (debug)
 ```
 
-## v1.30 features
+## v1.31 features
 
 - Modules and packages: `import`, `import ... as`, `from ... import ...`;
   a module is a `.mnd` file, a package is a directory with or without
@@ -591,6 +591,7 @@ binary, the wrapper builds one through the seed on first use.
   wrap-around, shortest round-trip floats) plus the whole IO/system set;
   threads and FFI stay out of it — they live in the native toolchain
 - Fixed-width integers (v1.30): `i8`/`i16`/`i32`/`i64` and `u8`/`u16`/`u32`/`u64` with literal suffixes (`42i8`, `18446744073709551615u64`); arithmetic wraps modulo the width in every engine, bare literals fit their context, widths mix only through explicit `i8(x)`..`u64(x)` conversions
+- Fixed-length arrays (v1.31): the type `[T; N]`, a literal `[1, 2, 3]` in a typed slot must carry exactly N elements of one type, bare numeric literals adopt the element type; indexing reads and writes with bounds checks, `len` returns the length, `for` walks the elements, `==` compares item by item; arrays behave like reference values next to lists: assignment shares the slots, spawn/join pass an array by reference, nesting is free (`[[int; 2]; 3]`), arrays sit in struct fields (generic ones included), arguments, returns, list elements and dict values
 - Shared collections and ptr through FFI (v1.29): spawn/join pass
   lists, dicts and structs by reference — both threads see the same
   object, mutations are visible on both sides of the boundary, and
@@ -645,9 +646,9 @@ binary, the wrapper builds one through the seed on first use.
 | v1.28 | Native bootstrap: the stage0 seed lowers the compiler to the intermediate code itself, make bootstrap without an external interpreter, make reference cross-checks the seed, the wrapper self-builds on a fresh clone |
 | v1.29 | Limitation cleanup: lists, dicts and structs are shared across threads (spawn/join by reference), ptr[T] crosses the FFI as an opaque native address |
 | v1.30 | Fixed-width integers: `i8`/`i16`/`i32`/`i64`, `u8`/`u16`/`u32`/`u64`; literal suffixes, wrap-around overflow per width, explicit conversions only |
-| v1.31 | Arrays and slices: fixed-length `[T; N]`, length-carrying slices, `f32`, stack buffers, unchecked indexing inside `unsafe` |
-| v1.32 | References and borrowing: `&T`/`&mut T` with borrow checking in the checker, passing large structs without copying |
-| v1.33 | Ownership and release: owned values on top of `ptr[T]`, `defer` and drop blocks, custom allocators on top of arenas |
+| v1.31 | Arrays: fixed-length `[T; N]`, literals in typed slots, bounds-checked indexing, `len`, `for` over the elements, nesting and the list-style shared semantics |
+| v1.32 | References and borrowing: `&T`/`&mut T` with borrow checking in the checker, length-carrying slices over arrays, `f32`, passing large structs without copying |
+| v1.33 | Ownership and release: owned values on top of `ptr[T]`, stack buffers, unchecked indexing inside `unsafe`, `defer` and drop blocks, custom allocators on top of arenas |
 | v1.34 | Memory layout: struct layout attributes, union types, field alignment and packing for direct work with native data formats |
 | v1.35 | Const evaluation: const functions, constant folding in the checker, const generic parameters |
 | v1.36 | Macros and attributes: hygienic AST macros, declaration attributes, boilerplate removal without runtime cost |
@@ -702,6 +703,10 @@ install step needs it.
 The widths shipped in v1.30: eight integer types with suffixes and
 wrap-around arithmetic, f32 follows with the arrays.
 
+Arrays shipped in v1.31: the type `[T; N]` with exact-length literals
+and a bounds check on every access. Slices, f32 and the unchecked
+accesses follow with references and ownership.
+
 The v1.29 limitation cleanup shipped: lists, dicts and structs cross
 the spawn boundary by reference — both threads see the same object,
 mutations are visible on both sides, and shared collections are guarded
@@ -740,7 +745,7 @@ compatibility guarantees.
 ## Development
 
 ```bash
-make test        # 356 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel code emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, string and literal interning, find_from method, equality fast path, lexer dispatch, byte-level ASCII fast path, char count at creation, balanced escape decoding, FFI and extern declarations, FFI pointers ptr[T], threads over OS threads with shared collections, system library and bytes, fixed-width integers, formatter, test runner and a minimal LSP, toolchain version, native-build parity, compiler self-build with fixed point and the native bootstrap (seed byte parity, reference agreement, wrapper self-build)
+make test        # 372 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel code emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, string and literal interning, find_from method, equality fast path, lexer dispatch, byte-level ASCII fast path, char count at creation, balanced escape decoding, FFI and extern declarations, FFI pointers ptr[T], threads over OS threads with shared collections, system library and bytes, fixed-width integers, arrays, formatter, test runner and a minimal LSP, toolchain version, native-build parity, compiler self-build with fixed point and the native bootstrap (seed byte parity, reference agreement, wrapper self-build)
 make reference   # the reference interpreter must emit the same code as the seed
 ```
 

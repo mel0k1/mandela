@@ -1,0 +1,62 @@
+let a: [int; 3] = [1, 2, 3]
+print(a)
+print(len(a))
+print(a[0])
+print(a[2])
+let mut b: [int; 3] = a
+b[1] = 20
+print(b)
+print(a[1])
+struct Cell:
+    hits: [int; 2]
+    name: str
+
+    def first(self) -> int:
+        return self.hits[0]
+
+def total(t: [int; 4]) -> int:
+    let mut s = 0
+    for v in t:
+        s = s + v
+    return s
+
+def pick(xs: [int; 3], i: int) -> int:
+    return xs[i]
+
+def make_names() -> [str; 2]:
+    return ["aa", "bb"]
+
+let c = Cell { hits: [3, 9], name: "cell" }
+print(c.hits[1])
+print(c.first())
+print(total([10, 20, 30, 40]))
+print(pick([7, 8, 9], 1))
+let w: [i8; 4] = [1, -2, 3, 4]
+print(w)
+print(w[1] + 10)
+let nested: [[int; 2]; 2] = [[1, 2], [3, 4]]
+print(nested)
+print(nested[1][0])
+nested[0][1] = 5
+print(nested[0][1])
+let names: [str; 2] = make_names()
+print(names[1])
+let same: [str; 2] = ["aa", "bb"]
+print(names == same)
+print(names != same)
+let mut acc: [int; 5] = [0, 0, 0, 0, 0]
+for i in range(0, 5):
+    acc[i] = i * i
+print(acc)
+let mut s2 = 0
+for x in acc:
+    s2 = s2 + x
+print(s2)
+let d: dict[str, [int; 2]] = {}
+d["k"] = [5, 6]
+print(d)
+print(d["k"][0])
+let l: list[[int; 2]] = []
+push(l, [1, 2])
+print(l)
+print(l[0][1])
