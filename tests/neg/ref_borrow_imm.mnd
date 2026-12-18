@@ -1,0 +1,11 @@
+struct P:
+    x: int
+
+def take(p: &mut P):
+    p.x = 1
+
+def main():
+    let p = P { x: 0 }
+    take(p)
+
+main()

@@ -1,0 +1,6 @@
+def main():
+    let k = 1.5f32
+    let d = {k: "x"}
+    print(d[k])
+
+main()

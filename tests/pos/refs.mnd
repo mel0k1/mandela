@@ -1,0 +1,54 @@
+struct Acc:
+    total: int
+    hits: int
+
+def bump(mut a: &mut Acc, by: int):
+    a.total = a.total + by
+    a.hits = a.hits + 1
+
+def peek(a: &Acc) -> int:
+    return a.total
+
+def big_total(a: &Acc, b: &Acc) -> int:
+    return a.total + b.total
+
+def fill(buf: &mut [int;4]):
+    let mut i = 0
+    while i < 4:
+        buf[i] = i * i
+        i = i + 1
+
+def extend(buf: &mut [int]) -> int:
+    let mut last = 0
+    for v in buf:
+        last = v
+    buf[0] = last
+    return buf[0]
+
+def main():
+    let mut a = Acc { total: 10, hits: 0 }
+    let mut b = Acc { total: 32, hits: 0 }
+    bump(a, 5)
+    bump(a, 2)
+    print(a.total)
+    print(a.hits)
+    print(peek(a))
+    print(big_total(a, b))
+    print(big_total(b, a))
+    print(big_total(a, a))
+    let mut arr: [int;4] = [0, 0, 0, 0]
+    fill(arr)
+    print(arr[0])
+    print(arr[3])
+    print(extend(arr))
+    print(arr[0])
+    let w = arr[1..3]
+    print(w[0])
+    let names: [str;2] = ["alpha", "beta"]
+    let mut picks = 0
+    for n in names:
+        if len(n) == 4:
+            picks = picks + 1
+    print(picks)
+
+main()

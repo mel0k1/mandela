@@ -9,8 +9,8 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.31%20arrays-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-372%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v1.32%20borrowing-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-405%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -281,7 +281,7 @@ binary, the wrapper builds one through the seed on first use.
 ./bin/mandela ast file.mnd              # AST dump as s-expressions (debug)
 ```
 
-## v1.31 features
+## v1.32 features
 
 - Modules and packages: `import`, `import ... as`, `from ... import ...`;
   a module is a `.mnd` file, a package is a directory with or without
@@ -592,6 +592,9 @@ binary, the wrapper builds one through the seed on first use.
   threads and FFI stay out of it — they live in the native toolchain
 - Fixed-width integers (v1.30): `i8`/`i16`/`i32`/`i64` and `u8`/`u16`/`u32`/`u64` with literal suffixes (`42i8`, `18446744073709551615u64`); arithmetic wraps modulo the width in every engine, bare literals fit their context, widths mix only through explicit `i8(x)`..`u64(x)` conversions
 - Fixed-length arrays (v1.31): the type `[T; N]`, a literal `[1, 2, 3]` in a typed slot must carry exactly N elements of one type, bare numeric literals adopt the element type; indexing reads and writes with bounds checks, `len` returns the length, `for` walks the elements, `==` compares item by item; arrays behave like reference values next to lists: assignment shares the slots, spawn/join pass an array by reference, nesting is free (`[[int; 2]; 3]`), arrays sit in struct fields (generic ones included), arguments, returns, list elements and dict values
+- Slices (v1.32): the type `[T]` - a length-carrying view over an array or another slice, built by range indexing `a[lo..hi]`; the bounds are checked when the view is made (`0 <= lo <= hi <= len`, panics report the length and the range), a slice shares the base slots: a write through the slice is visible in the array and the other way round; `len`, indexing with bounds checks, `for` over the elements, re-slicing, `==` item by item (different lengths are unequal); an array coerces to `[T]` implicitly where a slice is expected - in an argument, a return, an annotation; slices sit in struct fields and list elements, spawn passes them by reference; lists do not slice - they grow, the view would dangle
+- Single-precision f32 (v1.32): suffixed literals (`2.5f32`) and bare literals adopting the f32 slot; every operation computes on exact f32 operands and rounds once in float precision (IEEE 754), conversions `f32(x)` from int/f64, `f64(x)` widens exactly, `int(x)` truncates; comparisons and `==`, unary minus and `abs`; f32 sits in arrays, struct fields, lists and dict values; print gives the shortest representation of the widened value, identical on both engines
+- References and borrowing (v1.32): `&T` (read-only) and `&mut T` (read and write) parameters over structs, arrays, slices, lists and dicts; the borrow checker runs in the compiler: an argument is a place rooted in a variable, `&mut` needs a mutable variable, one call holds neither two mutable borrows of the same root nor a mutable one next to an immutable one (`E0499`/`E0596`); a write through `&T` and a mutating method on it are rejected (`E0595`); references do not nest, do not cross a spawn boundary (`E0625`) and stay out of every position but parameters (`E0624`); at runtime a reference is the same handle, passing copies nothing, as with values in general
 - Shared collections and ptr through FFI (v1.29): spawn/join pass
   lists, dicts and structs by reference — both threads see the same
   object, mutations are visible on both sides of the boundary, and
@@ -647,7 +650,7 @@ binary, the wrapper builds one through the seed on first use.
 | v1.29 | Limitation cleanup: lists, dicts and structs are shared across threads (spawn/join by reference), ptr[T] crosses the FFI as an opaque native address |
 | v1.30 | Fixed-width integers: `i8`/`i16`/`i32`/`i64`, `u8`/`u16`/`u32`/`u64`; literal suffixes, wrap-around overflow per width, explicit conversions only |
 | v1.31 | Arrays: fixed-length `[T; N]`, literals in typed slots, bounds-checked indexing, `len`, `for` over the elements, nesting and the list-style shared semantics |
-| v1.32 | References and borrowing: `&T`/`&mut T` with borrow checking in the checker, length-carrying slices over arrays, `f32`, passing large structs without copying |
+| v1.32 | References and slices: `&T`/`&mut T` parameters with borrow checking in the checker, `[T]` slices over arrays with bounds checked on creation, `f32` rounding once, arrays coercing to slices implicitly |
 | v1.33 | Ownership and release: owned values on top of `ptr[T]`, stack buffers, unchecked indexing inside `unsafe`, `defer` and drop blocks, custom allocators on top of arenas |
 | v1.34 | Memory layout: struct layout attributes, union types, field alignment and packing for direct work with native data formats |
 | v1.35 | Const evaluation: const functions, constant folding in the checker, const generic parameters |
@@ -703,9 +706,10 @@ install step needs it.
 The widths shipped in v1.30: eight integer types with suffixes and
 wrap-around arithmetic, f32 follows with the arrays.
 
-Arrays shipped in v1.31: the type `[T; N]` with exact-length literals
-and a bounds check on every access. Slices, f32 and the unchecked
-accesses follow with references and ownership.
+Slices, f32 and references shipped in v1.32: a view over arrays with
+bounds checked when the view is made, single precision rounding once
+per operation, and parameters under borrow control. Ownership with
+`defer` and stack buffers follow with the unchecked accesses.
 
 The v1.29 limitation cleanup shipped: lists, dicts and structs cross
 the spawn boundary by reference — both threads see the same object,
@@ -745,7 +749,7 @@ compatibility guarantees.
 ## Development
 
 ```bash
-make test        # 372 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel code emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, string and literal interning, find_from method, equality fast path, lexer dispatch, byte-level ASCII fast path, char count at creation, balanced escape decoding, FFI and extern declarations, FFI pointers ptr[T], threads over OS threads with shared collections, system library and bytes, fixed-width integers, arrays, formatter, test runner and a minimal LSP, toolchain version, native-build parity, compiler self-build with fixed point and the native bootstrap (seed byte parity, reference agreement, wrapper self-build)
+make test        # 405 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel code emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, string and literal interning, find_from method, equality fast path, lexer dispatch, byte-level ASCII fast path, char count at creation, balanced escape decoding, FFI and extern declarations, FFI pointers ptr[T], threads over OS threads with shared collections, system library and bytes, fixed-width integers, arrays, slices and references, f32, formatter, test runner and a minimal LSP, toolchain version, native-build parity, compiler self-build with fixed point and the native bootstrap (seed byte parity, reference agreement, wrapper self-build)
 make reference   # the reference interpreter must emit the same code as the seed
 ```
 

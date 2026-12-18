@@ -1,0 +1,19 @@
+struct P:
+    x: int
+
+def write(p: &mut P):
+    p.x = 1
+
+def read(p: &P) -> int:
+    return p.x
+
+def both(a: &P, b: &mut P) -> int:
+    b.x = a.x
+    return a.x
+
+def main():
+    let mut p = P { x: 0 }
+    write(p)
+    print(both(p, p))
+
+main()

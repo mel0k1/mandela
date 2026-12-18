@@ -1,0 +1,15 @@
+struct P:
+    x: int
+
+    def set(mut self, v: int):
+        self.x = v
+
+def touch(p: &P):
+    p.set(3)
+
+def main():
+    let mut p = P { x: 0 }
+    touch(p)
+    print(p.x)
+
+main()

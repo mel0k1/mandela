@@ -34,7 +34,7 @@ import  from  as
 ### 1.4 Operators and punctuation
 
 ```text
-+  -  *  /  %  =  ==  !=  <  <=  >  >=  ->  (  )  [  ]  {  }  ,  :  .
++  -  *  /  %  =  ==  !=  <  <=  >  >=  ->  (  )  [  ]  {  }  ,  :  .  ;  ..  &
 ```
 
 ### 1.5 Literals
@@ -44,8 +44,11 @@ import  from  as
   and native builds agree on this.
 - Floating point: `[0-9]+.[0-9]+` with an optional exponent
   `([eE][+-]?[0-9]+)?`, IEEE 754 binary64. `2.` and `.5` are not floats —
-  the dot requires digits on both sides. There are no suffixes and no
-  hexadecimal or underscore forms.
+  the dot requires digits on both sides. There are no hexadecimal or
+  underscore forms. A float literal may carry the width suffix `f32`
+  (`2.5f32`, `1.5e-10f32`); the suffix must end the token, so `2.5f32x`
+  reads as a float followed by an identifier. Without the suffix a float
+  literal is `f64`.
 - String: `"..."` with escapes `\n \t \r \0 \" \\`. Strings do not span lines.
 - Booleans: `true`, `false`. Unit: `nil`.
 
@@ -62,6 +65,9 @@ import  from  as
 | `nil` | The unit-ish value `nil`, returned by functions without `->`; the empty value of `ptr[T]` (§9) and struct types (§5). |
 | `list[T]` | Growable array of `T`. Empty literals require an annotation: `let a: list[int] = []`. |
 | `[T; N]` | Fixed-length array of `N` elements of `T`; see §2.1. |
+| `[T]` | Slice: a length-carrying view over an array or another slice; see §2.2. |
+| `&T` / `&mut T` | Borrowed reference to a struct, array, slice, list or dict, read-only or mutable; see §2.3. |
+| `f32` | IEEE 754 binary32 float; every operation rounds once at single precision; see §12. |
 | `dict[K, V]` | Insertion-ordered map from `K` keys to `V` values; see §7. |
 | `ptr[T]` | Raw pointer to `T` slots; see §9. `nil` is the null pointer. |
 | `Arena` | A memory region; pointers are allocated from it and released together; see §9. |
@@ -69,7 +75,10 @@ import  from  as
 
 There is no implicit conversion between any two types. In particular an
 integer never becomes a float on its own: `let x: f64 = 2` is `E0308` — write
-`2.0`, or convert explicitly with `f64(2)`.
+`2.0`, or convert explicitly with `f64(2)`. A bare numeric literal is the
+one chameleon: in a slot of fixed width or `f32` it adopts the slot's type
+when the value fits. The other exception is §2.2: an array coerces to its
+slice type where a slice is expected.
 
 ### 2.1 Fixed-length arrays
 
@@ -111,6 +120,84 @@ for v in a:                     # elements in order
   nested literal takes its type from an annotated binding.
 - `nil` never substitutes for an array, and arrays do not cross the
   FFI boundary.
+
+### 2.2 Slices
+
+A slice is a view with a length over an array or another slice. The type
+is `[T]` — bracket-led like an array, but without the length. A slice has
+no literal: the only way to make one is range indexing,
+
+```text
+let a: [int;6] = [10, 20, 30, 40, 50, 60]
+let s = a[1..4]        # a view of 20, 30, 40
+let t = s[1..2]        # a view of 30, watching the same slots
+```
+
+- Both bounds are `int`; the creation checks `0 <= lo <= hi <= len` and
+  panics otherwise: `slice start 2 is greater than end 1` or
+  `slice bounds: the len is 3 but the range is 1..5`.
+- The slice carries its own length: `len(s)` counts the window, indexing
+  checks against the window (`index out of bounds: the len is 2 but the
+  index is 2`), `for` walks the window's elements.
+- A slice borrows the base slots: writing `s[0] = 21` changes the array,
+  and a write to the array shows through every slice of it. Assignment
+  copies the view, not the slots.
+- `==` compares element by element; slices of different lengths are not
+  equal, the comparison is not an error.
+- An array coerces to `[T]` implicitly where a slice is expected: in an
+  argument (`def f(w: [f64])` called with `[f64;4]`), a return type and
+  an annotation. The view keeps the whole length. The reverse needs an
+  explicit step — a slice never becomes an array.
+- Lists do not slice: they grow, and a view over reallocating storage
+  would dangle. `push`, `pop`, `map`, `filter` and `sort` reject slices
+  like arrays.
+- Slices sit in struct fields, list elements and dict values, and
+  spawn/join pass them by reference like any collection.
+
+### 2.3 References and borrowing
+
+A function may take a borrowed reference instead of a value: `&T` reads
+without writing, `&mut T` reads and writes. `T` must be a type the
+runtime already passes as a shared handle — a struct, an array, a slice,
+a list or a dict — so borrowing allocates nothing and copies nothing:
+
+```text
+def bump(a: &mut Acc, by: int):
+    a.total = a.total + by
+
+def peek(a: &Acc) -> int:
+    return a.total
+
+def fill(buf: &mut [int;4]):
+    buf[0] = 1
+
+bump(a, 5)             # the argument names a place, no `&` at the call
+peek(a)
+fill(arr)
+```
+
+- The argument must name a place rooted in a variable: a bare name, a
+  field chain or an index chain (`a`, `a.b`, `a.b[i]`). A literal, a
+  call result or any other temporary is `E0597`.
+- A `&mut` argument needs a mutable root: borrowing an immutable
+  binding is `E0596`.
+- One call may hold two immutable borrows of the same root, but never
+  two mutable ones and never a mutable one next to an immutable one:
+  both are `E0499`. Roots compare by the variable name, so `f(a.b, a.c)`
+  counts as one root and is rejected even though the fields are
+  disjoint.
+- Inside the callee, a `&T` parameter is read-only: an assignment to its
+  fields or elements, and a call of a `mut self` method on it, is
+  `E0595`. Rebinding the parameter name itself stays a local change.
+- `&int` and other scalar borrows are rejected (`E0598`): scalars have
+  no handle to share. References do not nest (`&&T` is `E0598`).
+- References live only in parameter types. A `&T` in a `let` annotation,
+  a return type, a struct field, an element type or an `extern`
+  declaration is `E0624`, and a function with reference parameters
+  cannot cross a spawn boundary (`E0625`).
+- At runtime a reference is the same handle the callee would have
+  received anyway; the borrow rules are compile-time discipline, not a
+  runtime mechanism.
 
 ## 3. Declarations
 
@@ -637,6 +724,18 @@ Semantics:
 part (`2.0`, `0.5`) and may carry an exponent (`1.5e-3`, `6.02e23`); unary
 `-` applies to floats as to integers.
 
+`f32` is the binary32 single-precision float (v1.32). A literal takes the
+suffix `f32` (`2.5f32`); a bare float literal in an `f32` slot adopts the
+width, and the decimal digits round to `f32` once, straight from the text.
+Arithmetic between two `f32` values stays `f32`: both engines compute on
+the exact `f32` operands and round the exact result to single precision,
+so `0.1f32 + 0.2f32` is `0.30000001192092896` on every host. `f32` and
+`f64` never mix: a bare float literal next to an `f32` operand adopts
+`f32`, anything else needs an explicit conversion. `f32(x)` converts from
+`int` and `f64` (round to nearest), `f64(f)` widens exactly, `int(f)`
+truncates toward zero, `abs` and unary `-` keep the width. Comparisons
+and `==` work on two `f32`; an `f32` above the range becomes `inf`.
+
 ### 11.1 Arithmetic
 
 `+ - * / %` take two `f64` and return `f64`. Floating arithmetic follows IEEE
@@ -706,10 +805,11 @@ Fixed notation holds for magnitudes below `1e16`, scientific notation from
 | --- | --- | --- |
 | `print(x)` | any -> nil | One argument, newline-terminated, to stdout. |
 | `eprint(x)` | any -> nil | One argument, newline-terminated, to stderr. |
-| `len(x)` | str/list[T]/dict[K, V]/[T; N] -> int | |
+| `len(x)` | str/list[T]/dict[K, V]/[T; N]/[T] -> int | |
 | `str(x)` | any -> str | Debug formatting. |
 | `int(x)` | str/int/f64 -> int | Strict parse; panics on invalid digits. `f64` truncates toward zero. |
-| `f64(x)` | str/int/f64 -> f64 | Conversion or strict parse; see §12. |
+| `f64(x)` | str/int/f64/f32 -> f64 | Conversion or strict parse; see §12. |
+| `f32(x)` | int/f64/f32 -> f32 | Conversion; rounds to nearest single-precision value; see §12. |
 | `chr(i)` | int -> str | Panics outside Unicode scalar range. |
 | `ord(s)` | str -> int | Requires a one-character string. |
 | `push(l, v)` | list[T], T -> list[T] | Appends in place. |
@@ -723,7 +823,7 @@ Fixed notation holds for magnitudes below `1e16`, scientific notation from
 | `args()` | -> list[str] | Arguments after `--`; program arguments in a native binary. |
 | `fatal(msg)` | str -> never | Prints `msg` to stderr, exit code 1. |
 | `exit(code)` | int -> never | Terminates with `code`. |
-| `abs(x)` | int -> int, f64 -> f64 | Absolute value. |
+| `abs(x)` | int -> int, f64 -> f64, f32 -> f32 | Absolute value. |
 | `Ok(v)` | T -> Result[T, E] | Success constructor; see §14. |
 | `Err(e)` | E -> Result[T, E] | Failure constructor; see §14. |
 | `map(l, f)` | list[T], fn(T) -> U -> list[U] | New list of transformed elements. |

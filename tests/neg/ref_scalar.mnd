@@ -1,0 +1,8 @@
+def take(n: &int) -> int:
+    return n
+
+def main():
+    let x = 5
+    print(take(x))
+
+main()

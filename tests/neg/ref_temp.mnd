@@ -1,0 +1,10 @@
+struct P:
+    x: int
+
+def touch(p: &mut P):
+    p.x = 5
+
+def main():
+    touch(P { x: 0 })
+
+main()
