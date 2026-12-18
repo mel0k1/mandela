@@ -10,7 +10,7 @@ English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 [![Stage](https://img.shields.io/badge/stage-v1.29%20shared%20threads-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-343%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Tests](https://img.shields.io/badge/tests-345%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -44,11 +44,12 @@ cd mandela
 ./hello
 ```
 
-For the first run python3 is enough (the reference interpreter ships with the
-repository). Since v1.28 `make bootstrap` and installation need no python at
-all: the C seed in `bootstrap/stage0.c` compiles the compiler itself, only a
-system `cc` is required. `run` and `build` go through the self-built compiler;
-pure interpretation stays available via `MANDALA_BOOTSTRAP=1`.
+For the first run the reference interpreter is enough — it ships with the
+repository. Since v1.28 `make bootstrap` and installation need no external
+interpreter at all: the native seed in `bootstrap/stage0.c` compiles the
+compiler itself, only a system `cc` is required. `run` and `build` go
+through the self-built compiler; pure interpretation stays available
+via `MANDALA_BOOTSTRAP=1`.
 
 ## Example
 
@@ -242,37 +243,38 @@ goes through the same checks as any other Mandela code:
                 │
       ┌─────────┼──────────────┐
       ▼         ▼              ▼
-┌────────────┐ ┌──────────────┐ ┌────────────────────┐
-│bootstrap/  │ │ src/         │ │ bootstrap/         │
-│mandela.py  │ │ codegen.mnd  │ │ stage0.c (C seed)  │
-│interpreter │ │ AST → C → cc │ │ compiles src itself│
-└────────────┘ └──────────────┘ └────────────────────┘
- run with       build and run   building the compiler
- MANDALA_       by default      without python (v1.28)
+┌────────────┐ ┌─────────────────┐ ┌────────────────────────┐
+│bootstrap/  │ │ src/            │ │ bootstrap/             │
+│mandela.py  │ │ codegen.mnd     │ │ stage0.c (native seed) │
+│interpreter │ │ AST → code → cc │ │ compiles src itself    │
+└────────────┘ └─────────────────┘ └────────────────────────┘
+ run with       build and run     building the compiler
+ MANDALA_       by default        without an external interpreter (v1.28)
  BOOTSTRAP=1
 ```
 
 The code generator is written in Mandela and lives inside the compiler
 itself (`src/codegen.mnd`): the compiler builds programs and itself into
-native code, and python takes no part in the build pipeline.
+native code, and an external interpreter takes no part in the build
+pipeline.
 `bootstrap/mandela.py` is the reference interpreter: every positive test
-runs through it a second time, and `make reference` checks its C against
-the seed's byte for byte. `bootstrap/stage0.c` (v1.28) is the C seed that
+runs through it a second time, and `make reference` checks its code against
+the seed's byte for byte. `bootstrap/stage0.c` (v1.28) is the native seed that
 closes the build: an interpreter for the very subset of Mandela the
-compiler is written in; it runs `src/main.mnd`, the compiler emits C, and
-`cc` builds the first native binary — `make bootstrap` works without
-python3. The compiler then rebuilds itself, and stage 2's C must match the
-seed's byte for byte (fixed point). A fresh clone goes through the same
-path via `bin/mandela`: without a binary, the wrapper builds one through
-the seed on first use.
+compiler is written in; it runs `src/main.mnd`, the compiler emits the intermediate code,
+and `cc` builds the first native binary — `make bootstrap` works
+without an external interpreter. The compiler then rebuilds itself,
+and stage 2's code must match the seed's byte for byte (fixed point).
+A fresh clone goes through the same path via `bin/mandela`: without a
+binary, the wrapper builds one through the seed on first use.
 
 ## CLI
 
 ```bash
 ./bin/mandela run file.mnd [args...]    # build and execute; the cache makes repeats instant
 ./bin/mandela build file.mnd [-o out]   # check and build a native binary (cached)
-./bin/mandela build file.mnd --emit c   # dump the C representation (cached)
-./bin/mandela build file.mnd --emit asm # assembly listing from the cached C
+./bin/mandela build file.mnd --emit c   # dump the intermediate representation (cached)
+./bin/mandela build file.mnd --emit asm # assembly listing from the cached code
 ./bin/mandela check file.mnd            # strict check; unchanged modules come from the cache
 ./bin/mandela deps file.mnd             # build modules; --edges prints import edges
 ./bin/mandela lex file.mnd              # token dump (debug)
@@ -314,11 +316,12 @@ the seed on first use.
   installs the toolchain into a PREFIX and self-builds on architectures with
   no prebuilt binary; `make release` packages the release
 - Code generator written in Mandela (v1.3): `src/codegen.mnd` lowers the AST
-  to C itself, with no Python in the pipeline. Its output is byte-identical
-  to the reference python code generator on every program in the suite.
-  `make bootstrap` is now two-stage: the python host builds the first native
-  copy, that copy rebuilds the compiler with no python, and stage 2's C must
-  match stage 1 byte for byte (fixed point). `run` now compiles and executes
+  to the intermediate code itself, with no external layer in the pipeline.
+  Its output is byte-identical to the reference code generator on every
+  program in the suite. `make bootstrap` is now two-stage: the reference
+  engine builds the first native copy, that copy rebuilds the compiler
+  without it, and stage 2's code must match stage 1 byte for byte
+  (fixed point). `run` now compiles and executes
   the binary; the pure interpreter remains under `MANDALA_BOOTSTRAP=1`
 - Build cache (v1.4): `run` and `build` reuse artifacts keyed by a sha256 of
   the entry file, every imported module, the compiler binary and the system
@@ -359,7 +362,7 @@ the seed on first use.
   right away, without launching the compiler even to compute the key. Any
   change to a file, the compiler or cc falls back to the regular path with
   a fresh key, and a successful build rewrites the manifest
-- Parallel per-module C emission (v1.9): a large program is split into
+- Parallel per-module code emission (v1.9): a large program is split into
   translation units: rt.h with the types and prototypes, rt.c with the
   runtime and the struct tables, one file per module. The wrapper compiles
   them with a pool of cc processes (MANDELA_JOBS, up to 8) and links the
@@ -475,7 +478,7 @@ the seed on first use.
   is created through mnd_str_new, so pointer comparisons survive. substr
   goes direct and marks its slice ASCII, the char-offset walk clamps
   out-of-range indexes exactly as before, and the char-count walk
-  inlines the range test for bytes below 0x80. The C emission phase,
+  inlines the range test for bytes below 0x80. The code emission phase,
   which indexes large accumulated ASCII strings, got 4.8 times faster:
   building the compiler from its own sources fell from 1.14s to 0.235s,
   instrumented mnd_str_coff time in build mode fell from 1145ms to
@@ -514,23 +517,23 @@ the seed on first use.
   semantically the same, and the slot declarations land both in the
   single-file prog.c and in the split layout (definitions in rt.c,
   extern declarations in rt.h)
-- FFI: `extern` declarations (v1.24): a C function is declared without
+- FFI: `extern` declarations (v1.24): a native function is declared without
   a body and with an explicit result type, `extern def getenv(name:
   str) -> str`, and called directly; the FFI types are `int`, `f64`,
   `bool` and `str`, plus `nil` for the return type. The prototype is
-  emitted as an alias with a gcc label (`__asm__("strlen")`), so the
+  emitted as an alias with an `__asm__` label (`__asm__("strlen")`), so the
   declared signature is a contract that never conflicts with the
   system headers; a string passes its NUL-terminated buffer (all
   Mandela strings are stored NUL-terminated), and a returned
-  `char *` is copied into a Mandela string, with NULL becoming `nil`.
-  The `-l` and `-L` flags are appended to the C compiler command and
+  raw pointer is copied into a Mandela string, with NULL becoming `nil`.
+  The `-l` and `-L` flags are appended to the system compiler command and
   take part in the build cache key; the direct machine-code backend
   does not support extern functions yet
 - Floating point `f64` (IEEE 754): literals `2.5`, `1.5e-3`, panic-free
   arithmetic (`inf`/`nan`), shortest round-trip printing, math built-ins
   `abs sqrt floor ceil round pow`, explicit `f64()`/`int()` conversions
 - Direct machine-code backend for x86-64/ARM64 (v0.6): the ELF is emitted
-  byte by byte, no C, no external assembler or linker
+  byte by byte, no intermediate code, no external assembler or linker
 - Immutability by default: `let` vs `let mut`, `mut self` for methods
 - 64-bit integers (truncating division, two's-complement wrap-around),
   strings, `bool`, `nil`, lists, insertion-ordered dictionaries
@@ -551,16 +554,16 @@ the seed on first use.
   toolchain, `--emit c|asm|bin`
 - Strict type checker with `E0xxx` diagnostics, unused-variable and
   unused-import warnings
-- Threads over pthreads (v1.25): `spawn(fn, arg)`/`join` with deep value
+- Threads over OS threads (v1.25): `spawn(fn, arg)`/`join` with deep value
   copies at the boundary, per-thread arenas released at join, `Mutex`
   behind an `unsafe` gate and atomic counters (`atomic_add/get`)
 - System standard library and `bytes` (v1.26): `now_millis`/`mono_millis`,
-  `env_get`/`env_set` (not the libc names, so an extern `getenv` still
+  `env_get`/`env_set` (not the system library names, so an extern `getenv` still
   lives), `exec` returning the exit status and `exec_capture` collecting
   stdout through a pipe, `list_dir` with sorting, `file_size`,
   `rename_file`, `remove_file`; the `bytes` type is a raw mutable
   length-carrying buffer: an extern parameter crosses as a writable
-  `char *`, the content is copied back after the call, bounds are
+  raw byte pointer, the content is copied back after the call, bounds are
   checked, `str_to_bytes`/`bytes_to_str` convert UTF-8, eq and hash by
   content, printing as `bytes[65, 65, 66]`
 - Tooling (v1.27): `mandela fmt` normalizes the layout on the same
@@ -572,26 +575,27 @@ the seed on first use.
   over stdio with diagnostics carrying the code, message and position;
   a syntax error in a document never kills the server (the check runs
   in a child `check --json-errors` process)
-- Python-free bootstrap (v1.28): `bootstrap/stage0.c` is a C seed — an
+- Native bootstrap (v1.28): `bootstrap/stage0.c` is the native seed — an
   interpreter for the subset of Mandela the compiler itself is written
-  in. `make bootstrap` builds the compiler without python3: the seed
-  compiles `src/` to C, `cc` builds the binary, and the compiler
-  rebuilds itself with the C required to match byte for byte (fixed
-  point). The emitted C is identical from the seed, the reference
-  python interpreter and the self-built compiler. The wrapper on a
+  in. `make bootstrap` builds the compiler without an external
+  interpreter: the seed lowers `src/` to the intermediate code, `cc`
+  builds the binary, and the compiler rebuilds itself with the code
+  required to match byte for byte (fixed point). The intermediate code
+  is identical from the seed, the reference interpreter and the
+  self-built compiler. The wrapper on a
   fresh clone builds its binary through the seed on first use;
   `make reference` checks the reference against the seed; installation
   needs only `cc`. The seed covers the language core (modules, structs
   with methods, enums and match, closures with the same capture
-  analysis, python-like ordered dict iteration, UTF-32 strings, i64
-  wrap-around, python-repr floats) plus the whole IO/system set;
+  analysis, insertion-ordered dict iteration, UTF-32 strings, i64
+  wrap-around, shortest round-trip floats) plus the whole IO/system set;
   threads and FFI stay out of it — they live in the native toolchain
 - Shared collections and ptr through FFI (v1.29): spawn/join pass
   lists, dicts and structs by reference — both threads see the same
   object, mutations are visible on both sides of the boundary, and
   shared collections are guarded with a Mutex; the child chunk chain is
   no longer released at join (shared objects live in it). ptr[T]
-  crosses the FFI boundary as an opaque C address: an extern can return
+  crosses the FFI boundary as an opaque native address: an extern can return
   a pointer (malloc, library handles), it can be passed to another
   extern, shifted with pointer arithmetic and checked with is_null;
   NULL reads as nil; alloc() views stay Mandela-value memory and panic
@@ -612,13 +616,13 @@ the seed on first use.
 | v1.0 | Unicode strings: per-character indexing and length in the native runtime; collections: map, filter, sort |
 | v1.1 | Error handling: `Result[T, E]` and `?` for user code; panics stay for contract violations |
 | v1.2 | Release toolchain: the self-built compiler as the default front-end engine, install.sh with self-build at install time, release package; bootstrap remains the builder and fallback engine |
-| v1.3 | Code generator written in Mandela itself: the compiler builds programs and itself without the Python layer |
+| v1.3 | Code generator written in Mandela itself: the compiler builds programs and itself without an external layer |
 | v1.4 | Build cache: `run` reuses binaries keyed by a source hash, incremental builds |
 | v1.5 | Incremental checking: the checker re-checks only modules that changed |
 | v1.6 | Exact check invalidation from the dependency graph edges, cache warning replay |
 | v1.7 | Cache manifest index: hits without launching the compiler |
 | v1.8 | Build-cache manifest index: run/build hits without launching the compiler |
-| v1.9 | Parallel per-module C emission: faster cold builds |
+| v1.9 | Parallel per-module code emission: faster cold builds |
 | v1.10 | Profiling and speeding up the compiler's serial phase (lexer, parser, checker, emission) |
 | v1.11 | String arena: remove millions of small mallocs in the VM |
 | v1.12 | One arena for the remaining VM objects (lists, dicts, AST nodes) |
@@ -632,27 +636,44 @@ the seed on first use.
 | v1.20 | Byte-level fast path for indexing and slicing ASCII strings in the runtime |
 | v1.21 | Counting chars when a concatenation result is created instead of lazily warming clen |
 | v1.22 | Decoding string escapes with a balanced concat tree instead of quadratic rebuilding |
-| v1.23 | Caching string literals at their use sites: static canonical instances in the emitted C |
-| v1.24 | FFI: extern declarations, asm-labeled prototype aliases, -l and -L linking in the cache key |
-| v1.25 | Threads over pthreads: spawn/join with deep copies, per-thread arenas, Mutex and Atomic |
+| v1.23 | Caching string literals at their use sites: static canonical instances in the emitted code |
+| v1.24 | FFI: extern declarations, prototype aliases with `__asm__` labels, -l and -L linking in the cache key |
+| v1.25 | Threads over OS threads: spawn/join with deep copies, per-thread arenas, Mutex and Atomic |
 | v1.26 | System library: time, environment, processes with pipes, directory and file metadata, bytes for FFI |
 | v1.27 | Tooling: mandela fmt, mandela test with the assert module, a minimal LSP |
-| v1.28 | Python-free bootstrap: the stage0 C seed compiles the compiler to C itself, make bootstrap without python3, make reference cross-checks the seed, the wrapper self-builds on a fresh clone |
-| v1.29 | Limitation cleanup: lists, dicts and structs are shared across threads (spawn/join by reference), ptr[T] crosses the FFI as an opaque C address |
+| v1.28 | Native bootstrap: the stage0 seed lowers the compiler to the intermediate code itself, make bootstrap without an external interpreter, make reference cross-checks the seed, the wrapper self-builds on a fresh clone |
+| v1.29 | Limitation cleanup: lists, dicts and structs are shared across threads (spawn/join by reference), ptr[T] crosses the FFI as an opaque native address |
+| v1.30 | Fixed-width integers: `i8`/`i16`/`i32`/`i64`, `u8`/`u16`/`u32`/`u64` and `f32`; literal suffixes, per-type overflow semantics, explicit conversions only |
+| v1.31 | Arrays and slices: fixed-length `[T; N]`, length-carrying slices, stack buffers, unchecked indexing inside `unsafe` |
+| v1.32 | References and borrowing: `&T`/`&mut T` with borrow checking in the checker, passing large structs without copying |
+| v1.33 | Ownership and release: owned values on top of `ptr[T]`, `defer` and drop blocks, custom allocators on top of arenas |
+| v1.34 | Memory layout: struct layout attributes, union types, field alignment and packing for direct work with native data formats |
+| v1.35 | Const evaluation: const functions, constant folding in the checker, const generic parameters |
+| v1.36 | Macros and attributes: hygienic AST macros, declaration attributes, boilerplate removal without runtime cost |
+| v1.37 | Full self-hosting: the stage0 seed rewritten in Mandela and built by the compiler's own compiler, no hand-written native code left in the tree |
+| v1.38 | Optimizer: SSA form of the intermediate representation, call inlining, dead code elimination, escape analysis |
+| v1.39 | Targets and portability: cross-builds by target triple, static runtime linking, minimal binary size, a freestanding mode |
+| v1.40 | Exportable ABI: `export def` symbols, stable naming, shared and static libraries built from Mandela code |
+| v1.41 | Debug information: source maps in binaries, stack traces with Mandela names and positions, debugger integration |
+| v1.42 | Packages: project manifest, lockfile, semantic dependency versions, a local package cache |
+| v1.43 | System library round two: sockets, signals, shared memory, evented IO |
+| v1.44 | Documentation: doc comments on declarations, a reference generator over the sources |
+| v2.0 | Stabilization: core freeze, extension audit, cross-version compatibility guarantees |
 
 ## Language roadmap
 
 The performance arc is closed: check on the compiler's own source runs
-in 0.3s and emitting its C takes 0.2s (both grew with the three tooling
+in 0.3s and emitting its code takes 0.2s (both grew with the three tooling
 modules v1.27 added to the source), and the profile
 no longer shows any layer costing more than a few milliseconds. Future
 versions target the language surface and the standard library.
 The first item of this map, FFI, shipped in v1.24: extern declarations,
-asm-labeled prototype aliases, string conversions at the boundary and
+prototype aliases with `__asm__` labels, string conversions at the
+boundary and
 linking through `-l`/`-L`; `ptr[T]` stayed outside the boundary because
-it stores Mandela values and is incompatible with C memory.
+it stores Mandela values and is incompatible with native memory.
 The second item, concurrency, shipped in v1.25: spawn/join over
-pthreads with deep copies at the boundary, per-thread arenas with the
+OS threads with deep copies at the boundary, per-thread arenas with the
 child's arena released at join, a Mutex behind an `unsafe` gate and an
 atomic counter; the shared-lists-and-dicts limitation is recorded in
 the SPEC.
@@ -666,41 +687,57 @@ Tooling shipped in v1.27: `mandela fmt`, `mandela test` with the
 assert module, and a minimal LSP that keeps compiler diagnostics alive
 in the editor.
 
-Tooling shipped in v1.27: `mandela fmt`, `mandela test` with the
-assert module, and a minimal LSP that keeps compiler diagnostics alive
-in the editor.
-
-The map is closed in v1.28: `bootstrap/stage0.c` is a C seed — an
+The map is closed in v1.28: `bootstrap/stage0.c` is the native seed — an
 interpreter for the subset of Mandela the compiler itself is written
-in. It runs `src/main.mnd`, the compiler emits C, and `cc` builds the
-first native binary — `make bootstrap` works without python3, the
-compiler rebuilds itself, and stage 2's C matches the seed's byte for
-byte. `make reference` adds the agreement leg: the reference python
-interpreter must emit the same C. Python stays in the repository as the
-reference engine (the second run of every positive test, `run` under
-`MANDALA_BOOTSTRAP=1`), but no build or install step needs it.
+in. It runs `src/main.mnd`, the compiler emits the intermediate code,
+and `cc` builds the first native binary — `make bootstrap` works
+without an external interpreter, the compiler rebuilds itself, and
+stage 2's code matches the seed's byte for byte. `make reference` adds
+the agreement leg: the reference interpreter must emit the same code.
+The reference engine stays in the repository (the second run of every
+positive test, `run` under `MANDALA_BOOTSTRAP=1`), but no build or
+install step needs it.
 
 The v1.29 limitation cleanup shipped: lists, dicts and structs cross
 the spawn boundary by reference — both threads see the same object,
 mutations are visible on both sides, and shared collections are guarded
 with a Mutex; only arenas, thread handles (both panic, even nested) and
 ptr, which still copies its slots, stay excluded. ptr[T] now crosses
-the FFI boundary too: an extern returns a C address as an opaque
+the FFI boundary too: an extern returns a native address as an opaque
 pointer (NULL reads as nil through is_null), it can be passed to
 another extern and shifted with arithmetic; alloc() views point at
 Mandela values and panic at the boundary. The child chunk chain is no
 longer released at join: shared objects live in it until process exit,
 like everything else in the no-collector memory model.
 
-The next frontier — the idea of a stage0 written in Mandela itself: a
-seed compiled by the compiler's own compiler, leaving not a single
-hand-written line of C in the tree.
+The old map is spent, and a new one takes its place: bringing Mandela
+all the way to a full systems language. The first circle is types and
+memory: fixed-width integers with literal suffixes (v1.30), arrays and
+slices with stack buffers (v1.31), `&T`/`&mut T` references with borrow
+checking in the checker (v1.32), ownership on top of `ptr[T]` with
+`defer` and custom allocators (v1.33), struct layout and union types
+(v1.34).
+
+Next comes metaprogramming and self-hosting: const evaluation in the
+checker (v1.35), hygienic AST macros and declaration attributes
+(v1.36), and full self-hosting in v1.37 — the stage0 seed is rewritten
+in Mandela and built by the compiler's own compiler, leaving no
+hand-written native code in the tree.
+
+Then the machine side: an optimizer with inlining and dead code
+elimination (v1.38), cross-builds by target triple (v1.39), an
+exportable ABI (v1.40), debug information in the binary (v1.41),
+packages with a manifest and lockfile (v1.42), the system library
+round two: sockets, signals, shared memory and evented IO (v1.43), doc
+comments with a documentation generator (v1.44). In v2.0 the core
+freezes, extensions go through an audit, and versions get
+compatibility guarantees.
 
 ## Development
 
 ```bash
-make test        # 343 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel C emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, string and literal interning, find_from method, equality fast path, lexer dispatch, byte-level ASCII fast path, char count at creation, balanced escape decoding, FFI and extern declarations, FFI pointers ptr[T], threads over pthreads with shared collections, system library and bytes, formatter, test runner and a minimal LSP, toolchain version, native-build parity, compiler self-build with fixed point and the python-free bootstrap (seed byte parity, reference agreement, wrapper self-build)
-make reference   # the reference python interpreter must emit the same C as the seed
+make test        # 345 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel code emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, string and literal interning, find_from method, equality fast path, lexer dispatch, byte-level ASCII fast path, char count at creation, balanced escape decoding, FFI and extern declarations, FFI pointers ptr[T], threads over OS threads with shared collections, system library and bytes, formatter, test runner and a minimal LSP, toolchain version, native-build parity, compiler self-build with fixed point and the native bootstrap (seed byte parity, reference agreement, wrapper self-build)
+make reference   # the reference interpreter must emit the same code as the seed
 ```
 
 Every positive test runs twice: on the interpreter and compiled — the output
@@ -713,14 +750,16 @@ Repository layout:
 bin/mandela          CLI (default engine: the self-built mandela-bin)
 Makefile             bootstrap / reference / test / install / release / version
 install.sh           install to PREFIX, self-build at install time (cc only)
-bootstrap/stage0.c   C seed: interpreter for the compiler-source subset,
-                     builds the first mandela-bin without python (v1.28)
+bootstrap/stage0.c   Native seed: interpreter for the compiler-source
+                     subset, builds the first mandela-bin without an
+                     external interpreter (v1.28)
 bootstrap/mandela.py reference interpreter (second test engine, fallback)
 bootstrap/codegen.py reference code generator (build fallback without a binary)
 bootstrap/native.py  direct machine-code backend (x86-64/ARM64)
 src/*.mnd            the Mandela compiler (modules: err ast lexer parser checker
-                     codegen cruntime main); the codegen lowers AST to C itself
-spec/SPEC.md         language specification (§22 - python-free bootstrap)
+                     codegen cruntime main); the codegen lowers AST
+                     to the intermediate code itself
+spec/SPEC.md         language specification (§22 - native bootstrap)
 examples/            example programs
 tests/               positive, negative, panic, module and native tests
 ```
