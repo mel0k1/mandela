@@ -198,6 +198,7 @@ def c_str(s):
 
 RUNTIME_C = r'''/* ---- Mandela runtime (v0.5) ---------------------------------- */
 #include <stdio.h>
+#include <alloca.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
@@ -218,6 +219,7 @@ typedef struct MndDict MndDict;
 typedef struct MndValue MndValue;
 typedef struct MndArena MndArena;
 typedef struct MndPtr MndPtr;
+typedef struct MndOwn MndOwn;
 typedef struct MndMutex MndMutex;
 typedef struct MndAtomic MndAtomic;
 typedef struct MndThreadRec MndThreadRec;
@@ -227,7 +229,7 @@ typedef MndValue (*MndCfn)(void *env, int64_t n, const MndValue *args);
 
 typedef struct { MndCfn fn; void *env; int64_t nparams; } MndFnPair;
 
-typedef enum { MND_NIL = 0, MND_INT, MND_U64, MND_FLOAT, MND_F32, MND_BOOL, MND_STR, MND_LIST, MND_ARR, MND_SLICE, MND_STRUCT, MND_DICT, MND_PTR, MND_ARENA, MND_FN, MND_MUTEX, MND_ATOMIC, MND_THREAD, MND_BYTES } MndTag;
+typedef enum { MND_NIL = 0, MND_INT, MND_U64, MND_FLOAT, MND_F32, MND_BOOL, MND_STR, MND_LIST, MND_ARR, MND_SLICE, MND_OWN, MND_STRUCT, MND_DICT, MND_PTR, MND_ARENA, MND_FN, MND_MUTEX, MND_ATOMIC, MND_THREAD, MND_BYTES } MndTag;
 
 struct MndValue {
     MndTag tag;
@@ -263,10 +265,15 @@ struct MndArena {
 };
 
 struct MndPtr { MndValue *slots; int64_t len; int64_t off; MndArena *owner; };
+/* an owned buffer (v1.33): malloc-backed slots released deterministically
+ * by free(); the struct itself stays reachable after the release so the
+ * freed flag can trap every later use and every double free */
+struct MndOwn { MndValue *slots; int64_t len; int freed; };
 struct MndBytes { int64_t len; unsigned char *data; };
 
 static MndValue mnd_ptr_off(MndPtr *p, int64_t d);
 static void mnd_ptr_check(MndPtr *p);
+static MndValue mnd_deep_copy(MndValue v);
 
 typedef MndValue (*MndMethodFn)(MndValue recv, int64_t n, const MndValue *args);
 typedef struct MndMethodEntry { const char *name; MndMethodFn fn; } MndMethodEntry;
@@ -368,6 +375,7 @@ static const char *mnd_type_name(MndValue v) {
     case MND_LIST: return "list";
     case MND_ARR: return "array";
     case MND_SLICE: return "slice";
+    case MND_OWN: return "own";
     case MND_DICT: return "dict";
     case MND_PTR: return "ptr";
     case MND_ARENA: return "arena";
@@ -702,6 +710,17 @@ static void mnd_format_into(MndBuf *b, MndValue v, int nested) {
             mnd_buf_put(b, v.u.s->data, v.u.s->len);
         }
         break;
+    case MND_OWN: {
+        MndOwn *o = (MndOwn *)v.u.pt;
+        if (o->freed) mnd_panic("use after free of an owned buffer");
+        mnd_buf_put(b, "[", 1);
+        for (int64_t i = 0; i < o->len; i++) {
+            if (i > 0) mnd_buf_cstr(b, ", ");
+            mnd_format_into(b, o->slots[i], 1);
+        }
+        mnd_buf_put(b, "]", 1);
+        break;
+    }
     case MND_LIST:
     case MND_ARR:
     case MND_SLICE:
@@ -996,6 +1015,15 @@ static int mnd_eq(MndValue a, MndValue b) {
         for (int64_t i = 0; i < a.u.l->len; i++)
             if (!mnd_eq(a.u.l->items[i], b.u.l->items[i])) return 0;
         return 1;
+    case MND_OWN: {
+        MndOwn *oa = (MndOwn *)a.u.pt;
+        MndOwn *ob = (MndOwn *)b.u.pt;
+        if (oa->freed || ob->freed) mnd_panic("use after free of an owned buffer");
+        if (oa->len != ob->len) return 0;
+        for (int64_t i = 0; i < oa->len; i++)
+            if (!mnd_eq(oa->slots[i], ob->slots[i])) return 0;
+        return 1;
+    }
     case MND_STRUCT:
         if (a.u.st->def != b.u.st->def) return 0;
         for (int64_t i = 0; i < a.u.st->def->nfields; i++)
@@ -1038,6 +1066,51 @@ static int mnd_truthy(MndValue v) {
 }
 
 static MndValue mnd_not(MndValue v) { return mnd_bool_v(!mnd_truthy(v)); }
+
+/* ---- owned buffers ----------------------------------------------- */
+
+static MndValue mnd_bi_own_new(MndValue n_v, MndValue fill) {
+    if (n_v.tag != MND_INT) mnd_panic("owned buffer length must be `int`");
+    int64_t n = n_v.u.i;
+    if (n < 0) mnd_panic("owned buffer length must not be negative");
+    MndOwn *o = (MndOwn *)mnd_alloc(sizeof(MndOwn));
+    o->len = n;
+    o->freed = 0;
+    o->slots = (MndValue *)malloc(sizeof(MndValue) * (size_t)(n > 0 ? n : 1));
+    for (int64_t i = 0; i < n; i++)
+        o->slots[i] = mnd_deep_copy(fill);
+    MndValue v;
+    v.tag = MND_OWN;
+    v.u.pt = (MndPtr *)o; /* the union is unused for OWN; keep the handle */
+    return v;
+}
+
+static MndOwn *mnd_own_of(MndValue v, const char *who) {
+    if (v.tag != MND_OWN) {
+        char msg[192];
+        snprintf(msg, sizeof(msg), "expected an owned buffer in %s, found `%s`",
+                 who, mnd_type_name(v));
+        mnd_panic(msg);
+    }
+    MndOwn *o = (MndOwn *)v.u.pt;
+    if (o->freed) mnd_panic("use after free of an owned buffer");
+    return o;
+}
+
+static MndValue mnd_bi_free(MndValue v) {
+    if (v.tag != MND_OWN) {
+        char msg[192];
+        snprintf(msg, sizeof(msg), "expected an owned buffer in own_free(), found `%s`",
+                 mnd_type_name(v));
+        mnd_panic(msg);
+    }
+    MndOwn *o = (MndOwn *)v.u.pt;
+    if (o->freed) mnd_panic("double free of an owned buffer");
+    free(o->slots);
+    o->slots = NULL;
+    o->freed = 1;
+    return mnd_nil_v();
+}
 
 /* ---- f32 --------------------------------------------------------- */
 
@@ -1468,6 +1541,12 @@ static MndValue mnd_index_get(MndValue base, MndValue key) {
         }
         return mnd_str_char(s, i);
     }
+    if (base.tag == MND_OWN) {
+        MndOwn *o = (MndOwn *)base.u.pt;
+        if (o->freed) mnd_panic("use after free of an owned buffer");
+        if (i < 0 || i >= o->len) mnd_panic_index(o->len, i);
+        return o->slots[i];
+    }
     if (base.tag == MND_LIST || base.tag == MND_ARR || base.tag == MND_SLICE) {
         if (i < 0 || i >= base.u.l->len) mnd_panic_index(base.u.l->len, i);
         return base.u.l->items[i];
@@ -1500,6 +1579,13 @@ static void mnd_index_set(MndValue base, MndValue key, MndValue val) {
     }
     if (base.tag == MND_STR)
         mnd_panic("strings are immutable: cannot assign to a string index");
+    if (base.tag == MND_OWN) {
+        MndOwn *o = (MndOwn *)base.u.pt;
+        if (o->freed) mnd_panic("use after free of an owned buffer");
+        if (i < 0 || i >= o->len) mnd_panic_index(o->len, i);
+        o->slots[i] = val;
+        return;
+    }
     if (base.tag == MND_LIST || base.tag == MND_ARR || base.tag == MND_SLICE) {
         if (i < 0 || i >= base.u.l->len) mnd_panic_index(base.u.l->len, i);
         base.u.l->items[i] = val;
@@ -1510,8 +1596,50 @@ static void mnd_index_set(MndValue base, MndValue key, MndValue val) {
     mnd_panic(msg);
 }
 
+/* unchecked pointer access (v1.33): inside an unsafe block the bounds
+ * branch is gone; null and freed-arena traps stay, out-of-bounds slots
+ * address real memory and are undefined behaviour on native builds */
+static MndValue mnd_index_get_raw(MndValue base, MndValue key) {
+    int64_t i = mnd_require_index(key);
+    if (base.tag == MND_PTR) {
+        MndPtr *p = base.u.pt;
+        mnd_ptr_check(p);
+        return p->slots[p->off + i];
+    }
+    if (base.tag == MND_NIL) mnd_panic("null pointer access");
+    char msg[192];
+    snprintf(msg, sizeof(msg), "cannot index unchecked into a value of type `%s`",
+             mnd_type_name(base));
+    mnd_panic(msg);
+    return mnd_nil_v();
+}
+
+static void mnd_index_set_raw(MndValue base, MndValue key, MndValue val) {
+    int64_t i = mnd_require_index(key);
+    if (base.tag == MND_PTR) {
+        MndPtr *p = base.u.pt;
+        mnd_ptr_check(p);
+        p->slots[p->off + i] = val;
+        return;
+    }
+    if (base.tag == MND_NIL) mnd_panic("null pointer access");
+    char msg[192];
+    snprintf(msg, sizeof(msg), "cannot index unchecked into a value of type `%s`",
+             mnd_type_name(base));
+    mnd_panic(msg);
+}
+
 static MndValue mnd_iter_view(MndValue v) {
     if (v.tag == MND_STR || v.tag == MND_LIST || v.tag == MND_ARR || v.tag == MND_SLICE) return v;
+    if (v.tag == MND_OWN) {
+        MndOwn *o = (MndOwn *)v.u.pt;
+        if (o->freed) mnd_panic("use after free of an owned buffer");
+        MndList *l = (MndList *)mnd_alloc(sizeof(MndList));
+        l->len = o->len;
+        l->cap = o->len;
+        l->items = o->slots;
+        return mnd_ptr_v(MND_LIST, l);
+    }
     if (v.tag == MND_DICT) return mnd_dict_keys(v.u.d);
     char msg[192];
     snprintf(msg, sizeof(msg), "expected a `list`, found `%s`", mnd_type_name(v));
@@ -1522,6 +1650,11 @@ static MndValue mnd_iter_view(MndValue v) {
 static int64_t mnd_iter_len(MndValue v) {
     if (v.tag == MND_STR) return mnd_str_clen(v.u.s);
     if (v.tag == MND_LIST || v.tag == MND_ARR || v.tag == MND_SLICE) return v.u.l->len;
+    if (v.tag == MND_OWN) {
+        MndOwn *o = (MndOwn *)v.u.pt;
+        if (o->freed) mnd_panic("use after free of an owned buffer");
+        return o->len;
+    }
     char msg[192];
     snprintf(msg, sizeof(msg), "expected a `list`, found `%s`", mnd_type_name(v));
     mnd_panic(msg);
@@ -2306,6 +2439,20 @@ static MndValue mnd_deep_copy(MndValue v) {
         /* a slice is a view, not an owner: a copy of the handle still
          * watches the same slots */
         return v;
+    case MND_OWN: {
+        MndOwn *o = (MndOwn *)v.u.pt;
+        if (o->freed) mnd_panic("use after free of an owned buffer");
+        MndOwn *no = (MndOwn *)mnd_alloc(sizeof(MndOwn));
+        no->len = o->len;
+        no->freed = 0;
+        no->slots = (MndValue *)malloc(sizeof(MndValue) * (size_t)(o->len > 0 ? o->len : 1));
+        for (int64_t i = 0; i < o->len; i++)
+            no->slots[i] = mnd_deep_copy(o->slots[i]);
+        MndValue r;
+        r.tag = MND_OWN;
+        r.u.pt = (MndPtr *)no;
+        return r;
+    }
     case MND_STRUCT: {
         MndStruct *st = (MndStruct *)mnd_alloc(sizeof(MndStruct));
         st->def = v.u.st->def;
@@ -2382,6 +2529,9 @@ static void mnd_share_check(MndValue v) {
     case MND_SLICE:
         for (int64_t i = 0; i < v.u.l->len; i++)
             mnd_share_check(v.u.l->items[i]);
+        return;
+    case MND_OWN:
+        mnd_panic("an owned buffer cannot cross a spawn boundary");
         return;
     case MND_STRUCT:
         for (int64_t i = 0; i < v.u.st->def->nfields; i++)
@@ -2535,6 +2685,11 @@ static MndValue mnd_bi_atomic_set(MndValue a, MndValue n) {
 static MndValue mnd_bi_len(MndValue v) {
     if (v.tag == MND_STR) return mnd_int_v(mnd_str_clen(v.u.s));
     if (v.tag == MND_LIST || v.tag == MND_ARR || v.tag == MND_SLICE) return mnd_int_v(v.u.l->len);
+    if (v.tag == MND_OWN) {
+        MndOwn *o = (MndOwn *)v.u.pt;
+        if (o->freed) mnd_panic("use after free of an owned buffer");
+        return mnd_int_v(o->len);
+    }
     if (v.tag == MND_DICT) return mnd_int_v(v.u.d->len);
     char msg[192];
     snprintf(msg, sizeof(msg), "expected `str`, a list or a dict in len(), found `%s`",
@@ -2997,6 +3152,8 @@ class CodeGen:
         self.fn_sig = {}     # name -> (ptypes, ret) of user functions
         self.struct_fty = {} # struct name -> [(fname, fty)]
         self.cur_ret = [None]
+        self.unsafe_depth = 0
+        self.fndefers = [[]]
         self.globals = {}
         self.structmap = {}
         self.struct_order = []
@@ -3206,6 +3363,9 @@ class CodeGen:
     def stmt(self, node, out=None):
         out = self.main if out is None else out
         tag = node[0]
+        if tag == "defer":
+            self.fndefers[-1].append(node[1])
+            return
         if tag == "let":
             val = self.expr(node[3], want=node[2] or None)
             if len(self.scopes) == 1 and node[1] in self.globals:
@@ -3220,8 +3380,15 @@ class CodeGen:
         elif tag == "expr":
             out.append("(void)(%s);" % self.expr(node[1]))
         elif tag == "return":
-            v = self.expr(node[1], want=self.cur_ret[-1]) if node[1] is not None else "mnd_nil_v()"
-            out.append("return %s;" % v)
+            if node[1] is not None:
+                rv = self.newtmp()
+                out.append("MndValue %s = %s;" % (
+                    rv, self.expr(node[1], want=self.cur_ret[-1])))
+                self.emit_defers(out)
+                out.append("return %s;" % rv)
+            else:
+                self.emit_defers(out)
+                out.append("return mnd_nil_v();")
         elif tag == "if":
             self.gen_if(node, out)
         elif tag == "match":
@@ -3238,8 +3405,12 @@ class CodeGen:
         elif tag == "unsafe":
             out.append("{")
             self.push_scope()
-            for s in node[1]:
-                self.stmt(s, out)
+            self.unsafe_depth += 1
+            try:
+                for s in node[1]:
+                    self.stmt(s, out)
+            finally:
+                self.unsafe_depth -= 1
             self.pop_scope()
             out.append("}")
         elif tag == "break":
@@ -3288,7 +3459,16 @@ class CodeGen:
                     want = bt[5:-1]
             val = self.expr(node[2], want=want)
             pre, ns = self.temps([base, key, val])
-            out.append("%s mnd_index_set(%s, %s, %s);" % (pre, ns[0], ns[1], ns[2]))
+            if self.unsafe_depth > 0 and bt and bt.startswith("ptr["):
+                out.append("%s mnd_index_set_raw(%s, %s, %s);" % (pre, ns[0], ns[1], ns[2]))
+            else:
+                out.append("%s mnd_index_set(%s, %s, %s);" % (pre, ns[0], ns[1], ns[2]))
+
+    def emit_defers(self, out):
+        # LIFO: the last registered expression runs first; the expression
+        # evaluates at exit, seeing the final values of the locals
+        for d in reversed(self.fndefers[-1]):
+            out.append("(void)(%s);" % self.expr(d))
 
     def gen_if(self, node, out):
         first = True
@@ -3462,10 +3642,13 @@ class CodeGen:
             return "({ %s mnd_struct_lit(&mnd_def_%s, %d, %s, %s); })" % (
                 pre, self.structmap.get(node[1], node[1]), len(es), narr, arr)
         if tag == "question":
+            dfr = []
+            self.emit_defers(dfr)
+            dtext = "".join(dfr)
             tmp = self.newtmp()
             return ("({ MndValue %s = %s; if (%s.u.st->fields[0].u.i == 1) "
-                    "{ return %s; } %s.u.st->fields[1]; })"
-                    % (tmp, self.expr(node[1]), tmp, tmp, tmp))
+                    "{ %s return %s; } %s.u.st->fields[1]; })"
+                    % (tmp, self.expr(node[1]), tmp, dtext, tmp, tmp))
         if tag == "fnexpr":
             return self.gen_fnexpr(node)
         if tag == "field":
@@ -3495,6 +3678,10 @@ class CodeGen:
                 return "({ %s mnd_slice_view(%s, %s, %s); })" % (pre, ns[0], ns[1], ns[2])
             key = self.expr(node[2])
             pre, ns = self.temps([base, key])
+            if self.unsafe_depth > 0:
+                bt = self.ty_of(node[1])
+                if bt and bt.startswith("ptr["):
+                    return "({ %s mnd_index_get_raw(%s, %s); })" % (pre, ns[0], ns[1])
             return "({ %s mnd_index_get(%s, %s); })" % (pre, ns[0], ns[1])
         if tag == "bin":
             return self.gen_bin(node)
@@ -3662,7 +3849,8 @@ class CodeGen:
             "dir_exists": "mnd_bi_dir_exists",
             "args": "mnd_bi_args", "fatal": "mnd_bi_fatal", "exit": "mnd_bi_exit",
             "range": "mnd_range_err",
-            "alloc": "mnd_bi_alloc", "arena_new": "mnd_bi_arena_new",
+            "alloc": "mnd_bi_alloc", "own_new": "mnd_bi_own_new", "own_free": "mnd_bi_free",
+            "arena_new": "mnd_bi_arena_new",
             "arena_alloc": "mnd_bi_arena_alloc", "arena_free": "mnd_bi_arena_free",
             "ptr_len": "mnd_bi_ptr_len", "is_null": "mnd_bi_is_null",
             "map": "mnd_bi_map", "filter": "mnd_bi_filter", "sort": "mnd_bi_sort",
@@ -3687,6 +3875,14 @@ class CodeGen:
             pre, na = self.temps(es)
             return "({ %s mnd_bi_spawn(%d, (const MndValue[]){%s}); })" % (
                 pre, len(es), ", ".join(na))
+        if name == "stack_alloc":
+            if len(es) == 2:
+                return ("({ int64_t sn = mnd_require_index(%s); if (sn < 0) mnd_panic(\"stack buffer length must not be negative\"); MndValue *ss = (MndValue *)alloca("
+                        "sizeof(MndValue) * (size_t)(sn > 0 ? sn : 1)); "
+                        "for (int64_t si = 0; si < sn; si++) { ss[si] = %s; } "
+                        "MndPtr *sp = (MndPtr *)mnd_alloc(sizeof(MndPtr)); "
+                        "sp->slots = ss; sp->len = sn; sp->off = 0; sp->owner = NULL; "
+                        "mnd_ptr_v(MND_PTR, sp); })" % (es[0], es[1]))
         if name in builtins:
             return self.calln(builtins[name], es)
         if name in self.extmap:
@@ -3742,10 +3938,13 @@ class CodeGen:
             self.bodies.append("    " + arith)
         for d in decls:
             self.bodies.append("    " + d)
+        self.fndefers.append([])
         for s in body:
             self.stmt(s, self.bodies)
+        self.emit_defers(self.bodies)
         self.bodies.append("    return mnd_nil_v();")
         self.bodies.append("}")
+        self.fndefers.pop()
         self.pop_scope()
         self.cur_ret.pop()
 
@@ -3994,10 +4193,13 @@ class CodeGen:
             lam_body.append("    (void)mnd_cl;")
         for d in decls:
             lam_body.append("    " + d)
+        self.fndefers.append([])
         for s in body:
             self.stmt(s, lam_body)
+        self.emit_defers(lam_body)
         lam_body.append("    return mnd_nil_v();")
         lam_body.append("}")
+        self.fndefers.pop()
         self.pop_scope()
         self.cur_ret.pop()
         k = len(params)

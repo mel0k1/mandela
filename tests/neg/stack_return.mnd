@@ -1,0 +1,9 @@
+def make(n: int) -> ptr[int]:
+    let buf = stack_alloc(n, 0)
+    return buf
+
+def main():
+    let p = make(4)
+    print(ptr_len(p))
+
+main()

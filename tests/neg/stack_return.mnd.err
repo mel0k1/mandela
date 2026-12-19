@@ -1,0 +1,1 @@
+error[E0628]: a stack buffer cannot escape the function: it cannot be returned

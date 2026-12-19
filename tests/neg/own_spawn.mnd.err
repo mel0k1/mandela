@@ -1,0 +1,1 @@
+error[E0625]: cannot spawn `fn(own[int])->int`: an owned buffer cannot cross a thread boundary

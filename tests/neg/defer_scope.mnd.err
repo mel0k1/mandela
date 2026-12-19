@@ -1,0 +1,1 @@
+error[E0627]: a deferred expression can only reference variables declared at the top level of the function: `tmp` is scoped to a block

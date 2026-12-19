@@ -1,0 +1,10 @@
+def main():
+    let log = [0]
+    let mut i = 0
+    while i < 3:
+        let tmp = i * 2
+        defer push(log, tmp)
+        i = i + 1
+    print(len(log))
+
+main()

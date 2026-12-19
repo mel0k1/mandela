@@ -1,0 +1,9 @@
+def job(o: own[int]) -> int:
+    return o[0]
+
+def main():
+    let o = own_new(2, 1)
+    let t = spawn(job, o)
+    print(join(t))
+
+main()

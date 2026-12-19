@@ -1,0 +1,9 @@
+def make() -> fn() -> int:
+    let buf = stack_alloc(4, 0)
+    return fn() -> int:
+        return ptr_len(buf)
+
+def main():
+    print(make()())
+
+main()
