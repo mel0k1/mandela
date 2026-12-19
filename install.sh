@@ -13,6 +13,10 @@ command -v cc >/dev/null 2>&1 || {
     echo "error: a C compiler (cc/gcc/clang) is required to build mandela-bin" >&2
     exit 1
 }
+command -v python3 >/dev/null 2>&1 || {
+    echo "error: python3 is required for the first build stage (python-hosted compiler)" >&2
+    exit 1
+}
 
 mkdir -p "$DEST/build" "$BIN"
 
@@ -27,7 +31,7 @@ if [ -n "$SRC_BIN" ]; then
     cp "$SRC_BIN" "$DEST/build/mandela-bin"
     echo "compiler: prebuilt binary for $ARCH"
 else
-    echo "compiler: no prebuilt binary for $ARCH, self-building from source (C seed, python-free)"
+    echo "compiler: no prebuilt binary for $ARCH, self-building from source (python-hosted first stage, then cc)"
     "$ROOT/bin/mandela" build "$ROOT/src/main.mnd" -o "$DEST/build/mandela-bin"
 fi
 "$DEST/build/mandela-bin" check "$ROOT/src/main.mnd"

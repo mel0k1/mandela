@@ -1769,10 +1769,10 @@ self-built native compiler:
   to ~0.2 s.
 - `bin/mandela` resolves the engine in order: `$MANDALA_BIN`, then
   `build/mandela-bin` (or `mandela-bin` next to the wrapper), then — since
-  v1.28 — a self-build through the native seed when no binary exists yet, and
+  v1.37 — a self-build through the python host when no binary exists yet, and
   only after that the reference interpreter. `MANDALA_BOOTSTRAP=1` forces the
   reference engine. Without a built binary every command transparently
-  falls back, so a fresh clone works out of the box with cc alone.
+  falls back, so a fresh clone works out of the box with cc and python3.
 - `make install` runs `install.sh [PREFIX]` (default `~/.local`): the
   installer puts the toolchain into `$PREFIX/share/mandela`, symlinks
   `mandela` into `$PREFIX/bin`, and self-builds the compiler from `src/`
@@ -1786,57 +1786,47 @@ self-built native compiler:
   the fallback (`MANDALA_BOOTSTRAP=1`); once `mandela-bin` exists nothing
   in the front-end touches it.
 
-## 22. Bootstrap: self-hosting without an external interpreter (v1.28)
+## 22. Bootstrap: full self-hosting, no hand-written native code (v1.37)
 
-Since v1.28 the first stage of the build needs nothing but a system
-compiler. `bootstrap/stage0.c` is a hand-written native interpreter for
-the subset of Mandela the compiler source itself uses, and it is the
-seed that breaks the last dependency of the toolchain on an external
-interpreter:
+Since v1.37 the tree carries no hand-written native code. The v1.28
+seed `bootstrap/stage0.c` is deleted, and stage 0 is the compiler
+source itself: `bootstrap/mandela.py` hosts the compiler on python and
+compiles `src/main.mnd` to C, `cc` builds the first native compiler
+from that C, and that compiler compiles `src/main.mnd` again:
 
 ```bash
-cc -O2 -o build/stage0 bootstrap/stage0.c -lm
-./build/stage0 src/main.mnd -- build src/main.mnd > build/mandela-stage1.c
-cc -O2 -o build/mandela-stage1 build/mandela-stage1.c -lm
+python3 bootstrap/mandela.py src/main.mnd -- build src/main.mnd > build/mandela-stage0.c
+cc -O2 -o build/mandela-stage1 build/mandela-stage0.c -lm
 ./build/mandela-stage1 build src/main.mnd > build/mandela-stage2.c
-cmp build/mandela-stage1.c build/mandela-stage2.c   # fixed point
+cmp build/mandela-stage0.c build/mandela-stage2.c   # fixed point
 cc -O2 -o build/mandela-bin build/mandela-stage2.c -lm
 ```
 
-`make bootstrap` runs exactly these three stages and `make reference`
-adds the comparison leg: the reference interpreter
-(`bootstrap/mandela.py`) runs the same compiler source, and its emitted
-code must be byte-identical to stage 0's. Three engines now exist for
-the compiler source — the native seed, the reference interpreter and
-the self-built compiler — and all three agree on the output byte for
-byte.
+`make bootstrap` runs exactly these stages, and `make reference` adds
+the agreement leg: the python host and the self-built native compiler
+must emit byte-identical code. Two sources describe the whole
+toolchain — `src/*.mnd`, the compiler written in Mandela, and
+`bootstrap/mandela.py`, the reference host written in python — and no
+hand-written C remains anywhere in the tree.
 
-stage0 covers the core language and the runtime the compiler source
-exercises: modules and packages with the same search order and circular
-import detection, structs with methods, enums and `match` with the
-same arm semantics, lambdas with the same free-variable capture
-analysis, insertion-ordered dicts that iterate exactly like the
-reference's, UTF-32 strings indexed by code point, i64 wrap-around
-arithmetic, shortest round-trip float formatting (the codegen emits
-float literals through the `str()` builtin, so this has to be exact),
-and the full set of list/string/dict methods plus the file, process,
-environment and bytes built-ins. What it deliberately does not carry
-is the concurrency and FFI layer: `spawn`, `join`, `Mutex`, `Atomic`
-and calls to `extern` functions fail with a clear stage0 error — those
-need the native toolchain, and the compiler source never reaches them.
-
-Errors unwind the same way the reference reports them: checker
-diagnostics go through the compiler source itself; a stage0-level
-failure prints `panic: ...` (exit 101), `error: ...` with the
-`--> file:line:col` pointer (exit 1), or the `fatal`/`exit` message
-with its code, so a broken tree fails loudly before any code is emitted.
+The python host is the full reference implementation, so stage 0 needs
+no feature subset: modules and packages with the same search order and
+circular import detection, structs with methods, enums and `match`
+with the same arm semantics, lambdas with the same free-variable
+capture analysis, insertion-ordered dicts, UTF-32 strings indexed by
+code point, i64 wrap-around arithmetic, shortest round-trip float
+formatting, and the full built-in set. Checker diagnostics go through
+the compiler source itself; a host-level failure prints `panic: ...`
+(exit 101), `error: ...` with the `--> file:line:col` pointer (exit 1),
+or the `fatal`/`exit` message with its code, so a broken tree fails
+loudly before any code is emitted.
 
 The wrapper closes the loop on a fresh checkout: with no
-`build/mandela-bin` and a system compiler present, `bin/mandela`
-self-builds one through the seed (compile stage0, emit the compiler's
-code, cc it) before falling back to the reference interpreter. The
-reference stays in the tree — the second engine of every positive
-test, the
+`build/mandela-bin`, `bin/mandela` self-builds one through the python
+host (host the compiler, emit its code, cc it) before falling back to
+the reference interpreter. Building from a bare clone needs python3 and
+cc once; after the first native compiler exists, no build or install
+step needs python again. The reference stays in the tree — the second
+engine of every positive test, the
 `run` interpreter under `MANDALA_BOOTSTRAP=1`, and the agreement check
-in `make reference` — but no build or install step requires it:
-`install.sh` self-builds through the seed with cc alone.
+in `make reference`.

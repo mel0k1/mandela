@@ -552,28 +552,20 @@ if command -v "${CC:-cc}" >/dev/null 2>&1; then
     rm -rf "$sbdir"
 fi
 
-if command -v "${CC:-cc}" >/dev/null 2>&1; then
+if command -v "${CC:-cc}" >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
     s0dir="$(mktemp -d /tmp/mandela_s0.XXXXXX)"
-    if "${CC:-cc}" -O2 -o "$s0dir/stage0" "$ROOT/bootstrap/stage0.c" -lm 2>/dev/null; then
-        "$s0dir/stage0" "$ROOT/src/main.mnd" -- build "$ROOT/src/main.mnd" > "$s0dir/seed.c" 2>/dev/null
+    if python3 "$ROOT/bootstrap/mandela.py" "$ROOT/src/main.mnd" -- build "$ROOT/src/main.mnd" > "$s0dir/seed.c" 2>/dev/null; then
         "$ROOT/bin/mandela" build "$ROOT/src/main.mnd" --emit c -o "$s0dir/self.c" >/dev/null 2>&1
         if [ -e "$s0dir/seed.c" ] && [ -e "$s0dir/self.c" ] && \
                 cmp -s "$s0dir/seed.c" "$s0dir/self.c"; then
             pass=$((pass + 1))
         else
             fail=$((fail + 1))
-            echo "FAIL stage0: seed C differs from the compiler's own emission"
-        fi
-        python3 "$ROOT/bootstrap/mandela.py" "$ROOT/src/main.mnd" -- build "$ROOT/src/main.mnd" > "$s0dir/py.c" 2>/dev/null
-        if cmp -s "$s0dir/py.c" "$s0dir/seed.c"; then
-            pass=$((pass + 1))
-        else
-            fail=$((fail + 1))
-            echo "FAIL stage0: python reference disagrees with the seed"
+            echo "FAIL stage0: hosted seed C differs from the compiler's own emission"
         fi
     else
         fail=$((fail + 1))
-        echo "FAIL stage0: the C seed does not compile"
+        echo "FAIL stage0: the python-hosted seed does not compile"
     fi
     rm -rf "$s0dir"
     saved_bin=""
@@ -582,7 +574,7 @@ if command -v "${CC:-cc}" >/dev/null 2>&1; then
         mv "$saved_bin" "$ROOT/build/mandela-bin.saved"
     fi
     if out="$("$ROOT/bin/mandela" version 2>&1)" && \
-            printf '%s' "$out" | grep -qE "Mandela v1\.36" && \
+            printf '%s' "$out" | grep -qE "Mandela v1\.37" && \
             [ -x "$ROOT/build/mandela-bin" ]; then
         pass=$((pass + 1))
     else
@@ -653,7 +645,7 @@ else
     echo "FAIL lsp leg: $lsp_out"
 fi
 
-if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.36"; then
+if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.37"; then
     pass=$((pass + 1))
 else
     fail=$((fail + 1))

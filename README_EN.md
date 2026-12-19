@@ -9,8 +9,8 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.36%20macros-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-491%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v1.37%20self--hosting-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-490%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -45,9 +45,10 @@ cd mandela
 ```
 
 For the first run the reference interpreter is enough — it ships with the
-repository. Since v1.28 `make bootstrap` and installation need no external
-interpreter at all: the native seed in `bootstrap/stage0.c` compiles the
-compiler itself, only a system `cc` is required. `run` and `build` go
+repository. Since v1.37 the tree carries no hand-written native code: the
+compiler builds itself. Stage 0 is the python host `bootstrap/mandela.py`:
+it compiles `src/main.mnd` to C, a system `cc` builds the first native
+compiler, and the compiler then rebuilds itself. `run` and `build` go
 through the self-built compiler; pure interpretation stays available
 via `MANDALA_BOOTSTRAP=1`.
 
@@ -244,29 +245,28 @@ goes through the same checks as any other Mandela code:
       ┌─────────┼──────────────┐
       ▼         ▼              ▼
 ┌────────────┐ ┌─────────────────┐ ┌────────────────────────┐
-│bootstrap/  │ │ src/            │ │ bootstrap/             │
-│mandela.py  │ │ codegen.mnd     │ │ stage0.c (native seed) │
-│interpreter │ │ AST → code → cc │ │ compiles src itself    │
+│bootstrap/  │ │ src/            │ │ bootstrap/mandela.py   │
+│mandela.py  │ │ codegen.mnd     │ │ stage 0: the python    │
+│interpreter │ │ AST → code → cc │ │ host of the compiler   │
 └────────────┘ └─────────────────┘ └────────────────────────┘
- run with       build and run     building the compiler
- MANDALA_       by default        without an external interpreter (v1.28)
+ run with       build and run     the first native compiler,
+ MANDALA_       by default        then it builds itself
  BOOTSTRAP=1
 ```
 
 The code generator is written in Mandela and lives inside the compiler
 itself (`src/codegen.mnd`): the compiler builds programs and itself into
-native code, and an external interpreter takes no part in the build
-pipeline.
-`bootstrap/mandela.py` is the reference interpreter: every positive test
-runs through it a second time, and `make reference` checks its code against
-the seed's byte for byte. `bootstrap/stage0.c` (v1.28) is the native seed that
-closes the build: an interpreter for the very subset of Mandela the
-compiler is written in; it runs `src/main.mnd`, the compiler emits the intermediate code,
-and `cc` builds the first native binary — `make bootstrap` works
-without an external interpreter. The compiler then rebuilds itself,
-and stage 2's code must match the seed's byte for byte (fixed point).
-A fresh clone goes through the same path via `bin/mandela`: without a
-binary, the wrapper builds one through the seed on first use.
+native code.
+`bootstrap/mandela.py` is the reference interpreter and stage 0 of the
+build (v1.37): every positive test runs through it a second time, and it
+compiles `src/main.mnd` to C, `cc` builds the first native binary. The
+hand-written seed `stage0.c` is gone: the only compiler source is
+`src/*.mnd`, the tree carries no hand-written C. The compiler then
+rebuilds itself, and stage 2's code must match stage 0's byte for byte
+(fixed point); `make reference` cross-checks the python host against the
+native compiler. A fresh clone goes through the same path via
+`bin/mandela`: without a binary, the wrapper builds one through the
+python host on first use.
 
 ## CLI
 
@@ -365,10 +365,10 @@ Language:
 Toolchain:
 
 - Self-hosting: the lexer, parser, checker and code generator are written
-  in Mandela itself (`src/*.mnd`). The native seed `bootstrap/stage0.c`
-  builds the compiler without an external interpreter, stage 2 must match
-  byte for byte (fixed point), `make reference` checks the reference
-  interpreter against the seed
+  in Mandela itself (`src/*.mnd`), the tree carries no hand-written C. The
+  first native compiler is built by the python host, stage 2 must match
+  byte for byte (fixed point), `make reference` cross-checks the python
+  host against the native compiler
 - Build cache: `run` and `build` reuse binaries keyed by sha256 of the
   sources and the toolchain, an unchanged program reruns in milliseconds;
   incremental checking over the dependency graph; parallel per-module code
@@ -427,7 +427,7 @@ Toolchain:
 | v1.34 | Custom allocators on top of arenas, memory layout: struct layout attributes, union types, field alignment and packing for direct work with native data formats |
 | v1.35 | Const evaluation: const functions, constant folding in the checker, const generic parameters |
 | v1.36 | Macros and attributes: hygienic AST macros, declaration attributes, boilerplate removal without runtime cost |
-| v1.37 | Full self-hosting: the stage0 seed rewritten in Mandela and built by the compiler's own compiler, no hand-written native code left in the tree |
+| v1.37 | Full self-hosting: the hand-written stage0.c seed is gone, stage 0 is the python host of the compiler and the compiler then builds itself, no hand-written native code left in the tree |
 | v1.38 | Optimizer: SSA form of the intermediate representation, call inlining, dead code elimination, escape analysis |
 | v1.39 | Targets and portability: cross-builds by target triple, static runtime linking, minimal binary size, a freestanding mode |
 | v1.40 | Exportable ABI: `export def` symbols, stable naming, shared and static libraries built from Mandela code |
@@ -440,10 +440,10 @@ Toolchain:
 ## Development
 
 ```bash
-make test        # 470 tests: positive (two engines), negative, panic,
+make test        # 490 tests: positive (two engines), negative, panic,
                  # modules, toolchain (cache, incrementality, tooling),
                  # version, native-build parity and compiler self-build
-make reference   # the reference interpreter must emit the seed's code
+make reference   # the python host must emit the native compiler's code
 ```
 
 ```bash
@@ -458,17 +458,15 @@ Repository layout:
 ```text
 bin/mandela          CLI (default engine: the self-built mandela-bin)
 Makefile             bootstrap / reference / test / install / release / version
-install.sh           install to PREFIX, self-build at install time (cc only)
-bootstrap/stage0.c   Native seed: interpreter for the compiler-source
-                     subset, builds the first mandela-bin without an
-                     external interpreter (v1.28)
-bootstrap/mandela.py reference interpreter (second test engine, fallback)
+install.sh           install to PREFIX, self-build at install time (cc and python3)
+bootstrap/mandela.py reference interpreter (second test engine)
+                     and build stage 0 of the compiler (v1.37)
 bootstrap/codegen.py reference code generator (build fallback without a binary)
 bootstrap/native.py  direct machine-code backend (x86-64/ARM64)
 src/*.mnd            the Mandela compiler (modules: err ast lexer parser checker
                      codegen cruntime main); the codegen lowers AST
                      to the intermediate code itself
-spec/SPEC.md         language specification (§22 - native bootstrap)
+spec/SPEC.md         language specification (§22 - bootstrap and self-hosting)
 examples/            example programs
 tests/               positive, negative, panic, module and native tests
 ```

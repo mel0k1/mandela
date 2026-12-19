@@ -121,7 +121,7 @@ def p_extern_ahead() -> bool:
     return nt.kind == "kw" and nt.val == "def"
 
 def p_extern() -> Node:
-    let t = p_next()
+    p_next()
     p_expect("kw", "def", "`def`")
     let name = p_expect("id", "", "a function name")
     p_expect("op", "(", "`(`")

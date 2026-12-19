@@ -10,19 +10,18 @@ MANDALA_SELF=""
 HOST="$ROOT/bootstrap/mandela.py"
 CODEGEN="$ROOT/bootstrap/codegen.py"
 NATIVE="$ROOT/bootstrap/native.py"
-STAGE0_SRC="$ROOT/bootstrap/stage0.c"
 ENTRY="$ROOT/src/main.mnd"
 CC_BIN="${CC:-cc}"
 LINKARGS=""
 
 selfbuild_bin() {
     command -v "$CC_BIN" >/dev/null 2>&1 || return 1
-    [ -f "$STAGE0_SRC" ] || return 1
+    command -v python3 >/dev/null 2>&1 || return 1
+    [ -f "$HOST" ] || return 1
     local tmpd
     tmpd="$(mktemp -d "${TMPDIR:-/tmp}/.mandela_selfbuild.XXXXXX")" || return 1
     mkdir -p "$ROOT/build" || { rm -rf "$tmpd"; return 1; }
-    "$CC_BIN" -O2 -o "$tmpd/stage0" "$STAGE0_SRC" -lm 1>&2 || { rm -rf "$tmpd"; return 1; }
-    "$tmpd/stage0" "$ENTRY" -- build "$ENTRY" > "$tmpd/mandela.c" || { rm -rf "$tmpd"; return 1; }
+    python3 "$HOST" "$ENTRY" -- build "$ENTRY" > "$tmpd/mandela.c" || { rm -rf "$tmpd"; return 1; }
     "$CC_BIN" -O2 -o "$ROOT/build/mandela-bin.new" "$tmpd/mandela.c" -lm 1>&2 || { rm -rf "$tmpd"; return 1; }
     mv "$ROOT/build/mandela-bin.new" "$ROOT/build/mandela-bin"
     rm -rf "$tmpd"
@@ -49,7 +48,7 @@ native_bin() {
 }
 
 usage() {
-    echo "Mandela v1.5"
+    echo "Mandela v1.37"
     echo "usage: mandela <run|check|build|deps|lex|ast|version> <file.mnd> [args...]"
     echo "       mandela build <file.mnd> [-o out] [--emit c|asm|bin]"
     echo "       mandela build --backend native <file.mnd> [-o out] [--arch x86-64|arm64]"
@@ -491,7 +490,7 @@ case "$cmd" in
         if nb="$(native_bin)"; then
             exec "$nb" version
         fi
-        echo "Mandela (no compiler binary; needs cc or python3 to self-build)"
+        echo "Mandela (no compiler binary; needs cc and python3 to self-build)"
         exit 0
         ;;
     check|lex|ast)
