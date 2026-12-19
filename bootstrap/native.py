@@ -1156,11 +1156,34 @@ class Lowering:
             self.ops.append(op)
         self.emit_epilogue(fbytes)
 
+TARGETS = {
+    "x86_64-linux": "x86-64",
+    "x86-64-linux": "x86-64",
+    "amd64-linux": "x86-64",
+    "x86_64": "x86-64",
+    "x86-64": "x86-64",
+    "amd64": "x86-64",
+    "aarch64-linux": "arm64",
+    "arm64-linux": "arm64",
+    "aarch64": "arm64",
+    "arm64": "arm64",
+}
+
+def target_arch(t):
+    a = TARGETS.get(t)
+    if a is None:
+        known = "x86_64-linux, aarch64-linux"
+        sys.stderr.write("error: unknown target triple '%s' (supported: "
+                         "%s)\n" % (t, known))
+        sys.exit(2)
+    return a
+
 def main():
     argv = sys.argv[1:]
     src = None
     out = None
     arch = None
+    triple = None
     i = 0
     while i < len(argv):
         a = argv[i]
@@ -1173,6 +1196,14 @@ def main():
         elif a.startswith("--arch="):
             arch = a[7:]
             i += 1
+        elif a == "--target" and i + 1 < len(argv):
+            triple = argv[i + 1]
+            i += 2
+        elif a.startswith("--target="):
+            triple = a[9:]
+            i += 1
+        elif a in ("--freestanding", "--minsize", "--static"):
+            i += 1
         elif a in ("-h", "--help"):
             usage()
         elif src is None:
@@ -1183,12 +1214,20 @@ def main():
             usage()
     if src is None:
         usage()
+    if triple is not None:
+        tarch = target_arch(triple)
+        if arch is not None and arch != tarch:
+            sys.stderr.write("error: --target %s and --arch %s disagree\n"
+                             % (triple, arch))
+            sys.exit(2)
+        arch = tarch
     if arch is None:
         m = os.uname().machine
         arch = {"x86_64": "x86-64", "aarch64": "arm64"}.get(m)
         if arch is None:
             sys.stderr.write("error: cannot detect architecture; pass "
-                             "--arch x86-64|arm64\n")
+                             "--target x86_64-linux or "
+                             "--target aarch64-linux\n")
             sys.exit(2)
     if arch not in ("x86-64", "arm64"):
         sys.stderr.write("error: unknown architecture '%s' (expected "
@@ -1238,6 +1277,8 @@ def main():
     while len(a.buf) % 8:
         a.byte(0)
     for lbl in sorted(ro):
+        while len(a.buf) % 4:
+            a.byte(0)
         a.labels[lbl] = len(a.buf)
         a.buf.extend(ro[lbl])
 
@@ -1294,7 +1335,9 @@ def resolve_with_bss(a, arch):
 def usage():
     sys.stderr.write(
         "usage: mandela build --backend native <file.mnd> [-o out] "
-        "[--arch x86-64|arm64]\n")
+        "[--target x86_64-linux|aarch64-linux] [--arch x86-64|arm64]\n"
+        "       the native backend emits freestanding static ELF with "
+        "direct syscalls, no libc\n")
     sys.exit(2)
 
 if __name__ == "__main__":

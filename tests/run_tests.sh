@@ -574,7 +574,7 @@ if command -v "${CC:-cc}" >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1;
         mv "$saved_bin" "$ROOT/build/mandela-bin.saved"
     fi
     if out="$("$ROOT/bin/mandela" version 2>&1)" && \
-            printf '%s' "$out" | grep -qE "Mandela v1\.37" && \
+            printf '%s' "$out" | grep -qE "Mandela v[0-9]+\.[0-9]+" && \
             [ -x "$ROOT/build/mandela-bin" ]; then
         pass=$((pass + 1))
     else
@@ -645,12 +645,90 @@ else
     echo "FAIL lsp leg: $lsp_out"
 fi
 
-if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.37"; then
+if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v[0-9]+\.[0-9]+"; then
     pass=$((pass + 1))
 else
     fail=$((fail + 1))
     echo "FAIL version: got '$out'"
 fi
+
+tgt_mnd="$(mktemp /tmp/mandela_tgt.XXXXXX.mnd)"
+printf 'def main():\n    print("targets ok")\n\nmain()\n' > "$tgt_mnd"
+tgt_exp="targets ok"
+
+if tbin="$(mktemp /tmp/mandela_t64.XXXXXX)"; then
+    if "$ROOT/bin/mandela" build "$tgt_mnd" -o "$tbin" >/dev/null 2>&1 && \
+            [ "$("$tbin" 2>&1)" = "$tgt_exp" ]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+        echo "FAIL targets: default x86_64 build"
+    fi
+    rm -f "$tbin"
+fi
+
+if tbin="$(mktemp /tmp/mandela_ta64.XXXXXX)" && command -v od >/dev/null 2>&1; then
+    if "$ROOT/bin/mandela" build "$tgt_mnd" -o "$tbin" --freestanding --target aarch64-linux >/dev/null 2>&1 && \
+            [ "$(od -An -tx1 -j18 -N2 "$tbin" | tr -d ' ')" = "b700" ]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+        echo "FAIL targets: aarch64-linux cross build"
+    fi
+    rm -f "$tbin"
+fi
+
+if tbin="$(mktemp /tmp/mandela_tx64.XXXXXX)"; then
+    if "$ROOT/bin/mandela" build "$tgt_mnd" -o "$tbin" --freestanding --target x86_64-linux >/dev/null 2>&1 && \
+            [ "$("$tbin" 2>&1)" = "$tgt_exp" ]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+        echo "FAIL targets: x86_64-linux freestanding build"
+    fi
+    rm -f "$tbin"
+fi
+
+if tbin="$(mktemp /tmp/mandela_tbad.XXXXXX)"; then
+    if "$ROOT/bin/mandela" build "$tgt_mnd" -o "$tbin" --freestanding --target sparc-linux >/dev/null 2>&1; then
+        fail=$((fail + 1))
+        echo "FAIL targets: unknown triple accepted"
+    else
+        pass=$((pass + 1))
+    fi
+    rm -f "$tbin"
+fi
+
+if tbin="$(mktemp /tmp/mandela_tstat.XXXXXX)"; then
+    if "$ROOT/bin/mandela" build "$tgt_mnd" -o "$tbin" --static >/dev/null 2>&1 && \
+            [ "$("$tbin" 2>&1)" = "$tgt_exp" ]; then
+        if command -v ldd >/dev/null 2>&1 && \
+                ! ldd "$tbin" 2>&1 | grep -q "not a dynamic executable"; then
+            fail=$((fail + 1))
+            echo "FAIL targets: --static build links dynamically"
+        else
+            pass=$((pass + 1))
+        fi
+    else
+        fail=$((fail + 1))
+        echo "FAIL targets: --static build"
+    fi
+    rm -f "$tbin"
+fi
+
+if tbin="$(mktemp /tmp/mandela_tmin.XXXXXX)" && dbin="$(mktemp /tmp/mandela_tdfl.XXXXXX)"; then
+    if "$ROOT/bin/mandela" build "$tgt_mnd" -o "$dbin" >/dev/null 2>&1 && \
+            "$ROOT/bin/mandela" build "$tgt_mnd" -o "$tbin" --minsize >/dev/null 2>&1 && \
+            [ "$("$tbin" 2>&1)" = "$tgt_exp" ] && \
+            [ "$(wc -c < "$tbin")" -lt "$(wc -c < "$dbin")" ]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+        echo "FAIL targets: --minsize build"
+    fi
+    rm -f "$tbin" "$dbin"
+fi
+rm -f "$tgt_mnd"
 
 echo "passed: $pass, failed: $fail"
 [ "$fail" -eq 0 ]

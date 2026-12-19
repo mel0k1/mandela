@@ -9,8 +9,8 @@
 [English](README_EN.md) | Русский
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.38%20optimizer-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-496%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v1.39%20targets-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-508%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -214,6 +214,10 @@ error[E0061]: this function takes 2 arguments but 1 arguments were supplied
 ./program
 ./bin/mandela build program.mnd --emit c     # дамп промежуточного представления
 ./bin/mandela build program.mnd --emit asm   # ассемблерный листинг
+./bin/mandela build program.mnd --minsize    # сборка на размер: -Os и без символов
+./bin/mandela build program.mnd --static     # без разделяемых библиотек
+./bin/mandela build program.mnd --freestanding --target aarch64-linux
+                                             # кросс-сборка ELF под другую архитектуру
 ```
 
 Конвейер: чекер проверяет типы, бэкенд понижает AST до
@@ -278,7 +282,11 @@ error[E0061]: this function takes 2 arguments but 1 arguments were supplied
 ./bin/mandela ast file.mnd              # дамп AST в s-выражениях (отладка)
 ```
 
-## Возможности v1.36
+Ключи `build`: `--static`, `--minsize`, `--freestanding` и
+`--target x86_64-linux|aarch64-linux` описаны в разделе про сборку
+выше и в [спецификации](spec/SPEC.md).
+
+## Возможности
 
 ```mandela
 # examples/macros.mnd
@@ -374,6 +382,11 @@ print(shout!("mandela"))
   с константными аргументами (с wrapped-арифметикой как в рантайме),
   удаление недостижимого кода, мёртвых записей и неиспользуемых
   локалов перед эмиссией; поведение программы не меняется
+- Цели и переносимость (v1.39): `--target x86_64-linux|aarch64-linux`
+  для кросс-сборки без кросс-тулчейна (нативный бэкенд сам пишет ELF),
+  `--static` с замороженной libc в кэш-ключе, `--minsize` (-Os,
+  без символов и мёртвых секций), `--freestanding` - libc-free ELF с
+  прямыми системными вызовами
 - Прямой бэкенд машинного кода x86-64/ARM64 (`bootstrap/native.py`),
   `--emit c|asm|bin`
 - Тулинг: `mandela fmt`, `mandela test` с assert-модулем, LSP с
@@ -441,9 +454,9 @@ print(shout!("mandela"))
 ## Разработка
 
 ```bash
-make test        # 490 тестов: позитивные (два движка), негативные, паники,
-                 # модули, тулчейн (кэш, инкрементальность, тулинг), версия,
-                 # паритет нативной сборки и самосборка компилятора
+make test        # 508 тестов: позитивные (два движка), негативные, паники,
+                 # модули, тулчейн (кэш, инкрементальность, тулинг), цели,
+                 # версия, паритет нативной сборки и самосборка компилятора
 make reference   # питон-хостинг обязан выдать тот же код, что и нативный компилятор
 ```
 

@@ -9,8 +9,8 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.38%20optimizer-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-496%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v1.39%20targets-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-508%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -215,6 +215,10 @@ more. The full list lives in the [specification](spec/SPEC.md).
 ./program
 ./bin/mandela build program.mnd --emit c     # dump the intermediate representation
 ./bin/mandela build program.mnd --emit asm   # assembly listing
+./bin/mandela build program.mnd --minsize    # size build: -Os, no symbols
+./bin/mandela build program.mnd --static     # no shared libraries
+./bin/mandela build program.mnd --freestanding --target aarch64-linux
+                                             # cross ELF for another architecture
 ```
 
 The pipeline: the checker validates types → the backend lowers the
@@ -377,6 +381,11 @@ Toolchain:
   with constant arguments (wrapping arithmetic identical to the runtime),
   removal of unreachable code, dead stores and unused locals before
   emission; program behavior never changes
+- Targets and portability (v1.39): `--target x86_64-linux|aarch64-linux`
+  for cross builds with no cross toolchain (the native backend writes
+  the ELF itself), `--static` with frozen libc in the cache key,
+  `--minsize` (-Os, no symbols or dead sections), `--freestanding` -
+  a libc-free ELF with direct syscalls
 - A direct machine-code backend x86-64/ARM64 (`bootstrap/native.py`),
   `--emit c|asm|bin`
 - Tooling: `mandela fmt`, `mandela test` with the assert module, an LSP
@@ -444,9 +453,9 @@ Toolchain:
 ## Development
 
 ```bash
-make test        # 490 tests: positive (two engines), negative, panic,
+make test        # 508 tests: positive (two engines), negative, panic,
                  # modules, toolchain (cache, incrementality, tooling),
-                 # version, native-build parity and compiler self-build
+                 # targets, version, native-build parity and compiler self-build
 make reference   # the python host must emit the native compiler's code
 ```
 

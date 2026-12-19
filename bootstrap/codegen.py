@@ -1,14 +1,4 @@
 #!/usr/bin/env python3
-"""Mandela C backend: lowers the bootstrap AST to portable C and builds it.
-
-`mandela build program.mnd` = type-check (self-hosted compiler) -> lower to a
-single self-contained C source -> invoke the system C toolchain -> native
-executable. The runtime is built around a handful of C structs (MndValue,
-MndStr, MndList, MndStruct, MndDict); user structs become C struct definition
-tables, methods become plain functions dispatched by name at runtime.
-
-Evaluation order and panic messages mirror the bootstrap interpreter exactly.
-"""
 
 import math
 import os
@@ -18,7 +8,6 @@ import sys
 import tempfile
 
 import mandela
-
 
 class Unit:
     def __init__(self, dotted, path, items):
@@ -58,7 +47,6 @@ class Unit:
         if b is not None:
             return b
         return None
-
 
 class ModLoader:
     def __init__(self, entry_path):
@@ -179,9 +167,7 @@ class ModLoader:
         self.entry = u
         return self
 
-
 def c_str(s):
-    """Renders a Mandela string as a C string literal plus its byte length."""
     raw = s.encode("utf-8")
     out = []
     for byte in raw:
@@ -195,7 +181,6 @@ def c_str(s):
         else:
             out.append("\\%03o" % byte)
     return '"%s"' % "".join(out), len(raw)
-
 
 RUNTIME_C = r'''/* ---- Mandela runtime (v0.5) ---------------------------------- */
 #include <stdio.h>
@@ -3290,9 +3275,7 @@ static MndValue mnd_rt_args(int argc, char **argv) {
 }
 '''
 
-
 def _cg_arr_split(ty):
-    """split `[T;N]` into (T, N) on the top-level `;`, or None"""
     depth = 0
     semi = -1
     for i, c in enumerate(ty):
@@ -3305,7 +3288,6 @@ def _cg_arr_split(ty):
     if semi <= 0:
         return None
     return ty[1:semi], ty[semi + 1:-1]
-
 
 class CodeGen:
     def __init__(self):
@@ -3346,7 +3328,6 @@ class CodeGen:
         self.struct_display = {}
         self.fns = []
         self.methods = []
-
 
     def newtmp(self):
         self.tmpn += 1
@@ -3454,7 +3435,6 @@ class CodeGen:
             return self.globals[name]
         return None
 
-
     def temps(self, exprs):
         pre = []
         names = []
@@ -3478,7 +3458,6 @@ class CodeGen:
         pre, ns = self.temps(exprs)
         return "({ %s %s(%d, (const MndValue[]){%s}); })" % (
             pre, fn, len(exprs), ", ".join(ns))
-
 
     def collect(self, unit):
         for it in unit.items:
@@ -3541,7 +3520,6 @@ class CodeGen:
             elif it[0] in ("let", "const") and it[1] not in unit.lets:
                 unit.lets.append(it[1])
                 self.gdecls.append("static MndValue g_%s;" % (unit.prefix + it[1]))
-
 
     def emit_main(self, s):
         self.main.append(s)
@@ -3720,7 +3698,6 @@ class CodeGen:
         out.append("}")
         out.append("}")
 
-
     def module_ref(self, node):
         if node[0] == "var":
             for sc in self.scopes:
@@ -3754,7 +3731,6 @@ class CodeGen:
             fail("error: `%s.%s` is a struct; import it with `from` and use "
                  "`%s{...}`" % (m.dotted, node[2], node[2]))
         fail("error: cannot use module `%s` as a value" % m.dotted)
-
 
     def _lay_semi(self, s):
         depth = 0
@@ -4309,7 +4285,6 @@ class CodeGen:
             return self.calln(b, es)
         return self.calln("mnd_fn_" + name, es)
 
-
     def fn_head(self, f):
         attrs = f[8] if len(f) > 8 else []
         pre = ""
@@ -4361,7 +4336,6 @@ class CodeGen:
         self.fndefers.pop()
         self.pop_scope()
         self.cur_ret.pop()
-
 
     def scan_instantiations(self, prog):
         for u in prog.order:
@@ -4452,7 +4426,6 @@ class CodeGen:
             self.struct_lay[sym] = self.struct_lay[bsym]
         u.structmap[nm] = sym
 
-
     def pat_cond(self, pat, acc):
         kind = pat[1]
         if kind == "lit":
@@ -4503,7 +4476,6 @@ class CodeGen:
         out.append("    } else {")
         out.append('        mnd_panic("match: no arm matched the value");')
         out.append("    } });")
-
 
     def need_stmts(self, stmts, bound, out):
         for s in stmts:
@@ -4641,7 +4613,6 @@ class CodeGen:
                 cname, ", ".join("args[%d]" % i for i in range(k))))
         self.bodies.append("}")
 
-
     def generate(self, prog):
         for u in prog.order:
             self.collect(u)
@@ -4774,14 +4745,12 @@ class CodeGen:
             self.stmt(it, self.bodies)
         self.bodies.append("}")
 
-
 OPT_STATE = {
     "names": [], "nodes": [], "impure": [], "pure": [], "loopfree": [],
     "bad": [], "callees": [], "fold": [],
     "pos": 0, "blk": 0, "special": False, "locals": {}, "reads": {},
     "stores": [], "decide": {},
 }
-
 
 class _OStore:
     __slots__ = ("name", "pos", "blk", "loop", "islet", "isexpr", "node")
@@ -4795,25 +4764,20 @@ class _OStore:
         self.isexpr = isexpr
         self.node = node
 
-
 def _wrap64(v):
     v &= (1 << 64) - 1
     if v >= (1 << 63):
         v -= 1 << 64
     return v
 
-
 def _ovi(i):
     return {"done": False, "ok": True, "isb": False, "i": i, "b": False}
-
 
 def _ovb(b):
     return {"done": False, "ok": True, "isb": True, "i": 0, "b": b}
 
-
 def _ofail():
     return {"done": False, "ok": False, "isb": False, "i": 0, "b": False}
-
 
 def _olidx(name):
     try:
@@ -4821,11 +4785,9 @@ def _olidx(name):
     except ValueError:
         return -1
 
-
 def opt_run(loader):
     for u in loader.order:
         _opt_unit(u.dotted, u.items)
-
 
 def _opt_unit(dotted, items):
     S = OPT_STATE
@@ -4886,7 +4848,6 @@ def _opt_unit(dotted, items):
         S["pos"] = 0
         d[4] = _walk(d[4], False, 1)
 
-
 def _fixpoint(n):
     S = OPT_STATE
     for i in range(n):
@@ -4904,7 +4865,6 @@ def _fixpoint(n):
                         S["pure"][i] = False
                         changed = True
 
-
 def _scan_def(d, idx):
     S = OPT_STATE
     scanlocals = {}
@@ -4914,11 +4874,9 @@ def _scan_def(d, idx):
         scanlocals[p[0]] = True
     _scan_stmts(d[4], idx, False, scanlocals)
 
-
 def _scan_stmts(stmts, idx, inloop, scanlocals):
     for st in stmts:
         _scan_stmt(st, idx, inloop, scanlocals)
-
 
 def _scan_stmt(st, idx, inloop, scanlocals):
     S = OPT_STATE
@@ -4977,7 +4935,6 @@ def _scan_stmt(st, idx, inloop, scanlocals):
         return
     S["impure"][idx] = True
 
-
 def _expr_scan(e, idx):
     S = OPT_STATE
     tag = e[0]
@@ -5020,7 +4977,6 @@ def _expr_scan(e, idx):
         return
     S["impure"][idx] = True
 
-
 def _fold_items(items):
     for it in items:
         if it[0] == "def":
@@ -5033,11 +4989,9 @@ def _fold_items(items):
             if it[3] is not None:
                 _fold_expr(it[3])
 
-
 def _fold_stmts(stmts):
     for st in stmts:
         _fold_stmt(st)
-
 
 def _fold_stmt(st):
     tag = st[0]
@@ -5071,7 +5025,6 @@ def _fold_stmt(st):
     if tag == "unsafe":
         _fold_stmts(st[1])
         return
-
 
 def _fold_expr(e):
     tag = e[0]
@@ -5108,7 +5061,6 @@ def _fold_expr(e):
             _fold_expr(p[1])
         return
 
-
 def _try_fold(c):
     if c[1][0] != "var":
         return False
@@ -5139,7 +5091,6 @@ def _try_fold(c):
         c[:] = ["num", r["i"], c[2], c[3], ""]
     return True
 
-
 def _arg_val(a):
     if a[0] == "num" and a[4] == "":
         return _ovi(a[1])
@@ -5148,7 +5099,6 @@ def _arg_val(a):
     if a[0] == "un" and a[1] == "-" and a[2][0] == "num" and a[2][4] == "":
         return _ovi(_wrap64(-a[2][1]))
     return _ofail()
-
 
 def _eval_block(stmts, env, depth):
     if depth > 48:
@@ -5160,7 +5110,6 @@ def _eval_block(stmts, env, depth):
         if r["done"]:
             return r
     return _ovi(0)
-
 
 def _eval_stmt(st, env, depth):
     tag = st[0]
@@ -5202,7 +5151,6 @@ def _eval_stmt(st, env, depth):
             return _eval_block(st[2], env, depth)
         return _ovi(0)
     return _ofail()
-
 
 def _eval_expr(e, env, depth):
     tag = e[0]
@@ -5302,7 +5250,6 @@ def _eval_expr(e, env, depth):
         return _eval_block(d[4], env2, depth + 1)
     return _ofail()
 
-
 def _strip(stmts):
     out = []
     stopped = False
@@ -5314,7 +5261,6 @@ def _strip(stmts):
     for st in out:
         _strip_children(st)
     return out
-
 
 def _strip_children(st):
     tag = st[0]
@@ -5333,7 +5279,6 @@ def _strip_children(st):
     if tag == "unsafe":
         st[1] = _strip(st[1])
         return
-
 
 def _walk(stmts, inloop, phase):
     S = OPT_STATE
@@ -5355,7 +5300,6 @@ def _walk(stmts, inloop, phase):
             _children(st, inloop, 2)
     return out
 
-
 def _children(st, inloop, phase):
     tag = st[0]
     if tag == "if":
@@ -5373,7 +5317,6 @@ def _children(st, inloop, phase):
     if tag == "unsafe":
         st[1] = _walk(st[1], inloop, phase)
         return
-
 
 def _record(st, p, blk, inloop):
     S = OPT_STATE
@@ -5420,7 +5363,6 @@ def _record(st, p, blk, inloop):
         _reads_expr(st[2], p)
         return
 
-
 def _reads_target(t, p):
     S = OPT_STATE
     if t[0] == "var":
@@ -5433,7 +5375,6 @@ def _reads_target(t, p):
     if t[0] == "field":
         _reads_expr(t[1], p)
         return
-
 
 def _reads_expr(e, p):
     S = OPT_STATE
@@ -5483,7 +5424,6 @@ def _reads_expr(e, p):
             _reads_expr(pr[1], p)
         return
 
-
 def _decide_stores():
     S = OPT_STATE
     if S["special"]:
@@ -5516,7 +5456,6 @@ def _decide_stores():
             continue
         S["decide"][s.pos] = True
 
-
 def _next_store(name, p, blk):
     S = OPT_STATE
     best = S["pos"]
@@ -5526,7 +5465,6 @@ def _next_store(name, p, blk):
             best = s.pos
     return best
 
-
 def _read_between(name, p, q):
     S = OPT_STATE
     if name not in S["reads"]:
@@ -5535,7 +5473,6 @@ def _read_between(name, p, q):
         if p < r <= q:
             return True
     return False
-
 
 def _is_pure_expr(e):
     tag = e[0]
@@ -5574,11 +5511,9 @@ def _is_pure_expr(e):
         return True
     return False
 
-
 def fail(msg, code=1):
     sys.stderr.write(msg.rstrip("\n") + "\n")
     sys.exit(code)
-
 
 def usage():
     sys.stderr.write(
@@ -5588,7 +5523,6 @@ def usage():
         "  --emit asm  write assembly produced by the C toolchain (out.s)\n"
         "  --emit bin  build a native executable (default)\n")
     sys.exit(2)
-
 
 def main():
     argv = sys.argv[1:]
@@ -5683,7 +5617,6 @@ def main():
             os.remove(tmppath)
         except OSError:
             pass
-
 
 if __name__ == "__main__":
     main()

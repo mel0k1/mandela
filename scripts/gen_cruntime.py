@@ -1,10 +1,4 @@
 #!/usr/bin/env python3
-"""Extract the C runtime template from bootstrap/codegen.py into src/cruntime.mnd.
-
-The template is carried over byte-for-byte; only the Mandala string-literal
-escaping is applied (\\, ", newline, tab, CR). Regenerate after changing the
-runtime in codegen.py:  python3 scripts/gen_cruntime.py
-"""
 import re
 
 SRC = "bootstrap/codegen.py"

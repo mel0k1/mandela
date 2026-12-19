@@ -1864,3 +1864,35 @@ The pass has four parts:
 
 The `build`, `run` and `--emit c` paths run the optimizer; `check`,
 `lex`, `ast`, the LSP and the interpreter do not.
+
+## 24. Targets and portability (v1.39)
+
+`mandela build` grows three orthogonal knobs and one explicit mode:
+
+- `--target triple` selects the output architecture from a triple,
+  independent of the host. `x86_64-linux` and `aarch64-linux` are the
+  canonical triples; `x86-64-linux`, `amd64-linux`, `arm64-linux` and the
+  bare `x86_64`, `aarch64`, `x86-64`, `arm64` are accepted aliases. An
+  unknown triple is a usage error. Cross-compilation needs no cross
+  toolchain: the native backend emits the whole ELF itself, so
+  `mandela build app.mnd --freestanding --target aarch64-linux` on an
+  x86-64 host writes an `EM_AARCH64` executable that runs on any
+  aarch64-linux machine.
+- `--static` links the C backend with `-static`: the runtime, which is
+  always compiled into the binary, is joined by a frozen copy of libc
+  and libm. The result runs without any shared library on the target
+  system. The flag is part of the build cache key.
+- `--minsize` builds for size instead of speed: objects compile with
+  `-Os -ffunction-sections -fdata-sections`, the link drops section
+  garbage and the symbol table (`-s -Wl,--gc-sections`). A hello-world
+  binary goes from about 93 KB to about 18 KB. The flag is part of the
+  build cache key, so size and speed builds never share an entry.
+- `--freestanding` routes the build to the direct machine-code backend
+  (the same path as `--backend native`). The emitted ELF is position
+  fixed, statically linked and libc-free: the runtime is machine code
+  with direct syscalls, there is no dynamic loader section and no
+  interpreter. It combines with `--target` for cross builds; rodata
+  labels are 4-byte aligned so arm64 `adr` fixups stay in range.
+
+The C path keeps `--emit c|asm|bin`; the freestanding path emits only
+binaries. Both paths share the optimizer, the checker and the cache.

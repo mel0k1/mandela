@@ -13,6 +13,8 @@ NATIVE="$ROOT/bootstrap/native.py"
 ENTRY="$ROOT/src/main.mnd"
 CC_BIN="${CC:-cc}"
 LINKARGS=""
+BFLAGS="-O2"
+LSTRIP=""
 
 selfbuild_bin() {
     command -v "$CC_BIN" >/dev/null 2>&1 || return 1
@@ -48,10 +50,11 @@ native_bin() {
 }
 
 usage() {
-    echo "Mandela v1.37"
+    echo "Mandela v1.39"
     echo "usage: mandela <run|check|build|deps|lex|ast|version> <file.mnd> [args...]"
-    echo "       mandela build <file.mnd> [-o out] [--emit c|asm|bin]"
-    echo "       mandela build --backend native <file.mnd> [-o out] [--arch x86-64|arm64]"
+    echo "       mandela build <file.mnd> [-o out] [--emit c|asm|bin] [--static] [--minsize]"
+    echo "       mandela build --backend native <file.mnd> [-o out] [--target x86_64-linux|aarch64-linux]"
+    echo "       mandela build --freestanding <file.mnd> [-o out] [--target x86_64-linux|aarch64-linux]"
     echo "       mandela version"
 }
 
@@ -84,6 +87,7 @@ cache_key() {
         echo "nb-sha $nb_sha"
         echo "cc $cc_id"
         echo "link $LINKARGS"
+        echo "flags $BFLAGS"
         echo "entry $1"
         while IFS= read -r d; do
             [ -n "$d" ] || continue
@@ -113,6 +117,9 @@ wrapper_build_manifest() {
                 ;;
             "link "*)
                 [ "${line#link }" = "$LINKARGS" ] || return 1
+                ;;
+            "flags "*)
+                [ "${line#flags }" = "$BFLAGS" ] || return 1
                 ;;
             "key "*)
                 mkey="${line#key }"
@@ -157,6 +164,7 @@ cache_manifest_write_build() {
         printf 'nb %s\n' "$nb_sha"
         printf 'cc %s\n' "$cc_id"
         printf 'link %s\n' "$LINKARGS"
+        printf 'flags %s\n' "$BFLAGS"
         printf 'entry %s %s\n' "$1" "$(file_sha "$1")"
         printf 'key %s\n' "$2"
         while IFS= read -r p; do
@@ -247,7 +255,7 @@ wrapper_split_cc() {
             while [ "$(jobs -rp | wc -l)" -ge "$njobs" ]; do
                 wait -n || crc=1
             done
-            "$CC_BIN" -O2 -c -o "${cf%.c}.o" "$cf" 2> "${cf%.c}.log" &
+            "$CC_BIN" $BFLAGS -c -o "${cf%.c}.o" "$cf" 2> "${cf%.c}.log" &
         done
         while [ "$(jobs -rp | wc -l)" -gt 0 ]; do
             wait -n || crc=1
@@ -256,10 +264,10 @@ wrapper_split_cc() {
             cat "$d"/*.log 2>/dev/null >&2 || true
             return 1
         fi
-        "$CC_BIN" -O2 -o "$d/prog" "$d"/rt.o "$d"/m_*.o -lm $LINKARGS 1>&2 || return 1
+        "$CC_BIN" $BFLAGS -o "$d/prog" "$d"/rt.o "$d"/m_*.o -lm $LINKARGS $LSTRIP 1>&2 || return 1
         return 0
     fi
-    "$CC_BIN" -O2 -o "$d/prog" "$d/prog.c" -lm $LINKARGS 1>&2 || return 1
+    "$CC_BIN" $BFLAGS -o "$d/prog" "$d/prog.c" -lm $LINKARGS $LSTRIP 1>&2 || return 1
 }
 
 wrapper_check_manifest() {
@@ -589,7 +597,7 @@ case "$cmd" in
         exec python3 "$HOST" "$f" -- "$@"
         ;;
     build)
-        f=""; out=""; emit="bin"
+        f=""; out=""; emit="bin"; tgt=""; freestanding=0
         args=("$@")
         i=0
         while [ $i -lt ${#args[@]} ]; do
@@ -599,6 +607,11 @@ case "$cmd" in
                 -o*) out="${a#-o}"; i=$((i+1));;
                 --emit) emit="${args[$((i+1))]:-}"; i=$((i+2));;
                 --emit=*) emit="${a#--emit=}"; i=$((i+1));;
+                --target) tgt="${args[$((i+1))]:-}"; i=$((i+2));;
+                --target=*) tgt="${a#--target=}"; i=$((i+1));;
+                --static) LINKARGS="$LINKARGS -static"; i=$((i+1));;
+                --minsize) BFLAGS="-Os -ffunction-sections -fdata-sections"; LSTRIP="-s -Wl,--gc-sections"; i=$((i+1));;
+                --freestanding) freestanding=1; i=$((i+1));;
                 -l) LINKARGS="$LINKARGS -l${args[$((i+1))]:-}"; i=$((i+2));;
                 -L) LINKARGS="$LINKARGS -L${args[$((i+1))]:-}"; i=$((i+2));;
                 -l*|-L*) LINKARGS="$LINKARGS $a"; i=$((i+1));;
@@ -612,7 +625,7 @@ case "$cmd" in
             *) echo "error: unknown --emit value '$emit' (expected c, asm or bin)" >&2; exit 1;;
         esac
         case " $* " in
-            *" --backend native"*)
+            *" --backend native"*|*" --freestanding"*)
                 nargs=()
                 prev=""
                 seen_f=0
@@ -623,6 +636,9 @@ case "$cmd" in
                     nargs+=("$a")
                     prev=""
                 done
+                if [ -n "$tgt" ]; then
+                    nargs+=("--target" "$tgt")
+                fi
                 exec python3 "$NATIVE" "$f" "${nargs[@]}" ;;
         esac
         base="$out"
@@ -732,6 +748,7 @@ case "$cmd" in
                     cache_store "$key" "$tmpd"
                 fi
                 cp "$tmpd/prog" "$base"
+                chmod +x "$base"
             fi
             exit 0
         fi

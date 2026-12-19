@@ -1,9 +1,4 @@
 #!/usr/bin/env python3
-"""Mandela bootstrap engine: lexer, parser and tree-walking interpreter.
-
-Exists only to run the self-hosted compiler (src/*.mnd) and user programs
-until the toolchain emits native code. Not part of the language itself.
-"""
 
 import copy
 import ctypes
@@ -15,7 +10,6 @@ import sys
 import time
 import threading
 
-
 class CompileError(Exception):
     def __init__(self, msg, line, col):
         super().__init__(msg)
@@ -24,12 +18,10 @@ class CompileError(Exception):
         self.col = col
         self.file = CUR_FILE
 
-
 class Panic(Exception):
     def __init__(self, msg):
         super().__init__(msg)
         self.msg = msg
-
 
 class Fatal(Exception):
     def __init__(self, msg, code):
@@ -37,25 +29,20 @@ class Fatal(Exception):
         self.msg = msg
         self.code = code
 
-
 class ReturnEx(Exception):
     def __init__(self, value):
         self.value = value
-
 
 class ErrEx(Exception):
     def __init__(self, value):
         Exception.__init__(self)
         self.value = value
 
-
 class BreakEx(Exception):
     pass
 
-
 class ContinueEx(Exception):
     pass
-
 
 class StructDef:
     __slots__ = ("name", "fields", "methods")
@@ -65,10 +52,7 @@ class StructDef:
         self.fields = fields
         self.methods = methods
 
-
 class XStructDef(StructDef):
-    """a plain struct carrying its layout facts: type parameters (empty
-    for a concrete struct), packed flag, forced alignment"""
     __slots__ = ("tps", "packed", "align")
 
     def __init__(self, name, fields, methods, tps=(), packed=0, align=0):
@@ -77,14 +61,12 @@ class XStructDef(StructDef):
         self.packed = packed
         self.align = align
 
-
 class UStructDef(StructDef):
     __slots__ = ("is_union",)
 
     def __init__(self, name, fields):
         StructDef.__init__(self, name, fields, {})
         self.is_union = True
-
 
 class EStructDef(StructDef):
     __slots__ = ("is_enum", "variants", "varieties")
@@ -94,7 +76,6 @@ class EStructDef(StructDef):
         self.is_enum = True
         self.variants = []
         self.varieties = []
-
 
 class EDef:
     __slots__ = ("name", "variants", "sd")
@@ -122,15 +103,10 @@ class EDef:
             vals["p%d" % i] = coerce(pts[i], a) if i < len(pts) else a
         return MStruct(self.sd, vals)
 
-
 class WL(list):
-    """list value carrying an optional declared element type; the type
-    rides on the object so push and index stores can narrow bare
-    literals without ever copying the list"""
     def __init__(self, items=()):
         super().__init__(items)
         self.w = None
-
 
 def _digits_of(v):
     s = str(v)
@@ -139,20 +115,14 @@ def _digits_of(v):
         i += 1
     return s[:i] if i else s
 
-
 def wl(items, w=None):
     out = WL(items)
     out.w = w
     return out
 
-
 class WA(list):
-    """fixed-length array value: a list subclass retyped in place at a
-    typed boundary; the declared element type and length ride on the
-    object so push and pop can refuse it without copying slots"""
     n = 0
     w = None
-
 
 class MndDict:
     __slots__ = ("d", "kw", "vw")
@@ -161,7 +131,6 @@ class MndDict:
         self.d = {}
         self.kw = None
         self.vw = None
-
 
 class MndArena:
     __slots__ = ("freed", "total", "since", "gen")
@@ -174,7 +143,6 @@ class MndArena:
 
     def __deepcopy__(self, memo):
         raise Panic("an arena value cannot cross a spawn boundary")
-
 
 class MndPtr:
     __slots__ = ("slots", "ln", "off", "owner", "gen")
@@ -190,7 +158,6 @@ class MndPtr:
         return MndPtr([copy.deepcopy(s, memo) for s in self.slots],
                       self.ln, 0, None)
 
-
 class MStruct:
     __slots__ = ("sd", "vals")
 
@@ -200,7 +167,6 @@ class MStruct:
 
     def __deepcopy__(self, memo):
         return MStruct(self.sd, copy.deepcopy(self.vals, memo))
-
 
 class MUnion:
     __slots__ = ("sd", "active", "val")
@@ -213,7 +179,6 @@ class MUnion:
     def __deepcopy__(self, memo):
         return MUnion(self.sd, self.active, copy.deepcopy(self.val, memo))
 
-
 class MndAlloc:
     __slots__ = ("ar",)
 
@@ -223,7 +188,6 @@ class MndAlloc:
     def __deepcopy__(self, memo):
         raise Panic("an allocator cannot cross a spawn boundary")
 
-
 class PyMutex:
     __slots__ = ("lock",)
 
@@ -232,7 +196,6 @@ class PyMutex:
 
     def __deepcopy__(self, memo):
         return self
-
 
 class PyAtomic:
     __slots__ = ("lock", "v")
@@ -244,7 +207,6 @@ class PyAtomic:
     def __deepcopy__(self, memo):
         return self
 
-
 class PyThread:
     __slots__ = ("t", "box", "joined")
 
@@ -255,7 +217,6 @@ class PyThread:
 
     def __deepcopy__(self, memo):
         return self
-
 
 class PyBytes:
     __slots__ = ("buf",)
@@ -272,27 +233,22 @@ class PyBytes:
     def __deepcopy__(self, memo):
         return PyBytes(bytearray(self.buf))
 
-
 def _bytes_arg(v, who):
     if not isinstance(v, PyBytes):
         raise Panic("%s expects bytes" % who)
     return v
 
-
 def bi_now_millis(args, ip):
     return int(time.time() * 1000)
 
-
 def bi_mono_millis(args, ip):
     return int(time.monotonic() * 1000)
-
 
 def bi_env_get(args, ip):
     v = one_arg(args, "env_get()")
     if not isinstance(v, str):
         raise Panic("env_get expects a str")
     return os.getenv(v, "")
-
 
 def bi_env_set(args, ip):
     if len(args) != 2 or not isinstance(args[0], str) \
@@ -301,19 +257,16 @@ def bi_env_set(args, ip):
     os.environ[args[0]] = args[1]
     return None
 
-
 def _argv_list(v, who):
     if not isinstance(v, list) or not v or \
             not all(isinstance(x, str) for x in v):
         raise Panic(who)
     return v
 
-
 def bi_exec(args, ip):
     return subprocess.run(_argv_list(one_arg(args, "exec()"),
                                      "exec expects a non-empty list of strings"),
                           check=False).returncode
-
 
 def bi_exec_capture(args, ip):
     argv = _argv_list(one_arg(args, "exec_capture()"),
@@ -321,7 +274,6 @@ def bi_exec_capture(args, ip):
     raw = subprocess.run(argv, check=False,
                          stdout=subprocess.PIPE).stdout
     return raw.split(b"\x00")[0].decode("utf-8", "replace")
-
 
 def bi_list_dir(args, ip):
     v = one_arg(args, "list_dir()")
@@ -333,7 +285,6 @@ def bi_list_dir(args, ip):
         raise Panic("list_dir: cannot open directory `%s`" % v)
     return sorted(names)
 
-
 def bi_file_size(args, ip):
     v = one_arg(args, "file_size()")
     if not isinstance(v, str):
@@ -342,7 +293,6 @@ def bi_file_size(args, ip):
         return os.stat(v).st_size
     except OSError:
         return -1
-
 
 def bi_rename_file(args, ip):
     if len(args) != 2 or not isinstance(args[0], str) \
@@ -353,7 +303,6 @@ def bi_rename_file(args, ip):
         return True
     except OSError:
         return False
-
 
 def bi_remove_file(args, ip):
     v = one_arg(args, "remove_file()")
@@ -370,7 +319,6 @@ def bi_remove_file(args, ip):
     except OSError:
         return False
 
-
 def bi_bytes_new(args, ip):
     if len(args) != 2 or not is_int(args[0]) or not is_int(args[1]):
         raise Panic("bytes_new() expects two ints")
@@ -381,10 +329,8 @@ def bi_bytes_new(args, ip):
         raise Panic("byte value must be in 0..255")
     return PyBytes(bytearray([fill]) * n)
 
-
 def bi_bytes_len(args, ip):
     return len(_bytes_arg(one_arg(args, "bytes_len()"), "bytes_len").buf)
-
 
 def bi_bytes_get(args, ip):
     if len(args) != 2:
@@ -397,7 +343,6 @@ def bi_bytes_get(args, ip):
         raise Panic("index out of bounds: the len is %d but the index is %d"
                     % (len(b.buf), i))
     return b.buf[i]
-
 
 def bi_bytes_set(args, ip):
     if len(args) != 3:
@@ -414,18 +359,15 @@ def bi_bytes_set(args, ip):
     b.buf[i] = val
     return None
 
-
 def bi_str_to_bytes(args, ip):
     v = one_arg(args, "str_to_bytes()")
     if not isinstance(v, str):
         raise Panic("str_to_bytes expects a str")
     return PyBytes(bytearray(v.encode("utf-8")))
 
-
 def bi_bytes_to_str(args, ip):
     b = _bytes_arg(one_arg(args, "bytes_to_str()"), "bytes_to_str")
     return b.buf.decode("utf-8", "replace")
-
 
 def bi_read_chunk(args, ip):
     v = one_arg(args, "read_chunk()")
@@ -440,7 +382,6 @@ def bi_read_chunk(args, ip):
         return ""
     return raw.decode("utf-8", "replace")
 
-
 def bi_write_stdout(args, ip):
     v = one_arg(args, "write_stdout()")
     if not isinstance(v, str):
@@ -448,7 +389,6 @@ def bi_write_stdout(args, ip):
     sys.stdout.buffer.write(v.encode("utf-8"))
     sys.stdout.buffer.flush()
     return None
-
 
 def _spawn_share_check(v, _depth=0):
     if _depth > 100000:
@@ -479,7 +419,6 @@ def _spawn_share_check(v, _depth=0):
         _spawn_share_check(v.val, _depth + 1)
     elif isinstance(v, MndAlloc):
         raise Panic("an allocator cannot cross a spawn boundary")
-
 
 def bi_spawn(args, ip):
     if not args:
@@ -517,7 +456,6 @@ def bi_spawn(args, ip):
     th.start()
     return PyThread(th, box)
 
-
 def bi_join(args, ip):
     if not args or not isinstance(args[0], PyThread):
         raise Panic("join expects a thread handle")
@@ -528,10 +466,8 @@ def bi_join(args, ip):
     h.joined = True
     return h.box.get("r")
 
-
 def bi_mutex_new(args, ip):
     return PyMutex()
-
 
 def bi_mutex_lock(args, ip):
     if not args or not isinstance(args[0], PyMutex):
@@ -539,19 +475,16 @@ def bi_mutex_lock(args, ip):
     args[0].lock.acquire()
     return None
 
-
 def bi_mutex_unlock(args, ip):
     if not args or not isinstance(args[0], PyMutex):
         raise Panic("mutex_unlock expects a Mutex")
     args[0].lock.release()
     return None
 
-
 def bi_atomic_new(args, ip):
     if not args or not isinstance(args[0], int) or isinstance(args[0], bool):
         raise Panic("atomic_new expects an int")
     return PyAtomic(args[0])
-
 
 def bi_atomic_add(args, ip):
     if len(args) != 2 or not isinstance(args[0], PyAtomic):
@@ -560,13 +493,11 @@ def bi_atomic_add(args, ip):
         args[0].v += args[1]
     return args[0].v
 
-
 def bi_atomic_get(args, ip):
     if not args or not isinstance(args[0], PyAtomic):
         raise Panic("atomic_get expects an Atomic")
     with args[0].lock:
         return args[0].v
-
 
 def bi_atomic_set(args, ip):
     if len(args) != 2 or not isinstance(args[0], PyAtomic):
@@ -574,7 +505,6 @@ def bi_atomic_set(args, ip):
     with args[0].lock:
         args[0].v = args[1]
     return None
-
 
 class MModule:
     __slots__ = ("name", "path", "env", "members")
@@ -585,7 +515,6 @@ class MModule:
         self.env = None
         self.members = {}
 
-
 KEYWORDS = {
     "def", "return", "if", "elif", "else", "while", "for", "in", "let",
     "mut", "true", "false", "nil", "and", "or", "not", "break", "continue",
@@ -595,7 +524,6 @@ KEYWORDS = {
 
 OPS2 = ("->", "==", "!=", "<=", ">=", "..")
 OPS1 = set("+-*/%=<>()[],:.{}?;&@!")
-
 
 def strip_indent(raw):
     i = 0
@@ -614,7 +542,6 @@ def strip_indent(raw):
         else:
             break
     return raw[i:], wchars, width
-
 
 def tokenize(src):
     toks = []
@@ -759,7 +686,6 @@ def tokenize(src):
     toks.append(("eof", None, len(lines) + 1, 1))
     return toks
 
-
 def describe(t):
     tt, v = t[0], t[1]
     if tt in ("op", "kw"):
@@ -779,7 +705,6 @@ def describe(t):
     if tt == "dedent":
         return "end of block"
     return "end of file"
-
 
 class Parser:
     def __init__(self, toks):
@@ -1809,12 +1734,10 @@ class Parser:
         self.expect("op", "}", "`}`")
         return ["slit", nm, fields, name[2], name[3]]
 
-
 def _mclone(n):
     if isinstance(n, list):
         return [_mclone(x) for x in n]
     return n
-
 
 def _mac_has_fnexpr(e):
     if isinstance(e, list):
@@ -1822,7 +1745,6 @@ def _mac_has_fnexpr(e):
             return True
         return any(_mac_has_fnexpr(x) for x in e)
     return False
-
 
 def _mac_mark(e, params):
     if isinstance(e, list):
@@ -1839,7 +1761,6 @@ def _mac_mark(e, params):
             for x in e:
                 _mac_mark(x, params)
 
-
 def _mac_subst(e, pmap):
     if isinstance(e, list):
         if e and isinstance(e[0], str):
@@ -1852,7 +1773,6 @@ def _mac_subst(e, pmap):
         else:
             for x in e:
                 _mac_subst(x, pmap)
-
 
 def expand_macros(items):
     macs = {}
@@ -1867,7 +1787,6 @@ def expand_macros(items):
     for it in items:
         if it[0] != "macrodef":
             _expand_node(it, macs, 0)
-
 
 def _expand_node(e, macs, depth):
     if depth > 64:
@@ -1911,7 +1830,6 @@ def _expand_node(e, macs, depth):
         for x in e:
             _expand_node(x, macs, depth + 1)
 
-
 class Env:
     __slots__ = ("vars", "wmap", "parent", "defers")
 
@@ -1920,7 +1838,6 @@ class Env:
         self.wmap = {}
         self.parent = parent
         self.defers = None
-
 
 def type_name(v):
     if v is None:
@@ -1955,35 +1872,27 @@ def type_name(v):
         return "arena"
     return type(v).__name__
 
-
 def is_int(v):
     return isinstance(v, int) and not isinstance(v, bool)
-
 
 def is_f64(v):
     return isinstance(v, float)
 
-
 def fdiv(l, r):
-    """IEEE 754 division: 1.0/0.0 is inf, 0.0/0.0 is nan (Python raises)."""
     if r != 0.0:
         return l / r
     if l != l or l == 0.0:
         return float("nan")
     return math.copysign(math.inf, l) * math.copysign(1.0, r)
 
-
 def fmod_(l, r):
-    """C fmod() semantics: fmod(x, 0) and fmod(inf, y) are nan."""
     if l != l or r != r or math.isinf(l) or r == 0.0:
         return float("nan")
     if math.isinf(r):
         return l
     return math.fmod(l, r)
 
-
 def c_round(v):
-    """C round(): half away from zero (Python's round() is banker's)."""
     if v != v or math.isinf(v) or v == 0.0:
         return v
     f = math.floor(v)
@@ -1996,9 +1905,7 @@ def c_round(v):
         return float(f + 1)
     return float(f)
 
-
 def parse_f64_str(s):
-    """Strict decimal grammar: [+-]?(digits[.digits]?|.digits)([eE][+-]digits)?"""
     if s == "":
         raise Panic("cannot parse float from empty string")
     i, n = 0, len(s)
@@ -2029,52 +1936,36 @@ def parse_f64_str(s):
         raise Panic("invalid float literal")
     return float(s)
 
-
 def wrap64(v):
     v &= (1 << 64) - 1
     if v >= 1 << 63:
         v -= 1 << 64
     return v
 
-
 class FI(int):
-    """fixed-width integer value: a python int in range plus its width;
-    signed widths keep the wrapped signed value, u64 the true magnitude"""
 
     def __new__(cls, v, w):
         self = super().__new__(cls, v)
         self.w = w
         return self
 
-
 FI_BITS = {"i8": 8, "i16": 16, "i32": 32, "i64": 64,
            "u8": 8, "u16": 16, "u32": 32, "u64": 64}
 
-
 def fi_of(v):
-    """width carried by an int value, or None for plain int"""
     return getattr(v, "w", None)
 
-
 class F32(float):
-    """single-precision float value: the exact f32 riding as an f64"""
     __slots__ = ()
 
-
 class Own:
-    """an owned buffer: malloc-backed slots released deterministically
-    by free(); the freed flag traps every later use and every double
-    free"""
     __slots__ = ("slots", "freed")
 
     def __init__(self, slots):
         self.slots = slots
         self.freed = False
 
-
 class SL:
-    """a slice: a borrowed view over the slots of an array or another
-    slice; the base never grows, so the window stays valid"""
     __slots__ = ("w", "lo", "hi")
 
     def __init__(self, w, lo, hi):
@@ -2082,18 +1973,14 @@ class SL:
         self.lo = lo
         self.hi = hi
 
-
 def _halfeven(fr):
-    """round a non-negative Fraction to the nearest integer, ties to even"""
     q, r = divmod(fr.numerator, fr.denominator)
     twice = 2 * r
     if twice > fr.denominator or (twice == fr.denominator and q % 2 == 1):
         q += 1
     return q
 
-
 def f32_round(fr):
-    """correctly rounded f32 (as an f64) of an exact Fraction"""
     if fr == 0:
         return 0.0
     sign = -1.0 if fr < 0 else 1.0
@@ -2114,15 +2001,10 @@ def f32_round(fr):
     m = _halfeven(a * (Fraction(1) * Fraction(2) ** 149))
     return sign * float(Fraction(m) / Fraction(2) ** 149)
 
-
 def f32_from_str(text):
-    """correctly rounded f32 of a decimal literal, like C strtof"""
     return F32(f32_round(Fraction(text)))
 
-
 def f32_bin(op, l, r):
-    """f32 arithmetic: compute the exact rational result of the two f32
-    operands, round once to f32; inf and nan follow IEEE"""
     if l != l or r != r:
         return F32(float("nan"))
     if math.isinf(l) or math.isinf(r):
@@ -2156,7 +2038,6 @@ def f32_bin(op, l, r):
         res = a / b
     return F32(f32_round(res))
 
-
 def f32_rem(l, r):
     if l != l or r != r or math.isinf(l):
         return F32(float("nan"))
@@ -2166,9 +2047,7 @@ def f32_rem(l, r):
         return F32(l)
     return F32(math.fmod(l, r))
 
-
 def slice_view(base, lo, hi):
-    """bounds-checked window over an array or a slice, C-parity panics"""
     if isinstance(base, SL):
         n = base.hi - base.lo
         off = base.lo
@@ -2186,7 +2065,6 @@ def slice_view(base, lo, hi):
                     % (n, lo, hi))
     return SL(base.w if isinstance(base, SL) else base, off + lo, off + hi)
 
-
 def _ty_comma(s):
     depth = 0
     for i, c in enumerate(s):
@@ -2198,9 +2076,7 @@ def _ty_comma(s):
             return i
     return -1
 
-
 def _arr_split(ty):
-    """split `[T;N]` into (T, N) on the top-level `;`, or None"""
     if not (ty.startswith("[") and ty.endswith("]")):
         return None
     depth = 0
@@ -2216,7 +2092,6 @@ def _arr_split(ty):
         return None
     return ty[1:semi], ty[semi + 1:-1]
 
-
 def _decl_len(s, fallback):
     s = s.strip()
     try:
@@ -2224,19 +2099,13 @@ def _decl_len(s, fallback):
     except ValueError:
         return fallback
 
-
 def sd_field_ty(sd, name):
     for f in sd.fields:
         if f[0] == name:
             return f[1]
     return ""
 
-
 def coerce(ty, v):
-    """narrow a value at a typed boundary: fixed-width scalars wrap into
-    range and carry their width; containers take their declared element
-    types in place, so aliasing is never broken; a list literal sitting
-    in an array slot is retyped into a WA on the same object"""
     if ty == "" or ty is None or v is None:
         return v
     if ty in FI_BITS:
@@ -2293,7 +2162,6 @@ def coerce(ty, v):
         return v
     return v
 
-
 def fi_wrap(v, w):
     b = FI_BITS[w]
     m = v & ((1 << b) - 1)
@@ -2301,10 +2169,7 @@ def fi_wrap(v, w):
         m -= 1 << b
     return FI(m, w)
 
-
 def num_suffix(s, k, n):
-    """a width suffix must end the token: `42i8` is one literal, `42i8x`
-    stays a number followed by the identifier `i8x`"""
     if k >= n:
         return ""
     c = s[k]
@@ -2320,12 +2185,10 @@ def num_suffix(s, k, n):
             return s[k:k + 2]
     return ""
 
-
 def truthy(v):
     if not isinstance(v, bool):
         raise Panic("expected `bool`, found `%s`" % type_name(v))
     return v
-
 
 def ml_eq(a, b):
     if isinstance(a, bool) or isinstance(b, bool):
@@ -2384,10 +2247,8 @@ def ml_eq(a, b):
         return isinstance(a, float) and isinstance(b, float) and a == b
     return a == b
 
-
 def panic_index(n, i):
     raise Panic("index out of bounds: the len is %d but the index is %d" % (n, i))
-
 
 def ptr_alive(p):
     if p.owner is not None and p.owner.freed:
@@ -2395,17 +2256,14 @@ def ptr_alive(p):
     if p.owner is not None and p.gen != p.owner.gen:
         raise Panic("use of a pointer from a reset arena")
 
-
 def require_list(v):
     if not isinstance(v, list):
         raise Panic("expected a `list`, found `%s`" % type_name(v))
-
 
 def require_index(v):
     if not is_int(v):
         raise Panic("index must be `int`, found `%s`" % type_name(v))
     return v
-
 
 def format_value(v, nested=False):
     if v is None:
@@ -2463,22 +2321,18 @@ def format_value(v, nested=False):
         return "<arena>"
     return str(v)
 
-
 def one_arg(args, name):
     if len(args) != 1:
         raise Panic("%s takes exactly 1 argument but %d were given" % (name, len(args)))
     return args[0]
 
-
 def bi_print(args, ip):
     sys.stdout.write(format_value(one_arg(args, "print()")) + "\n")
     return None
 
-
 def bi_eprint(args, ip):
     sys.stderr.write(format_value(one_arg(args, "eprint()")) + "\n")
     return None
-
 
 def bi_len(args, ip):
     v = one_arg(args, "len()")
@@ -2494,10 +2348,8 @@ def bi_len(args, ip):
         return len(v.d)
     raise Panic("expected `str`, a list or a dict in len(), found `%s`" % type_name(v))
 
-
 def bi_str(args, ip):
     return format_value(one_arg(args, "str()"))
-
 
 def bi_int(args, ip):
     v = one_arg(args, "int()")
@@ -2528,7 +2380,6 @@ def bi_int(args, ip):
         return n
     raise Panic("expected `str` or `int` in int(), found `%s`" % type_name(v))
 
-
 def bi_chr(args, ip):
     v = one_arg(args, "chr()")
     if not is_int(v):
@@ -2537,7 +2388,6 @@ def bi_chr(args, ip):
         raise Panic("invalid code point in chr(): %d" % v)
     return chr(v)
 
-
 def bi_ord(args, ip):
     v = one_arg(args, "ord()")
     if not isinstance(v, str):
@@ -2545,7 +2395,6 @@ def bi_ord(args, ip):
     if len(v) != 1:
         raise Panic("expected a single-character string in ord()")
     return ord(v)
-
 
 def bi_f64(args, ip):
     v = one_arg(args, "f64()")
@@ -2559,7 +2408,6 @@ def bi_f64(args, ip):
         return parse_f64_str(v)
     raise Panic("expected `str`, `int` or `f64` in f64(), found `%s`" % type_name(v))
 
-
 def bi_stack_alloc(args, ip):
     if len(args) != 2:
         raise Panic("stack_alloc() takes exactly 2 arguments but %d were given" % len(args))
@@ -2571,7 +2419,6 @@ def bi_stack_alloc(args, ip):
     slots = [copy.deepcopy(fill) for _ in range(n)]
     return MndPtr(slots, n, 0, None)
 
-
 def bi_own_new(args, ip):
     if len(args) != 2:
         raise Panic("own_new() takes exactly 2 arguments but %d were given" % len(args))
@@ -2581,7 +2428,6 @@ def bi_own_new(args, ip):
     if n < 0:
         raise Panic("owned buffer length must not be negative")
     return Own([copy.deepcopy(fill) for _ in range(n)])
-
 
 def bi_free(args, ip):
     v = one_arg(args, "own_free()")
@@ -2593,7 +2439,6 @@ def bi_free(args, ip):
     v.freed = True
     return None
 
-
 def bi_f32(args, ip):
     v = one_arg(args, "f32()")
     if isinstance(v, F32):
@@ -2604,10 +2449,7 @@ def bi_f32(args, ip):
         return F32(f32_round(Fraction(v)))
     raise Panic("expected `int`, `f64` or `f32` in f32(), found `%s`" % type_name(v))
 
-
 def make_bi_width(w):
-    """i8() .. u64(): truncate floats through int() semantics, wrap the
-    integer payload into the target range; strings stay rejected"""
     def bi_width(args, ip):
         v = one_arg(args, w + "()")
         if is_int(v):
@@ -2616,7 +2458,6 @@ def make_bi_width(w):
             return fi_wrap(bi_int([v], ip), w)
         raise Panic("expected a number in %s(), found `%s`" % (w, type_name(v)))
     return bi_width
-
 
 def bi_abs(args, ip):
     v = one_arg(args, "abs()")
@@ -2631,7 +2472,6 @@ def bi_abs(args, ip):
         return abs(v)
     raise Panic("expected `int`, `f64`, `f32` or a fixed-width integer in abs(), found `%s`" % type_name(v))
 
-
 def bi_sqrt(args, ip):
     v = one_arg(args, "sqrt()")
     if not is_f64(v):
@@ -2639,7 +2479,6 @@ def bi_sqrt(args, ip):
     if v < 0.0:
         return float("nan")
     return math.sqrt(v)
-
 
 def bi_floor(args, ip):
     v = one_arg(args, "floor()")
@@ -2649,7 +2488,6 @@ def bi_floor(args, ip):
         return v
     return float(math.floor(v))
 
-
 def bi_ceil(args, ip):
     v = one_arg(args, "ceil()")
     if not is_f64(v):
@@ -2658,16 +2496,13 @@ def bi_ceil(args, ip):
         return v
     return float(math.ceil(v))
 
-
 def bi_round(args, ip):
     v = one_arg(args, "round()")
     if not is_f64(v):
         raise Panic("expected `f64` in round(), found `%s`" % type_name(v))
     return c_round(v)
 
-
 def fpow(a, b):
-    """math.pow() wrapped to C pow() semantics (inf/nan instead of raising)."""
     try:
         return math.pow(a, b)
     except OverflowError:
@@ -2684,7 +2519,6 @@ def fpow(a, b):
     except ZeroDivisionError:
         return float("inf")
 
-
 def bi_pow(args, ip):
     if len(args) != 2:
         raise Panic("pow() takes exactly 2 arguments but %d were given" % len(args))
@@ -2693,7 +2527,6 @@ def bi_pow(args, ip):
         raise Panic("pow() expects two `f64` arguments, found `%s` and `%s`"
                     % (type_name(a), type_name(b)))
     return fpow(a, b)
-
 
 def bi_push(args, ip):
     if len(args) != 2:
@@ -2704,7 +2537,6 @@ def bi_push(args, ip):
     args[0].append(coerce(getattr(args[0], "w", None), args[1]))
     return args[0]
 
-
 def bi_pop(args, ip):
     l = one_arg(args, "pop()")
     require_list(l)
@@ -2713,7 +2545,6 @@ def bi_pop(args, ip):
     if len(l) == 0:
         raise Panic("pop from an empty list")
     return l.pop()
-
 
 def bi_split(args, ip):
     if len(args) != 2:
@@ -2724,7 +2555,6 @@ def bi_split(args, ip):
     if sep == "":
         raise Panic("split() separator must not be empty")
     return s.split(sep)
-
 
 def bi_map(args, ip):
     if len(args) != 2:
@@ -2740,7 +2570,6 @@ def bi_map(args, ip):
     for item in lst:
         out.append(ip.call_fn(f, None, [item], "map"))
     return out
-
 
 def bi_filter(args, ip):
     if len(args) != 2:
@@ -2762,7 +2591,6 @@ def bi_filter(args, ip):
             out.append(item)
     return out
 
-
 def bi_sort(args, ip):
     v = one_arg(args, "sort()")
     if not isinstance(v, list) or isinstance(v, WA):
@@ -2772,7 +2600,6 @@ def bi_sort(args, ip):
             raise Panic("sort() cannot order `%s` values" % type_name(x))
     return wl(sorted(v, key=lambda x: (x is False, x is True, x)),
               getattr(v, "w", None))
-
 
 def bi_substr(args, ip):
     if len(args) != 3:
@@ -2790,7 +2617,6 @@ def bi_substr(args, ip):
         return ""
     return s[start:start + ln]
 
-
 def bi_read_file(args, ip):
     p = one_arg(args, "read_file()")
     if not isinstance(p, str):
@@ -2801,20 +2627,17 @@ def bi_read_file(args, ip):
     except (OSError, UnicodeDecodeError):
         raise Fatal("error: cannot read file '%s'" % p, 1)
 
-
 def bi_file_exists(args, ip):
     p = one_arg(args, "file_exists()")
     if not isinstance(p, str):
         raise Panic("file_exists() expects a `str` path")
     return os.path.isfile(p)
 
-
 def bi_dir_exists(args, ip):
     p = one_arg(args, "dir_exists()")
     if not isinstance(p, str):
         raise Panic("dir_exists() expects a `str` path")
     return os.path.isdir(p)
-
 
 def bi_write_file(args, ip):
     if len(args) != 2:
@@ -2828,7 +2651,6 @@ def bi_write_file(args, ip):
     except OSError:
         raise Fatal("error: cannot write file '%s'" % p, 1)
     return None
-
 
 def bi_range(args, ip):
     if len(args) < 1 or len(args) > 3:
@@ -2844,20 +2666,17 @@ def bi_range(args, ip):
         return range(args[0], args[1])
     return range(args[0], args[1], args[2])
 
-
 def bi_fatal(args, ip):
     msg = one_arg(args, "fatal()")
     if not isinstance(msg, str):
         raise Panic("fatal() expects a `str` message")
     raise Fatal(msg, 1)
 
-
 def bi_exit(args, ip):
     code = one_arg(args, "exit()")
     if not is_int(code):
         raise Panic("exit() expects an `int` code")
     raise Fatal(None, code)
-
 
 def bi_alloc(args, ip):
     if len(args) != 2:
@@ -2869,12 +2688,10 @@ def bi_alloc(args, ip):
         raise Panic("ptr length must not be negative")
     return MndPtr([fill] * n, n, 0, None)
 
-
 def bi_arena_new(args, ip):
     if args:
         raise Panic("arena_new() takes exactly 0 arguments but %d were given" % len(args))
     return MndArena()
-
 
 def bi_arena_alloc(args, ip):
     if len(args) != 3:
@@ -2893,7 +2710,6 @@ def bi_arena_alloc(args, ip):
     p.gen = a.gen
     return p
 
-
 def bi_arena_free(args, ip):
     a = one_arg(args, "arena_free()")
     if not isinstance(a, MndArena):
@@ -2902,7 +2718,6 @@ def bi_arena_free(args, ip):
         raise Panic("double free of an arena")
     a.freed = True
     return a.total
-
 
 def bi_alloc_new(args, ip):
     if len(args) != 1:
@@ -2914,12 +2729,10 @@ def bi_alloc_new(args, ip):
         raise Panic("use of a freed arena")
     return MndAlloc(a)
 
-
 def _alloc_arg(v, who):
     if not isinstance(v, MndAlloc):
         raise Panic("%s expects an `Allocator`, found `%s`" % (who, type_name(v)))
     return v.ar
-
 
 def bi_alloc_alloc(args, ip):
     if len(args) != 3:
@@ -2937,7 +2750,6 @@ def bi_alloc_alloc(args, ip):
     p.gen = ar.gen
     return p
 
-
 def bi_alloc_reset(args, ip):
     al = one_arg(args, "alloc_reset()")
     ar = _alloc_arg(al, "alloc_reset()")
@@ -2948,7 +2760,6 @@ def bi_alloc_reset(args, ip):
     ar.gen += 1
     return released
 
-
 def bi_alloc_free(args, ip):
     al = one_arg(args, "alloc_free()")
     ar = _alloc_arg(al, "alloc_free()")
@@ -2957,19 +2768,16 @@ def bi_alloc_free(args, ip):
     ar.freed = True
     return ar.total
 
-
 def bi_alloc_total(args, ip):
     al = one_arg(args, "alloc_total()")
     ar = _alloc_arg(al, "alloc_total()")
     return ar.total
-
 
 def bi_union_active(args, ip):
     v = one_arg(args, "union_active()")
     if not isinstance(v, MUnion):
         raise Panic("union_active() expects a union, found `%s`" % type_name(v))
     return v.sd.fields[v.active][0]
-
 
 def bi_ptr_len(args, ip):
     v = one_arg(args, "ptr_len()")
@@ -2980,7 +2788,6 @@ def bi_ptr_len(args, ip):
         raise Panic("null pointer access")
     raise Panic("expected a `ptr` in `ptr_len`, found `%s`" % type_name(v))
 
-
 def bi_is_null(args, ip):
     v = one_arg(args, "is_null()")
     if v is None:
@@ -2989,37 +2796,30 @@ def bi_is_null(args, ip):
         return False
     raise Panic("expected a `ptr` in `is_null`, found `%s`" % type_name(v))
 
-
 def m_arity(args, n, name):
     if len(args) != n:
         raise Panic("%s() takes exactly %d argument%s but %d were given"
                     % (name, n, "" if n == 1 else "s", len(args)))
-
 
 def require_key(v, name):
     if not is_int(v) and not isinstance(v, str):
         raise Panic("dict key must be `str` or `int`, found `%s`" % type_name(v))
     return v
 
-
 def sm_upper(s, args):
     m_arity(args, 0, "upper")
     return s.upper()
-
 
 def sm_lower(s, args):
     m_arity(args, 0, "lower")
     return s.lower()
 
-
 def sm_trim(s, args):
     m_arity(args, 0, "trim")
     return s.strip()
 
-
 def sm_split(s, args):
     return bi_split([s] + list(args), None)
-
 
 def sm_contains(s, args):
     m_arity(args, 1, "contains")
@@ -3027,20 +2827,17 @@ def sm_contains(s, args):
         raise Panic("contains() expects a `str` argument")
     return args[0] in s
 
-
 def sm_starts_with(s, args):
     m_arity(args, 1, "starts_with")
     if not isinstance(args[0], str):
         raise Panic("starts_with() expects a `str` argument")
     return s.startswith(args[0])
 
-
 def sm_ends_with(s, args):
     m_arity(args, 1, "ends_with")
     if not isinstance(args[0], str):
         raise Panic("ends_with() expects a `str` argument")
     return s.endswith(args[0])
-
 
 def sm_replace(s, args):
     m_arity(args, 2, "replace")
@@ -3051,13 +2848,11 @@ def sm_replace(s, args):
         raise Panic("replace() old must not be empty")
     return s.replace(old, new)
 
-
 def sm_find(s, args):
     m_arity(args, 1, "find")
     if not isinstance(args[0], str):
         raise Panic("find() expects a `str` argument")
     return s.find(args[0])
-
 
 def sm_find_from(s, args):
     m_arity(args, 2, "find_from")
@@ -3070,10 +2865,8 @@ def sm_find_from(s, args):
         return -1
     return s.find(args[0], start)
 
-
 def sm_substr(s, args):
     return bi_substr([s] + list(args), None)
-
 
 def sm_repeat(s, args):
     m_arity(args, 1, "repeat")
@@ -3082,11 +2875,9 @@ def sm_repeat(s, args):
                     % type_name(args[0]))
     return s * args[0] if args[0] > 0 else ""
 
-
 def sm_chars(s, args):
     m_arity(args, 0, "chars")
     return list(s)
-
 
 STR_METHODS = {
     "upper": sm_upper, "lower": sm_lower, "trim": sm_trim, "split": sm_split,
@@ -3095,34 +2886,27 @@ STR_METHODS = {
     "substr": sm_substr, "repeat": sm_repeat, "chars": sm_chars,
 }
 
-
 def dm_keys(d, args):
     m_arity(args, 0, "keys")
     return list(d.d.keys())
-
 
 def dm_values(d, args):
     m_arity(args, 0, "values")
     return list(d.d.values())
 
-
 def dm_has(d, args):
     m_arity(args, 1, "has")
     return require_key(args[0], "has") in d.d
-
 
 def dm_remove(d, args):
     m_arity(args, 1, "remove")
     return d.d.pop(require_key(args[0], "remove"), _MISSING) is not _MISSING
 
-
 _MISSING = object()
-
 
 DICT_METHODS = {
     "keys": dm_keys, "values": dm_values, "has": dm_has, "remove": dm_remove,
 }
-
 
 def call_str_method(s, name, args):
     fn = STR_METHODS.get(name)
@@ -3130,18 +2914,15 @@ def call_str_method(s, name, args):
         raise Panic("no method `%s` on type `str`" % name)
     return fn(s, args)
 
-
 def call_dict_method(d, name, args):
     fn = DICT_METHODS.get(name)
     if fn is None:
         raise Panic("no method `%s` on type `dict`" % name)
     return fn(d, args)
 
-
 def _need_stmts(stmts, bound, out):
     for s in stmts:
         _need_stmt(s, bound, out)
-
 
 def _need_stmt(s, bound, out):
     t = s[0]
@@ -3171,7 +2952,6 @@ def _need_stmt(s, bound, out):
         _need_stmts(s[3], bound | {s[1]}, out)
     elif t == "unsafe":
         _need_stmts(s[1], bound, out)
-
 
 def _need_expr(e, bound, out):
     if e is None or not isinstance(e, list):
@@ -3206,7 +2986,6 @@ def _need_expr(e, bound, out):
             _need_expr(f[1], bound, out)
     elif t == "fnexpr":
         _need_stmts(e[3], bound | set(p[0] for p in e[1]), out)
-
 
 BUILTINS = {
     "print": bi_print, "eprint": bi_eprint, "len": bi_len, "str": bi_str,
@@ -3247,7 +3026,6 @@ BUILTINS["stack_alloc"] = bi_stack_alloc
 
 for _w in ("i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"):
     BUILTINS[_w] = make_bi_width(_w)
-
 
 class Interp:
     def __init__(self, argv):
@@ -4307,9 +4085,7 @@ class Interp:
             return l >= r
         raise Panic("interpreter error: unknown operator '%s'" % op)
 
-
 CUR_FILE = "<unknown>"
-
 
 def run_files(files, argv):
     global CUR_FILE
@@ -4321,7 +4097,6 @@ def run_files(files, argv):
     ip.cur_dir = [ip.entry_dir]
     ip.load_unit("", files[0], 1, 1, menv=ip.genv)
     CUR_FILE = files[0]
-
 
 def main_work(argv):
     args = argv[1:]
@@ -4362,7 +4137,6 @@ def main_work(argv):
         sys.stderr.write("error: `continue` outside of a loop\n")
         return 1
 
-
 def main():
     for mb in (512, 256, 64):
         try:
@@ -4385,7 +4159,6 @@ def main():
     t.start()
     t.join()
     sys.exit(holder["code"])
-
 
 if __name__ == "__main__":
     main()
