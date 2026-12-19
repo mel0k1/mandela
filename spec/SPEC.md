@@ -28,14 +28,17 @@ Identifiers match `[A-Za-z_][A-Za-z0-9_]*`. The reserved words are:
 ```text
 def  return  if  elif  else  while  for  in  let  mut  struct
 true  false  nil  and  or  not  break  continue  unsafe
-import  from  as
+import  from  as  match  case  enum  defer  union  const  macro
 ```
 
 ### 1.4 Operators and punctuation
 
 ```text
 +  -  *  /  %  =  ==  !=  <  <=  >  >=  ->  (  )  [  ]  {  }  ,  :  .  ;  ..  &
+@  !
 ```
+
+`@` introduces a declaration attribute; `!` marks a macro call.
 
 ### 1.5 Literals
 
@@ -233,6 +236,75 @@ const W = 2 < 3 and not false   # arithmetic, comparisons, logic all fold
   array lengths (`let buf: [int; SIZE]`) and as a const type argument.
   Imported constants carry their folded value across `from` imports.
 - Assignment to a constant is `E0384` (it is never mutable).
+
+### 3.2 Macros
+
+```text
+macro sq(x) = x * x
+macro greet(name) = "hello, " + name + "!"
+macro hyp(a, b) = sq!(a) + sq!(b)
+
+let n = sq!(6)          # 36
+const FOLDED = sq!(3)   # folds to 9 at compile time
+```
+
+- A macro is a top-level declaration: `macro name(p1, p2) = <expression>`.
+  The body is a single expression without `fn` lambdas (`E0645` otherwise)
+  and may reference its parameters, top-level names (functions, constants,
+  enums, modules) and built-ins.
+- A call is `name!(args)`. Expansion rewrites the call node into a clone of
+  the body with parameter references replaced by the argument expressions,
+  before the checker runs, so the expansion is type checked like ordinary
+  code and costs nothing at runtime.
+- Hygiene: identifiers of the body resolve at the definition site. A local
+  of the caller with the same name as a top-level name used by the body
+  does not capture the expansion; the expanded references stay global.
+- Arguments are substituted as expressions: an argument used twice in the
+  body is evaluated twice, so an argument with side effects should be
+  bound to a `let` by the caller first.
+- Macros are module-local: `name!` resolves only against the macros of the
+  current module (`E0646` otherwise) and cannot cross `import`. A name may
+  denote either a macro or a function, not both (`E0644`, `E0428`).
+- Arity is exact (`E0061`). An expansion chain longer than 64 nested
+  expansions is rejected as a suspected recursive macro (`E0649`).
+
+### 3.3 Attributes on declarations
+
+```text
+@packed
+struct P:
+    a: u8
+    b: u32
+
+@inline
+def fast(a: int, b: int) -> int:
+    return a + b
+
+@noinline
+@deprecated
+def old_path() -> int:
+    return 1
+
+struct Vec:
+    x: int
+    y: int
+
+    @inline
+    def len2(self) -> int:
+        return self.x * self.x + self.y * self.y
+```
+
+- One attribute per line, directly above the declaration. The known
+  attributes are `packed`, `align`, `inline`, `noinline`, `deprecated`;
+  anything else is a parse error.
+- `packed` and `align(N)` apply to structs only (see section 5).
+- `inline` and `noinline` apply to functions and methods and carry into
+  the emitted C (`static inline`, `__attribute__((noinline))`); combining
+  them on one declaration is `E0650`.
+- `deprecated` applies to functions and methods; every call site produces
+  a `warning: use of deprecated function` diagnostic that rides the usual
+  warning machinery (module cache replays it).
+- Attributes on any other declaration kind are a parse error.
 
 ## 4. Functions
 

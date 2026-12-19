@@ -41,7 +41,7 @@ def fm_space(pk: str, pv: str, ck: str, cv: str, p_un: bool) -> bool:
     if p_un:
         return false
     if ck == "op":
-        if cv == ")" or cv == "]" or cv == "}" or cv == "," or cv == ":" or cv == "." or cv == "@":
+        if cv == ")" or cv == "]" or cv == "}" or cv == "," or cv == ":" or cv == "." or cv == "@" or cv == "!":
             return false
         if cv == "(":
             return false
@@ -54,7 +54,7 @@ def fm_space(pk: str, pv: str, ck: str, cv: str, p_un: bool) -> bool:
                 return false
             return true
     if pk == "op":
-        if pv == "(" or pv == "[" or pv == "{" or pv == "." or pv == "#" or pv == "@":
+        if pv == "(" or pv == "[" or pv == "{" or pv == "." or pv == "#" or pv == "@" or pv == "!":
             return false
     return true
 

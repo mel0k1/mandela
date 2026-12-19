@@ -1,0 +1,3 @@
+def main():
+    print(nope!(1))
+main()

@@ -9,8 +9,8 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.35%20const-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-470%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v1.36%20macros-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-491%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -281,25 +281,34 @@ binary, the wrapper builds one through the seed on first use.
 ./bin/mandela ast file.mnd              # AST dump as s-expressions (debug)
 ```
 
-## v1.35 features
+## v1.36 features
 
 ```mandela
-# examples/const_eval.mnd
-const SIZE = 10
+# examples/macros.mnd
+macro sq(x) = x * x
+macro shout(s) = louder(s)      # the body calls an ordinary function
 
-const def fact(n: int) -> int:
-    let mut r = 1
-    let mut i = 2
-    while i <= n:
-        r = r * i
-        i = i + 1
-    return r
+const LIMIT = sq!(9)            # a macro call folds into a constant
 
-const SIX = fact(3)
+@inline
+def louder(s: str) -> str:
+    return s + "!"
 
-let buf: [int; SIZE] = [2, 4, 6, 8, 12, 14, 16, 18, 22, 24]
-print(total[SIZE](buf))
-let a: i8 = 60 + 60          # folding: a width overflow is caught at compile time
+struct Vec:
+    x: int
+    y: int
+
+    @inline
+    def len2(self) -> int:
+        return self.x * self.x + self.y * self.y
+
+@deprecated
+def old_path() -> int:
+    return 1
+
+print(sq!(12))                  # expansion in the checker, zero runtime cost
+print(LIMIT)
+print(shout!("mandela"))
 ```
 
 Language:
@@ -324,6 +333,16 @@ Language:
   `dot[FOUR](a, b)`; the substitution rewrites array lengths in fields,
   parameters and return types; a const parameter lives in types, `len()`
   gives the runtime length
+- Macros (v1.36): `macro sq(x) = x * x`, called as `sq!(6)`. Expansion
+  over the AST in the checker before type checking, hygiene: body
+  identifiers resolve at the definition site, caller locals never capture
+  them; an argument is substituted as an expression (used twice - evaluated
+  twice); a macro call folds into a `const`; expansion costs nothing at
+  runtime
+- Attributes on declarations (v1.36): `@inline`, `@noinline`, `@deprecated`
+  on functions and methods next to `@packed`/`@align` on structs;
+  `@deprecated` warns at every call site, `inline` and `noinline` carry
+  into the emitted C (`static inline`, `__attribute__((noinline))`)
 - First-class functions: values, lambdas, closures capturing by value,
   calls through any expression (`fns[0](10)`)
 - `match` with literal, variant, binding and wildcard patterns, static

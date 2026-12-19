@@ -1,0 +1,1 @@
+error[E0645]: macro bodies may only reference their parameters and top-level names, found `mystery`

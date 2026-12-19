@@ -1,0 +1,49 @@
+macro sq(x) = x * x
+macro neg(x) = 0 - x
+macro greet(name) = "hello, " + name + "!"
+macro hyp(a, b) = sq!(a) + sq!(b)
+macro positive(n) = n > 0
+
+const BASE = 7
+const FOLDED = sq!(6)
+
+macro seventh() = BASE + 1
+
+def tag_it(s: str) -> str:
+    return s
+
+macro seen(s) = tag_it(s)
+
+struct P:
+    x: int
+    y: int
+
+macro px(p) = p.x
+
+def main():
+    print(sq!(6))
+    print(FOLDED)
+    print(neg!(3))
+    print(greet!("world"))
+    print(hyp!(2, 3))
+    print(positive!(5))
+    print(positive!(0 - 1))
+    print(seventh!())
+    let p = P{x: 11, y: 22}
+    print(px!(p))
+    let BASE = 99
+    print(BASE)
+    print(seventh!())
+    defer seen!("bye")
+    let mut i = 1
+    let mut acc = 0
+    while i <= 5:
+        acc = acc + sq!(i)
+        i = i + 1
+    print(acc)
+    print(sq!(sq!(3)))
+    print(len(greet!("mandela")))
+    let mut xs = [1, 2, 3]
+    push(xs, sq!(4))
+    print(xs[3])
+main()

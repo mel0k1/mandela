@@ -1,4 +1,3 @@
-from ast import Pair
 
 struct JVal:
     tag: str

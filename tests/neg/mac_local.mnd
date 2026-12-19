@@ -1,0 +1,5 @@
+macro bad(x) = x + mystery
+
+def main():
+    print(bad!(1))
+main()

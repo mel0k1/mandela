@@ -1,0 +1,5 @@
+macro val(x) = x + 1
+
+def main():
+    defer val!(1)
+main()

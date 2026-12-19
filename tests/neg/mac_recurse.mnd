@@ -1,0 +1,5 @@
+macro r(x) = r!(x)
+
+def main():
+    print(r!(1))
+main()

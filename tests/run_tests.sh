@@ -582,7 +582,7 @@ if command -v "${CC:-cc}" >/dev/null 2>&1; then
         mv "$saved_bin" "$ROOT/build/mandela-bin.saved"
     fi
     if out="$("$ROOT/bin/mandela" version 2>&1)" && \
-            printf '%s' "$out" | grep -qE "Mandela v1\.35" && \
+            printf '%s' "$out" | grep -qE "Mandela v1\.36" && \
             [ -x "$ROOT/build/mandela-bin" ]; then
         pass=$((pass + 1))
     else
@@ -653,7 +653,7 @@ else
     echo "FAIL lsp leg: $lsp_out"
 fi
 
-if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.35"; then
+if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.36"; then
     pass=$((pass + 1))
 else
     fail=$((fail + 1))

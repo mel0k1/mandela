@@ -1,4 +1,4 @@
-from ast import Node, Pair, EnumDef, EVar, mk_enumdef, mk_evar, mk_pair, Binding, FnSig, StructDef, MethSig, FieldDef, LetSig, SubRef, ModRec, Saved, mk_fnsig, mk_structdef, mk_fielddef, mk_methsig, mk_binding, mk_letsig, mk_subref, mk_modrec, mk_saved
+from ast import Node, Pair, EnumDef, EVar, mk_enumdef, mk_evar, mk_pair, mk_node, Binding, FnSig, StructDef, MethSig, FieldDef, LetSig, SubRef, ModRec, Saved, mk_fnsig, mk_structdef, mk_fielddef, mk_methsig, mk_binding, mk_letsig, mk_subref, mk_modrec, mk_saved
 from err import fmt_error, err_set_source, err_cur_path, err_cur_lines, arg_word, arg_tword
 import parser
 
@@ -36,6 +36,8 @@ let mut c_skip: list[str] = []
 let mut c_skipwarn: list[str] = []
 let mut c_report = false
 let mut c_quiet = false
+let mut c_macros: dict[str, Node] = {}
+let mut CK_MACDEPTH: int = 0
 
 let CK_BUILTINS = ["print", "eprint", "len", "str", "int", "f64", "chr", "ord",
                    "push", "pop", "split", "substr", "read_file", "write_file",
@@ -1111,19 +1113,226 @@ def ck_elem(t: str) -> str:
     return substr(t, 5, len(t) - 6)
 
 def ck_declare(name: str, ty: str, is_mut: bool, kind: str, line: int, col: int):
-    if ck_find_fn(name) != nil:
+    if ck_find_fn(name) != nil or ck_mac_exists(name):
         ck_err("E0428", "the name `" + name + "` is defined multiple times", line, col)
         return
     push(c_scopes[len(c_scopes) - 1], mk_binding(name, ty, is_mut, kind, c_lamdepth, line, col, ""))
 
 def ck_declare_const(name: str, ty: str, cv: str, line: int, col: int):
-    if ck_find_fn(name) != nil:
+    if ck_find_fn(name) != nil or ck_mac_exists(name):
         ck_err("E0428", "the name `" + name + "` is defined multiple times", line, col)
         return
     push(c_scopes[len(c_scopes) - 1], mk_binding(name, ty, false, "const", c_lamdepth, line, col, cv))
 
 def ck_new_scope() -> list[Binding]:
     return []
+
+def ck_lookup_global(name: str) -> Binding:
+    let sc = c_scopes[0]
+    let mut i = len(sc) - 1
+    while i >= 0:
+        let b = sc[i]
+        if len(b.name) == len(name) and b.name == name:
+            return b
+        i = i - 1
+    return nil
+
+def ck_mac_key(name: str) -> str:
+    return err_cur_path() + "|" + name
+
+def ck_mac_exists(name: str) -> bool:
+    return c_macros.has(ck_mac_key(name))
+
+def ck_declare_macro(d: Node):
+    let key = ck_mac_key(d.s1)
+    if c_macros.has(key) or ck_is_builtin(d.s1):
+        ck_err("E0644", "the macro `" + d.s1 + "` is defined multiple times", d.line, d.col)
+        return
+    let mut seen: list[str] = []
+    for p in d.ps:
+        if ck_in_list(seen, p.a):
+            ck_err("E0403", "the name `" + p.a + "` is already used for a parameter of this macro", p.line, p.col)
+        else:
+            push(seen, p.a)
+    c_macros[key] = d
+
+def ck_mac_free_ok(name: str) -> bool:
+    if ck_find_fn(name) != nil or ck_find_enum(name) != nil:
+        return true
+    return ck_lookup_global(name) != nil
+
+def ck_mac_mark(e: Node, params: list[str]):
+    if e == nil:
+        return
+    let tag = e.tag
+    if tag == "var":
+        if ck_in_list(params, e.s1) or e.b1:
+            return
+        if not ck_mac_free_ok(e.s1):
+            ck_err("E0645", "macro bodies may only reference their parameters and top-level names, found `" + e.s1 + "`", e.line, e.col)
+            return
+        e.b1 = true
+        return
+    if tag == "fnexpr":
+        ck_err("E0645", "macro bodies are single expressions and cannot contain `fn` expressions", e.line, e.col)
+        return
+    if tag == "bin" or tag == "un" or tag == "field" or tag == "question":
+        ck_mac_mark(e.x, params)
+        if tag == "bin":
+            ck_mac_mark(e.y, params)
+        return
+    if tag == "index":
+        ck_mac_mark(e.x, params)
+        ck_mac_mark(e.y, params)
+        return
+    if tag == "rng":
+        ck_mac_mark(e.x, params)
+        ck_mac_mark(e.y, params)
+        return
+    if tag == "call":
+        ck_mac_mark(e.x, params)
+        for a in e.xs:
+            ck_mac_mark(a, params)
+        return
+    if tag == "list":
+        for it in e.xs:
+            ck_mac_mark(it, params)
+        return
+    if tag == "dict" or tag == "slit":
+        for pr in e.ps:
+            if tag == "dict":
+                ck_mac_mark(pr.k, params)
+            ck_mac_mark(pr.v, params)
+        return
+    if tag == "mac":
+        for a in e.xs:
+            ck_mac_mark(a, params)
+        return
+
+def ck_clone_node(e: Node) -> Node:
+    if e == nil:
+        return nil
+    let mut n = mk_node(e.tag, e.line, e.col)
+    n.s1 = e.s1
+    n.s2 = e.s2
+    n.b1 = e.b1
+    n.i1 = e.i1
+    n.f1 = e.f1
+    n.tps = e.tps
+    n.tas = e.tas
+    if e.x != nil:
+        n.x = ck_clone_node(e.x)
+    if e.y != nil:
+        n.y = ck_clone_node(e.y)
+    for it in e.xs:
+        push(n.xs, ck_clone_node(it))
+    for pr in e.ps:
+        push(n.ps, ck_clone_pair(pr))
+    return n
+
+def ck_clone_pair(p: Pair) -> Pair:
+    let mut q = mk_pair(p.a, p.b, p.m, p.line, p.col)
+    if p.k != nil:
+        q.k = ck_clone_node(p.k)
+    if p.v != nil:
+        q.v = ck_clone_node(p.v)
+    return q
+
+def ck_copy_into(dst: Node, src: Node):
+    dst.tag = src.tag
+    dst.s1 = src.s1
+    dst.s2 = src.s2
+    dst.b1 = src.b1
+    dst.i1 = src.i1
+    dst.f1 = src.f1
+    dst.x = src.x
+    dst.y = src.y
+    dst.xs = src.xs
+    dst.ps = src.ps
+    dst.tps = src.tps
+    dst.tas = src.tas
+    dst.line = src.line
+    dst.col = src.col
+
+def ck_mac_subst(e: Node, params: list[Pair], args: list[Node]):
+    let tag = e.tag
+    if tag == "var":
+        let mut i = 0
+        while i < len(params):
+            if params[i].a == e.s1:
+                ck_copy_into(e, ck_clone_node(args[i]))
+                return
+            i = i + 1
+        return
+    if tag == "bin" or tag == "un" or tag == "field" or tag == "question":
+        ck_mac_subst(e.x, params, args)
+        if tag == "bin":
+            ck_mac_subst(e.y, params, args)
+        return
+    if tag == "index":
+        ck_mac_subst(e.x, params, args)
+        ck_mac_subst(e.y, params, args)
+        return
+    if tag == "rng":
+        ck_mac_subst(e.x, params, args)
+        ck_mac_subst(e.y, params, args)
+        return
+    if tag == "call":
+        ck_mac_subst(e.x, params, args)
+        for a in e.xs:
+            ck_mac_subst(a, params, args)
+        return
+    if tag == "list":
+        for it in e.xs:
+            ck_mac_subst(it, params, args)
+        return
+    if tag == "dict" or tag == "slit":
+        for pr in e.ps:
+            if tag == "dict":
+                ck_mac_subst(pr.k, params, args)
+            ck_mac_subst(pr.v, params, args)
+        return
+    if tag == "mac":
+        for a in e.xs:
+            ck_mac_subst(a, params, args)
+        return
+
+def ck_expand(node: Node) -> str:
+    let key = ck_mac_key(node.s1)
+    if not c_macros.has(key):
+        ck_err("E0646", "cannot find macro `" + node.s1 + "` in this module; macros are module-local and cannot be imported", node.line, node.col)
+        for a in node.xs:
+            ck_expr(a)
+        node.ty = "int"
+        return "int"
+    let mut d = c_macros[key]
+    if len(node.xs) != len(d.ps):
+        ck_err("E0061", "macro `" + node.s1 + "` takes " + arg_word(len(d.ps)) + " but " + str(len(node.xs)) + " arguments were supplied", node.line, node.col)
+        for a in node.xs:
+            ck_expr(a)
+        node.ty = "int"
+        return "int"
+    if d.i1 == 0:
+        let mut params: list[str] = []
+        for p in d.ps:
+            push(params, p.a)
+        ck_mac_mark(d.x, params)
+        d.i1 = 1
+    if CK_MACDEPTH > 64:
+        ck_err("E0649", "macro expansion depth exceeded; a macro probably expands into itself", node.line, node.col)
+        node.ty = "int"
+        return "int"
+    CK_MACDEPTH = CK_MACDEPTH + 1
+    let mline = node.line
+    let mcol = node.col
+    let body = ck_clone_node(d.x)
+    ck_mac_subst(body, d.ps, node.xs)
+    ck_copy_into(node, body)
+    node.line = mline
+    node.col = mcol
+    let t = ck_expr(node)
+    CK_MACDEPTH = CK_MACDEPTH - 1
+    return t
 
 def ck_scope_of(b: Binding) -> int:
     let mut si = len(c_scopes) - 1
@@ -1154,6 +1363,8 @@ def ck_defer(node: Node):
     
     
     
+    if node.x.tag == "mac":
+        ck_expand(node.x)
     if c_fn == false:
         ck_err("E0626", "`defer` is only allowed inside a function", node.line, node.col)
         ck_expr(node.x)
@@ -1292,6 +1503,8 @@ def ck_loading_has(path: str) -> bool:
     return false
 
 def ck_check_sig(f: FnSig, args: list[Node], tas: list[str], pos: list[int]) -> str:
+    if f.d != nil and ck_in_list(f.d.tas, "deprecated"):
+        push(c_warns, fmt_error("warning", "", "use of deprecated function `" + f.name + "`", pos[0], pos[1]))
     let mut ptypes = f.ptypes
     let mut ret = f.ret
     if len(f.tps) > 0:
@@ -1673,6 +1886,9 @@ def ck_collect_items(items: list[Node]):
         elif it.tag == "from":
             ck_do_from(it)
     for it in items:
+        if it.tag == "macrodef":
+            ck_declare_macro(it)
+    for it in items:
         if it.tag == "struct":
             ck_declare_struct(it)
     for it in items:
@@ -1705,7 +1921,7 @@ def ck_verify_items(items: list[Node]):
     for it in items:
         if it.tag == "def":
             ck_fn(it)
-        elif it.tag != "struct" and it.tag != "enum" and it.tag != "import" and it.tag != "from" and it.tag != "extern":
+        elif it.tag != "struct" and it.tag != "enum" and it.tag != "import" and it.tag != "from" and it.tag != "extern" and it.tag != "macrodef":
             ck_stmt(it)
     ck_unused_imports()
 
@@ -1740,6 +1956,8 @@ def check_program(ast: Node) -> int:
     c_lay = {}
     c_mod_unions = {}
     c_mod_lay = {}
+    c_macros = {}
+    CK_MACDEPTH = 0
     c_entry = err_cur_path()
     if ck_in_list(c_skip, c_entry):
         ck_collect_items(ast.xs)
@@ -1778,7 +1996,7 @@ def check_program(ast: Node) -> int:
 
 def ck_declare_struct(d: Node):
     let name = d.s1
-    if ck_find_struct(name) != nil or ck_find_fn(name) != nil or ck_is_builtin(name):
+    if ck_find_struct(name) != nil or ck_find_fn(name) != nil or ck_is_builtin(name) or ck_mac_exists(name):
         ck_err("E0428", "the name `" + name + "` is defined multiple times", d.line, d.col)
         return
     push(c_structs, mk_structdef(name, d.tps))
@@ -1821,7 +2039,7 @@ def ck_collect_struct(d: Node):
 
 def ck_declare_union(d: Node):
     let name = d.s1
-    if ck_find_struct(name) != nil or ck_find_fn(name) != nil or ck_is_builtin(name):
+    if ck_find_struct(name) != nil or ck_find_fn(name) != nil or ck_is_builtin(name) or ck_mac_exists(name):
         ck_err("E0428", "the name `" + name + "` is defined multiple times", d.line, d.col)
         return
     push(c_structs, mk_structdef(name, []))
@@ -1843,8 +2061,11 @@ def ck_collect_union(d: Node):
 
 def ck_collect_fn(d: Node):
     let name = d.s1
-    if ck_find_fn(name) != nil or ck_is_builtin(name) or ck_find_struct(name) != nil:
+    if ck_find_fn(name) != nil or ck_is_builtin(name) or ck_find_struct(name) != nil or ck_mac_exists(name):
         ck_err("E0428", "the name `" + name + "` is defined multiple times", d.line, d.col)
+        return
+    if ck_in_list(d.tas, "inline") and ck_in_list(d.tas, "noinline"):
+        ck_err("E0650", "cannot combine `@inline` and `@noinline` on one function", d.line, d.col)
         return
     let mut seen: list[str] = []
     for tp in d.tps:
@@ -1877,6 +2098,9 @@ def ck_collect_method(sname: str, sd: StructDef, m: Node):
     let mname = m.s1
     if ck_find_method(sd, mname) != nil:
         ck_err("E0592", "duplicate definitions with name `" + mname + "` for struct `" + sname + "`", m.line, m.col)
+        return
+    if ck_in_list(m.tas, "inline") and ck_in_list(m.tas, "noinline"):
+        ck_err("E0650", "cannot combine `@inline` and `@noinline` on one function", m.line, m.col)
         return
     let mut ptypes: list[str] = []
     let mut self_mut = false
@@ -2937,6 +3161,8 @@ def ck_for(node: Node):
 def ck_expr(node: Node) -> str:
     let tag = node.tag
     let mut t = "nil"
+    if tag == "mac":
+        return ck_expand(node)
     if tag == "num":
         t = "int"
         if node.s2 != "":
@@ -2965,7 +3191,11 @@ def ck_expr(node: Node) -> str:
                     e.uses = e.uses + 1
                 t = ck_fn_sig_str(f)
         else:
-            let mut e = ck_lookup(node.s1)
+            let mut e: Binding = nil
+            if node.b1:
+                e = ck_lookup_global(node.s1)
+            else:
+                e = ck_lookup(node.s1)
             if e != nil and e.kind == "constparam":
                 ck_err("E0643", "const parameter `" + node.s1 + "` can only appear in a type position (array lengths and type arguments)", node.line, node.col)
                 t = "int"
@@ -3359,6 +3589,8 @@ def ck_method_call(node: Node, fnode: Node) -> str:
         for a in args:
             ck_expr(a)
         return "int"
+    if m.d != nil and ck_in_list(m.d.tas, "deprecated"):
+        push(c_warns, fmt_error("warning", "", "use of deprecated method `" + base + "." + m.name + "`", pos[0], pos[1]))
     if m.self_mut and fnode.x.tag == "var":
         let e = ck_lookup(fnode.x.s1)
         if e != nil and not e.rw:

@@ -16,6 +16,13 @@ let mut p_i = 0
 let mut p_justblock = false
 let mut p_packed = false
 let mut p_align = 0
+let mut p_attnames: list[str] = []
+let mut p_attargs: list[str] = []
+let mut p_fnattrs: list[str] = []
+
+let P_KNOWN_ATTRS: list[str] = ["packed", "align", "inline", "noinline", "deprecated"]
+let P_STRUCT_ATTRS: list[str] = ["packed", "align"]
+let P_FN_ATTRS: list[str] = ["inline", "noinline", "deprecated"]
 
 def p_peek() -> Token:
     return p_toks[p_i]
@@ -81,8 +88,20 @@ def parse(toks: list[Token]) -> Node:
             push(items, p_struct())
         elif p_at("kw", "union"):
             push(items, p_union())
+        elif p_at("kw", "macro"):
+            push(items, p_macrodef())
         elif p_at("op", "@"):
-            push(items, p_struct())
+            p_attrs()
+            if p_at("kw", "struct"):
+                push(items, p_struct())
+            elif p_at("kw", "union"):
+                let tt = p_peek()
+                die_parse("attributes are not allowed on a union", tt.line, tt.col)
+            elif p_at("kw", "def"):
+                push(items, p_def())
+            else:
+                let tt = p_peek()
+                die_parse("attributes must precede a struct or a function declaration, found " + p_desc(tt), tt.line, tt.col)
         elif p_at("kw", "enum"):
             push(items, p_enum())
         elif p_at("kw", "import"):
@@ -155,36 +174,61 @@ def p_from() -> Node:
     return mk_from(path, names, t.line, t.col)
 
 def p_attrs() -> bool:
-    
-    
     p_packed = false
     p_align = 0
+    p_attnames = []
+    p_attargs = []
+    p_fnattrs = []
     while p_at("op", "@"):
         p_next()
         let an = p_expect("id", "", "an attribute name")
-        if an.val == "packed":
-            if p_at("op", "("):
-                let tt = p_peek()
-                die_parse("attribute `@packed` takes no arguments", tt.line, tt.col)
-            p_packed = true
-        elif an.val == "align":
+        if not ck_in_list_local(P_KNOWN_ATTRS, an.val):
+            die_parse("unknown attribute `@" + an.val + "`", an.line, an.col)
+        let mut arg = ""
+        if an.val == "align":
             p_expect("op", "(", "`(` after `@align`")
             let nt = p_expect("int", "", "an alignment value")
             p_expect("op", ")", "`)`")
+            arg = nt.val
             p_align = p_intval(nt.val)
-        else:
-            die_parse("unknown attribute `@" + an.val + "`", an.line, an.col)
+        elif p_at("op", "("):
+            let tt = p_peek()
+            die_parse("attribute `@" + an.val + "` takes no arguments", tt.line, tt.col)
+        if an.val == "packed":
+            p_packed = true
+        if an.val == "inline" or an.val == "noinline" or an.val == "deprecated":
+            push(p_fnattrs, an.val)
+        push(p_attnames, an.val)
+        push(p_attargs, arg)
         while p_at("nl", ""):
             p_next()
     return true
+
+def ck_in_list_local(lst: list[str], s: str) -> bool:
+    for x in lst:
+        if x == s:
+            return true
+    return false
+
+def p_check_attr_set(allowed: list[str], where: str):
+    let mut i = 0
+    while i < len(p_attnames):
+        if not ck_in_list_local(allowed, p_attnames[i]):
+            die_parse("attribute `@" + p_attnames[i] + "` is not allowed on " + where, p_peek().line, p_peek().col)
+        i = i + 1
 
 def p_struct() -> Node:
     let mut packed = false
     let mut align = 0
     if p_at("op", "@"):
         p_attrs()
+    p_check_attr_set(P_STRUCT_ATTRS, "a struct or a union")
+    if len(p_attnames) > 0:
         packed = p_packed
         align = p_align
+        p_attnames = []
+        p_attargs = []
+        p_fnattrs = []
         while p_at("nl", ""):
             p_next()
     let t = p_expect("kw", "struct", "`struct`")
@@ -202,7 +246,19 @@ def p_struct() -> Node:
             p_next()
         if p_at("dedent", "") or p_at("eof", ""):
             break
-        if p_at("kw", "def"):
+        if p_at("op", "@"):
+            p_attrs()
+            p_check_attr_set(P_FN_ATTRS, "a function")
+            let mattrs = p_fnattrs
+            while p_at("nl", ""):
+                p_next()
+            if not p_at("kw", "def"):
+                let tt = p_peek()
+                die_parse("expected `def` after the attributes, found " + p_desc(tt), tt.line, tt.col)
+            let mut m = p_def()
+            m.tas = mattrs
+            push(methods, m)
+        elif p_at("kw", "def"):
             push(methods, p_def())
         else:
             let fn = p_expect("id", "", "a field name")
@@ -266,6 +322,13 @@ def p_tp_entry() -> str:
     return name
 
 def p_def() -> Node:
+    if p_at("op", "@"):
+        p_attrs()
+    p_check_attr_set(P_FN_ATTRS, "a function")
+    let fattrs = p_fnattrs
+    p_attnames = []
+    p_attargs = []
+    p_fnattrs = []
     p_next()
     let name = p_expect("id", "", "a function name")
     let tps = p_tparams()
@@ -290,7 +353,29 @@ def p_def() -> Node:
     if p_eat("op", "->") != nil:
         ret = p_type()
     let body = p_block()
-    return mk_def(name.val, tps, params, ret, body, name.line, name.col)
+    let mut d = mk_def(name.val, tps, params, ret, body, name.line, name.col)
+    d.tas = fattrs
+    return d
+
+def p_macrodef() -> Node:
+    let t = p_next()
+    let name = p_expect("id", "", "a macro name")
+    p_expect("op", "(", "`(`")
+    let mut params: list[Pair] = []
+    if not p_at("op", ")"):
+        while true:
+            let pn = p_expect("id", "", "a parameter name")
+            push(params, mk_pair(pn.val, "", false, pn.line, pn.col))
+            if p_eat("op", ",") == nil:
+                break
+    p_expect("op", ")", "`)`")
+    p_expect("op", "=", "`=`")
+    let body = p_expr()
+    let mut n = mk_node("macrodef", t.line, t.col)
+    n.s1 = name.val
+    n.ps = params
+    n.x = body
+    return n
 
 def p_type() -> str:
     if p_at("op", "&"):
@@ -876,6 +961,24 @@ def p_postfix() -> Node:
             let mut n = mk_node("question", q.line, q.col)
             n.x = e
             e = n
+        elif p_at("op", "!"):
+            if e.tag != "var":
+                die_parse("`!` must follow a macro name", e.line, e.col)
+            let op = p_next()
+            p_expect("op", "(", "`(` after `!`")
+            let mut args: list[Node] = []
+            if not p_at("op", ")"):
+                while true:
+                    push(args, p_expr())
+                    if p_eat("op", ",") == nil:
+                        break
+                    if p_at("op", ")"):
+                        break
+            p_expect("op", ")", "`)`")
+            let mut m = mk_node("mac", op.line, op.col)
+            m.s1 = e.s1
+            m.xs = args
+            e = m
         else:
             break
     return e

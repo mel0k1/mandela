@@ -8,7 +8,7 @@ import lsp
 import testrun
 from ast import Node, Token, Pair
 
-let VERSION: str = "1.35.0"
+let VERSION: str = "1.36.0"
 
 def dbg_pad(s: str, w: int) -> str:
     let mut out = s
@@ -144,6 +144,16 @@ def dbg_sexpr(n: Node) -> str:
         return "(" + n.s1 + " " + dbg_sexpr(n.x) + " " + dbg_sexpr(n.y) + ")"
     if tag == "un":
         return "(" + n.s1 + " " + dbg_sexpr(n.x) + ")"
+    if tag == "macrodef":
+        let mut s = "(macro " + n.s1 + " (params"
+        for p in n.ps:
+            s = s + " " + p.a
+        return s + ") " + dbg_sexpr(n.x) + ")"
+    if tag == "mac":
+        let mut s = "(" + n.s1 + "!"
+        for a in n.xs:
+            s = s + " " + dbg_sexpr(a)
+        return s + ")"
     return "(" + tag + ")"
 
 def main_cli():

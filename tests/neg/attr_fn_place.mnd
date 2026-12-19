@@ -1,0 +1,7 @@
+@packed
+def f() -> int:
+    return 1
+
+def main():
+    print(f())
+main()

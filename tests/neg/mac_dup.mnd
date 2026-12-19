@@ -1,0 +1,6 @@
+macro m(x) = x
+macro m(y) = y
+
+def main():
+    print(m!(1))
+main()

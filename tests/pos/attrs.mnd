@@ -1,0 +1,35 @@
+@inline
+def fast(a: int, b: int) -> int:
+    return a + b
+
+@noinline
+def slow(a: int, b: int) -> int:
+    let mut r = a
+    let mut i = 0
+    while i < b:
+        r = r + 1
+        i = i + 1
+    return r
+
+struct Vec:
+    x: int
+    y: int
+
+    @inline
+    def len2(self) -> int:
+        return self.x * self.x + self.y * self.y
+
+    @noinline
+    def shift(mut self, d: int):
+        self.x = self.x + d
+        self.y = self.y + d
+
+def main():
+    print(fast(2, 3))
+    print(slow(10, 5))
+    let mut v = Vec{x: 3, y: 4}
+    print(v.len2())
+    v.shift(10)
+    print(v.x)
+    print(v.y)
+main()

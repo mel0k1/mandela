@@ -1,0 +1,6 @@
+macro run(x) = fn(a: int) -> int: x + a
+
+def main():
+    let f = run!(1)
+    print(f(2))
+main()

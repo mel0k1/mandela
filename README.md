@@ -9,8 +9,8 @@
 [English](README_EN.md) | Русский
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.35%20const-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-470%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v1.36%20macros-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-491%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -279,25 +279,34 @@ error[E0061]: this function takes 2 arguments but 1 arguments were supplied
 ./bin/mandela ast file.mnd              # дамп AST в s-выражениях (отладка)
 ```
 
-## Возможности v1.35
+## Возможности v1.36
 
 ```mandela
-# examples/const_eval.mnd
-const SIZE = 10
+# examples/macros.mnd
+macro sq(x) = x * x
+macro shout(s) = louder(s)      # тело вызывает обычную функцию
 
-const def fact(n: int) -> int:
-    let mut r = 1
-    let mut i = 2
-    while i <= n:
-        r = r * i
-        i = i + 1
-    return r
+const LIMIT = sq!(9)            # макрос сворачивается в константу
 
-const SIX = fact(3)
+@inline
+def louder(s: str) -> str:
+    return s + "!"
 
-let buf: [int; SIZE] = [2, 4, 6, 8, 12, 14, 16, 18, 22, 24]
-print(total[SIZE](buf))
-let a: i8 = 60 + 60          # свёртка: переполнение ширины ловится при компиляции
+struct Vec:
+    x: int
+    y: int
+
+    @inline
+    def len2(self) -> int:
+        return self.x * self.x + self.y * self.y
+
+@deprecated
+def old_path() -> int:
+    return 1
+
+print(sq!(12))                  # раскрытие в чекере, ноль рантайм-затрат
+print(LIMIT)
+print(shout!("mandela"))
 ```
 
 Язык:
@@ -322,6 +331,16 @@ let a: i8 = 60 + 60          # свёртка: переполнение шири
   и `dot[FOUR](a, b)`; подстановка переписывает длины массивов в полях,
   параметрах и возвратах; константный параметр живёт в типах, длину
   в рантайме даёт `len()`
+- Макросы (v1.36): `macro sq(x) = x * x`, вызов `sq!(6)`. Раскрытие над
+  AST в чекере до проверки типов, гигиена: имена тела резолвятся на месте
+  определения, локали вызывающего не перехватывают их; аргумент
+  подставляется выражением (двукратное использование - двукратное
+  вычисление); макрос сворачивается в `const`; раскрытие - ноль
+  рантайм-затрат
+- Атрибуты на объявлениях (v1.36): `@inline`, `@noinline`, `@deprecated`
+  на функциях и методах рядом с `@packed`/`@align` на структурах;
+  `@deprecated` даёт warning на месте вызова, `inline` и `noinline`
+  переходят в emitted C (`static inline`, `__attribute__((noinline))`)
 - Функции первого класса: значения, лямбды, замыкания с захватом по
   значению, вызов по выражению (`fns[0](10)`)
 - `match` с литеральными, вариантными, связывающими и wildcard-образцами,

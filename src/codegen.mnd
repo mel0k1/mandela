@@ -435,6 +435,11 @@ def cg_lookup(name: str) -> str:
         return cg_globals[name]
     return ""
 
+def cg_lookup_global(name: str) -> str:
+    if cg_globals.has(name):
+        return cg_globals[name]
+    return ""
+
 def cg_str_find(s: str, c: str) -> int:
     let mut i = 0
     while i < len(s):
@@ -1329,7 +1334,11 @@ def cg_expr(node: Node) -> str:
     if tag == "nil":
         return "mnd_nil_v()"
     if tag == "var":
-        let cname = cg_lookup(node.s1)
+        let mut cname = ""
+        if node.b1:
+            cname = cg_lookup_global(node.s1)
+        else:
+            cname = cg_lookup(node.s1)
         if cname == "":
             return "mnd_undef_var(\"" + node.s1 + "\")"
         let k = cg_kind(cname)
@@ -1817,6 +1826,26 @@ def cg_gen_fnexpr(node: Node) -> str:
     return cg_join(parts, "")
 
 
+def cg_fn_inline(f: Node) -> bool:
+    for a in f.tas:
+        if a == "inline":
+            return true
+    return false
+
+def cg_fn_noinline(f: Node) -> bool:
+    for a in f.tas:
+        if a == "noinline":
+            return true
+    return false
+
+def cg_fn_head(f: Node) -> str:
+    let mut out = ""
+    if cg_fn_noinline(f):
+        out = "__attribute__((noinline)) "
+    if cg_fn_inline(f):
+        return out + "static inline "
+    return out + "static "
+
 def cg_gen_fn(uidx: int, f: Node, sname: str):
     let name = f.s1
     let params = f.ps
@@ -1837,7 +1866,7 @@ def cg_gen_fn(uidx: int, f: Node, sname: str):
             let pc = cg_declare(params[pi].a)
             push(decls, "MndValue " + pc + " = args[" + str(pi - 1) + "];")
             pi = pi + 1
-        sig = "static MndValue mnd_m_" + sname + "_" + name + "(MndValue recv, int64_t n, const MndValue *args)"
+        sig = cg_fn_head(f) + "MndValue mnd_m_" + sname + "_" + name + "(MndValue recv, int64_t n, const MndValue *args)"
     else:
         let mut psigs: list[str] = []
         for p in params:
@@ -1846,7 +1875,7 @@ def cg_gen_fn(uidx: int, f: Node, sname: str):
         let mut joined = cg_join(psigs, ", ")
         if len(psigs) == 0:
             joined = "void"
-        sig = "static MndValue mnd_fn_" + u_units[uidx].prefix + name + "(" + joined + ")"
+        sig = cg_fn_head(f) + "MndValue mnd_fn_" + u_units[uidx].prefix + name + "(" + joined + ")"
     push(cg_bodies, sig + " {")
     if arith != "":
         push(cg_bodies, "    " + arith)
@@ -1893,7 +1922,7 @@ def cg_gen_init(uidx: int):
     cg_structmap = u.structmap
     let mut stmts: list[Node] = []
     for it in u.items:
-        if it.tag != "import" and it.tag != "from" and it.tag != "def" and it.tag != "struct" and it.tag != "union" and it.tag != "enum" and it.tag != "extern":
+        if it.tag != "import" and it.tag != "from" and it.tag != "def" and it.tag != "struct" and it.tag != "union" and it.tag != "enum" and it.tag != "extern" and it.tag != "macrodef":
             push(stmts, it)
     let mut deps: list[int] = []
     for d in u.import_seq:
@@ -1924,7 +1953,7 @@ def cg_generate() -> list[str]:
     cg_scan_instantiations()
     let mut mi = 0
     while mi < len(cg_m_nodes):
-        push(cg_protos, "static MndValue mnd_m_" + cg_m_snames[mi] + "_" + cg_m_nodes[mi].s1 + "(MndValue, int64_t, const MndValue *);")
+        push(cg_protos, cg_fn_head(cg_m_nodes[mi]) + "MndValue mnd_m_" + cg_m_snames[mi] + "_" + cg_m_nodes[mi].s1 + "(MndValue, int64_t, const MndValue *);")
         mi = mi + 1
     let mut fi = 0
     while fi < len(cg_fn_nodes):
@@ -1935,7 +1964,7 @@ def cg_generate() -> list[str]:
         let mut joined = cg_join(ps, ", ")
         if len(ps) == 0:
             joined = "void"
-        push(cg_protos, "static MndValue mnd_fn_" + u_units[cg_fn_units[fi]].prefix + f.s1 + "(" + joined + ");")
+        push(cg_protos, cg_fn_head(f) + "MndValue mnd_fn_" + u_units[cg_fn_units[fi]].prefix + f.s1 + "(" + joined + ");")
         fi = fi + 1
     for uidx in u_order:
         let u = u_units[uidx]
@@ -2096,6 +2125,10 @@ def set_split_dir(d: str):
     cg_split_dir = d
 
 def cg_strip_line(ln: str) -> str:
+    if len(ln) >= 33 and substr(ln, 0, 33) == "__attribute__((noinline)) static ":
+        return substr(ln, 0, 26) + substr(ln, 33, len(ln) - 33)
+    if len(ln) >= 14 and substr(ln, 0, 14) == "static inline ":
+        return substr(ln, 14, len(ln) - 14)
     if len(ln) >= 7 and substr(ln, 0, 7) == "static ":
         return substr(ln, 7, len(ln))
     return ln

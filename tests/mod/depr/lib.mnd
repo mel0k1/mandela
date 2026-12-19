@@ -1,0 +1,6 @@
+@deprecated
+def old_api() -> int:
+    return 41
+
+def new_api() -> int:
+    return 1

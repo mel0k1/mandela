@@ -134,6 +134,7 @@ class ModLoader:
         try:
             toks = mandela.tokenize(text)
             items = mandela.Parser(toks).parse()[1]
+            mandela.expand_macros(items)
         except mandela.CompileError as e:
             fail("error: %s\n  --> %s:%d:%d" % (e.msg, path, e.line, e.col))
         prev = mandela.CUR_FILE
@@ -3988,7 +3989,10 @@ class CodeGen:
         if tag == "nil":
             return "mnd_nil_v()"
         if tag == "var":
-            cname = self.lookup(node[1])
+            if len(node) > 4 and node[4] == "m":
+                cname = self.globals.get(node[1])
+            else:
+                cname = self.lookup(node[1])
             if cname is None:
                 return 'mnd_undef_var("%s")' % node[1]
             if isinstance(cname, tuple):
@@ -4306,6 +4310,15 @@ class CodeGen:
         return self.calln("mnd_fn_" + name, es)
 
 
+    def fn_head(self, f):
+        attrs = f[8] if len(f) > 8 else []
+        pre = ""
+        if "noinline" in attrs:
+            pre = "__attribute__((noinline)) "
+        if "inline" in attrs:
+            return pre + "static inline "
+        return pre + "static "
+
     def gen_fn(self, unit, f, sname=None):
         self.cur_ret.append(f[3] or None)
         name, params, body = f[1], f[2], f[4]
@@ -4323,16 +4336,17 @@ class CodeGen:
                 pc = self.declare(p[0])
                 self.tys[-1][p[0]] = p[1] or None
                 decls.append("MndValue %s = args[%d];" % (pc, i))
-            sig = ("static MndValue mnd_m_%s_%s(MndValue recv, int64_t n, "
-                   "const MndValue *args)") % (sname, name)
+            sig = ("%sMndValue mnd_m_%s_%s(MndValue recv, int64_t n, "
+                   "const MndValue *args)") % (self.fn_head(f), sname, name)
         else:
             psigs = []
             for p in params:
                 pc = self.declare(p[0])
                 self.tys[-1][p[0]] = p[1] or None
                 psigs.append("MndValue %s" % pc)
-            sig = "static MndValue mnd_fn_%s%s(%s)" % (
-                unit.prefix, name, ", ".join(psigs) or "void")
+            sig = "%sMndValue mnd_fn_%s%s(%s)" % (
+                self.fn_head(f), unit.prefix, name,
+                ", ".join(psigs) or "void")
         self.bodies.append(sig + " {")
         if arith:
             self.bodies.append("    " + arith)
@@ -4636,11 +4650,12 @@ class CodeGen:
         self.scan_instantiations(prog)
         for unit, sname, m in self.methods:
             self.protos.append(
-                "static MndValue mnd_m_%s_%s(MndValue, int64_t, const MndValue *);"
-                % (sname, m[1]))
+                "%sMndValue mnd_m_%s_%s(MndValue, int64_t, const MndValue *);"
+                % (self.fn_head(m), sname, m[1]))
         for unit, f in self.fns:
-            self.protos.append("static MndValue mnd_fn_%s%s(%s);" % (
-                unit.prefix, f[1], ", ".join(["MndValue"] * len(f[2])) or "void"))
+            self.protos.append("%sMndValue mnd_fn_%s%s(%s);" % (
+                self.fn_head(f), unit.prefix, f[1],
+                ", ".join(["MndValue"] * len(f[2])) or "void"))
         for u in prog.order:
             if u.path is not None and u.dotted != "":
                 self.protos.append("static void mnd_init_%s(void);" % u.prefix)
@@ -4741,7 +4756,8 @@ class CodeGen:
         self.globals = unit.namemap
         self.structmap = unit.structmap
         stmts = [it for it in unit.items
-                 if it[0] not in ("import", "from", "def", "struct", "union", "enum")]
+                 if it[0] not in ("import", "from", "def", "struct", "union",
+                                  "enum", "macrodef")]
         deps = [d for d in unit.import_seq if d.path is not None]
         if unit.dotted == "":
             for d in deps:

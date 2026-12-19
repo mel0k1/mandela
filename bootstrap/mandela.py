@@ -590,11 +590,11 @@ KEYWORDS = {
     "def", "return", "if", "elif", "else", "while", "for", "in", "let",
     "mut", "true", "false", "nil", "and", "or", "not", "break", "continue",
     "struct", "unsafe", "import", "from", "as", "union", "const",
-    "match", "case", "enum", "defer",
+    "match", "case", "enum", "defer", "macro",
 }
 
 OPS2 = ("->", "==", "!=", "<=", ">=", "..")
-OPS1 = set("+-*/%=<>()[],:.{}?;&@")
+OPS1 = set("+-*/%=<>()[],:.{}?;&@!")
 
 
 def strip_indent(raw):
@@ -786,6 +786,10 @@ class Parser:
         self.toks = toks
         self.i = 0
         self.justblock = False
+        self.pend_packed = 0
+        self.pend_align = 0
+        self.pend_fnattrs = []
+        self.pend_any = False
 
     def peek(self):
         return self.toks[self.i]
@@ -825,8 +829,19 @@ class Parser:
                 items.append(self.parse_struct())
             elif self.at("kw", "union"):
                 items.append(self.parse_union())
+            elif self.at("kw", "macro"):
+                items.append(self.parse_macrodef())
             elif self.at("op", "@"):
-                items.append(self.parse_struct())
+                self.parse_attrs()
+                if self.at("kw", "struct"):
+                    items.append(self.parse_struct())
+                elif self.at("kw", "def"):
+                    items.append(self.parse_def())
+                else:
+                    tok = self.peek()
+                    raise CompileError("attributes must precede a struct or a "
+                                       "function declaration, found %s"
+                                       % describe(tok), tok[2], tok[3])
             elif self.at("kw", "enum"):
                 items.append(self.parse_enum())
             elif self.at("kw", "import"):
@@ -870,36 +885,59 @@ class Parser:
                 break
         return ["from", dotted, names, t[2], t[3]]
 
+    KNOWN_ATTRS = ("packed", "align", "inline", "noinline", "deprecated")
+    STRUCT_ATTRS = ("packed", "align")
+    FN_ATTRS = ("inline", "noinline", "deprecated")
+
     def parse_attrs(self):
         packed = 0
         align = 0
+        fnattrs = []
         while self.at("op", "@"):
             self.next()
             an = self.expect("id", None, "an attribute name")
-            if an[1] == "packed":
-                if self.at("op", "("):
-                    tok = self.peek()
-                    raise CompileError("attribute `@packed` takes no arguments",
-                                       tok[2], tok[3])
-                packed = 1
-            elif an[1] == "align":
+            if an[1] not in self.KNOWN_ATTRS:
+                raise CompileError("unknown attribute `@%s`" % an[1], an[2], an[3])
+            if an[1] == "align":
                 self.expect("op", "(", "`(` after `@align`")
                 nt = self.expect("int", None, "an alignment value")
                 self.expect("op", ")", "`)`")
                 align = int(nt[1])
-            else:
-                raise CompileError("unknown attribute `@%s`" % an[1], an[2], an[3])
+            elif self.at("op", "("):
+                tok = self.peek()
+                raise CompileError("attribute `@%s` takes no arguments" % an[1],
+                                   tok[2], tok[3])
+            if an[1] == "packed":
+                packed = 1
+            if an[1] in self.FN_ATTRS:
+                fnattrs.append(an[1])
             while self.at("nl"):
                 self.next()
-        return packed, align
+        self.pend_packed = packed
+        self.pend_align = align
+        self.pend_fnattrs = fnattrs
+        self.pend_any = True
+        return packed, align, fnattrs
 
     def parse_struct(self):
         packed = 0
         align = 0
+        fnattrs = []
         if self.at("op", "@"):
-            packed, align = self.parse_attrs()
+            packed, align, fnattrs = self.parse_attrs()
+        elif self.pend_any:
+            packed = self.pend_packed
+            align = self.pend_align
+            fnattrs = self.pend_fnattrs
+            self.pend_any = False
+        if fnattrs:
             while self.at("nl"):
                 self.next()
+        for a in fnattrs:
+            if a not in self.STRUCT_ATTRS:
+                tok = self.peek()
+                raise CompileError("attribute `@%s` is not allowed on a struct "
+                                   "or a union" % a, tok[2], tok[3])
         t = self.expect("kw", "struct", "`struct`")
         name = self.expect("id", None, "struct name")
         tps = self.parse_tparams()
@@ -917,7 +955,21 @@ class Parser:
                 self.next()
             if self.at("dedent") or self.at("eof"):
                 break
-            if self.at("kw", "def"):
+            if self.at("op", "@"):
+                _, _, mattrs = self.parse_attrs()
+                for a in mattrs:
+                    if a not in self.FN_ATTRS:
+                        tok = self.peek()
+                        raise CompileError("attribute `@%s` is not allowed on "
+                                           "a function" % a, tok[2], tok[3])
+                while self.at("nl"):
+                    self.next()
+                if not self.at("kw", "def"):
+                    tok = self.peek()
+                    raise CompileError("expected `def` after the attributes, "
+                                       "found %s" % describe(tok), tok[2], tok[3])
+                methods.append(self.parse_def())
+            elif self.at("kw", "def"):
                 methods.append(self.parse_def())
             else:
                 fn = self.expect("id", None, "a field name")
@@ -1030,6 +1082,17 @@ class Parser:
         return tas
 
     def parse_def(self):
+        fnattrs = []
+        if self.at("op", "@"):
+            _, _, fnattrs = self.parse_attrs()
+        elif self.pend_any:
+            fnattrs = self.pend_fnattrs
+            self.pend_any = False
+        for a in fnattrs:
+            if a not in self.FN_ATTRS:
+                tok = self.peek()
+                raise CompileError("attribute `@%s` is not allowed on a "
+                                   "function" % a, tok[2], tok[3])
         self.next()
         name = self.expect("id", None, "function name")
         tps = self.parse_tparams()
@@ -1052,7 +1115,23 @@ class Parser:
         if self.eat("op", "->"):
             ret = self.parse_type()
         body = self.parse_block()
-        return ["def", name[1], params, ret, body, name[2], name[3], tps]
+        return ["def", name[1], params, ret, body, name[2], name[3], tps, fnattrs]
+
+    def parse_macrodef(self):
+        t = self.next()
+        name = self.expect("id", None, "a macro name")
+        self.expect("op", "(", "`(`")
+        params = []
+        if not self.at("op", ")"):
+            while True:
+                pn = self.expect("id", None, "a parameter name")
+                params.append(pn[1])
+                if not self.eat("op", ","):
+                    break
+        self.expect("op", ")", "`)`")
+        self.expect("op", "=", "`=`")
+        body = self.parse_expr()
+        return ["macrodef", name[1], params, body, t[2], t[3]]
 
     def extern_ahead(self):
         if self.i + 1 >= len(self.toks):
@@ -1598,6 +1677,22 @@ class Parser:
             elif self.at("op", "?"):
                 q = self.next()
                 e = ["question", e, q[2], q[3]]
+            elif self.at("op", "!"):
+                if e[0] != "var":
+                    raise CompileError("`!` must follow a macro name",
+                                       e[2], e[3])
+                op = self.next()
+                self.expect("op", "(", "`(` after `!`")
+                args = []
+                if not self.at("op", ")"):
+                    while True:
+                        args.append(self.parse_expr())
+                        if not self.eat("op", ","):
+                            break
+                        if self.at("op", ")"):
+                            break
+                self.expect("op", ")", "`)`")
+                e = ["mac", e[1], args, op[2], op[3]]
             else:
                 break
         return e
@@ -1713,6 +1808,108 @@ class Parser:
                     break
         self.expect("op", "}", "`}`")
         return ["slit", nm, fields, name[2], name[3]]
+
+
+def _mclone(n):
+    if isinstance(n, list):
+        return [_mclone(x) for x in n]
+    return n
+
+
+def _mac_has_fnexpr(e):
+    if isinstance(e, list):
+        if e and isinstance(e[0], str) and e[0] == "fnexpr":
+            return True
+        return any(_mac_has_fnexpr(x) for x in e)
+    return False
+
+
+def _mac_mark(e, params):
+    if isinstance(e, list):
+        if e and isinstance(e[0], str):
+            if e[0] == "var":
+                if e[1] not in params and not (len(e) > 4 and e[4] == "m"):
+                    e.append("m")
+                return
+            if e[0] in ("num", "str", "bool", "fnum", "nil"):
+                return
+            for x in e[1:]:
+                _mac_mark(x, params)
+        else:
+            for x in e:
+                _mac_mark(x, params)
+
+
+def _mac_subst(e, pmap):
+    if isinstance(e, list):
+        if e and isinstance(e[0], str):
+            if e[0] == "var":
+                if e[1] in pmap and not (len(e) > 4 and e[4] == "m"):
+                    e[:] = _mclone(pmap[e[1]])
+                return
+            for x in e[1:]:
+                _mac_subst(x, pmap)
+        else:
+            for x in e:
+                _mac_subst(x, pmap)
+
+
+def expand_macros(items):
+    macs = {}
+    for it in items:
+        if it[0] == "macrodef":
+            if it[1] in macs:
+                raise CompileError("the macro `%s` is defined multiple times"
+                                   % it[1], it[4], it[5])
+            macs[it[1]] = it
+    if not macs:
+        return
+    for it in items:
+        if it[0] != "macrodef":
+            _expand_node(it, macs, 0)
+
+
+def _expand_node(e, macs, depth):
+    if depth > 64:
+        raise CompileError("macro expansion depth exceeded; a macro probably "
+                           "expands into itself", 1, 1)
+    if not isinstance(e, list) or not e:
+        return
+    if isinstance(e[0], str):
+        tag = e[0]
+        if tag == "mac":
+            name = e[1]
+            if name not in macs:
+                raise CompileError(
+                    "cannot find macro `%s` in this module; macros are "
+                    "module-local and cannot be imported" % name, e[2], e[3])
+            d = macs[name]
+            params = d[2]
+            args = e[2]
+            if len(args) != len(params):
+                raise CompileError(
+                    "macro `%s` takes %d argument(s) but %d were supplied"
+                    % (name, len(params), len(args)), e[2], e[3])
+            body = _mclone(d[3])
+            if _mac_has_fnexpr(body):
+                raise CompileError("macro bodies are single expressions and "
+                                   "cannot contain `fn` expressions",
+                                   e[2], e[3])
+            _mac_mark(body, set(params))
+            pmap = {}
+            for i, pn in enumerate(params):
+                pmap[pn] = args[i]
+            _mac_subst(body, pmap)
+            e[:] = body
+            _expand_node(e, macs, depth + 1)
+            return
+        if tag in ("num", "str", "bool", "fnum", "nil"):
+            return
+        for x in e[1:]:
+            _expand_node(x, macs, depth + 1)
+    else:
+        for x in e:
+            _expand_node(x, macs, depth + 1)
 
 
 class Env:
@@ -3141,6 +3338,7 @@ class Interp:
         self.cur_dir.append(os.path.dirname(os.path.abspath(path)))
         try:
             ast = Parser(tokenize(src)).parse()
+            expand_macros(ast[1])
             for item in ast[1]:
                 if item[0] == "struct":
                     self.decl_struct(item, menv)
@@ -3161,7 +3359,8 @@ class Interp:
                 if item[0] in ("import", "from"):
                     self.exec_stmt(item, menv)
             for item in ast[1]:
-                if item[0] not in ("def", "extern", "struct", "union", "enum", "import", "from"):
+                if item[0] not in ("def", "extern", "struct", "union", "enum",
+                                   "import", "from", "macrodef"):
                     self.exec_stmt(item, menv)
             for k, v in menv.vars.items():
                 if k not in mod.members:
@@ -3469,6 +3668,13 @@ class Interp:
             return None
         if tag == "var":
             name = node[1]
+            if len(node) > 4 and node[4] == "m":
+                root = env
+                while root.parent is not None:
+                    root = root.parent
+                if name in root.vars:
+                    return root.vars[name]
+                raise Panic("undefined variable '%s'" % name)
             scope = env
             while scope is not None:
                 if name in scope.vars:

@@ -1,0 +1,6 @@
+warning: use of deprecated function `old_api`
+  --> tests/mod/depr/main.mnd:4:22
+  |
+4 |     print(lib.old_api() + lib.new_api())
+  |                      ^
+42

@@ -1205,6 +1205,7 @@ def main():
     try:
         toks = mandela.tokenize(text)
         ast = mandela.Parser(toks).parse()
+        mandela.expand_macros(ast[1])
     except mandela.CompileError as e:
         sys.stderr.write("error: %s\n  --> %s:%d:%d\n"
                          % (e.msg, src, e.line, e.col))

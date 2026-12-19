@@ -1,0 +1,1 @@
+error[E0650]: cannot combine `@inline` and `@noinline` on one function

@@ -1,0 +1,1 @@
+error[E0061]: macro `sq` takes 1 argument but 2 arguments were supplied
