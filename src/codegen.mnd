@@ -404,6 +404,10 @@ def cg_new_scope() -> dict[str, str]:
 let mut cg_scopes: list[dict[str, str]] = [cg_new_scope()]
 let mut cg_globals: dict[str, str] = {}
 let mut cg_structmap: dict[str, str] = {}
+let mut cg_struct_ftys: dict[str, str] = {}
+let mut cg_struct_tps: dict[str, str] = {}
+let mut cg_lay: dict[str, str] = {}
+let mut cg_unions: list[str] = []
 let mut cg_struct_order: list[str] = []
 let mut cg_lam_n = 0
 let mut cg_lam_queue: list[list[str]] = []
@@ -474,6 +478,15 @@ def cg_collect(uidx: int):
             for f in it.ps:
                 push(fcsv, f.a)
             cg_struct_fields[name] = cg_join(fcsv, ",")
+            let mut ftps: list[str] = []
+            for f in it.ps:
+                push(ftps, f.b)
+            cg_struct_ftys[name] = cg_join(ftps, ",")
+            cg_struct_tps[name] = cg_join(it.tps, ",")
+            if it.b1:
+                cg_lay[name] = "p|" + str(it.i1)
+            else:
+                cg_lay[name] = "0|" + str(it.i1)
             let mut ments: list[str] = []
             for m in it.xs:
                 push(ments, m.s1 + " " + name)
@@ -514,6 +527,23 @@ def cg_collect(uidx: int):
             let defname = "mnd_def_" + u.prefix + it.s1
             push(cg_enums, str(uidx) + "|" + defname + "|" + it.s1 + "|" + cg_join(vnames, ",") + "|" + cg_join(acsv, ",") + "|" + str(maxar) + "|" + cg_join(fnames, ","))
             cg_enummap[it.s1] = defname + "|" + cg_join(vnames, ",") + "|" + cg_join(acsv, ",")
+        elif tag == "union":
+            let uname = u.prefix + it.s1
+            u.structmap[it.s1] = uname
+            push(u.structs, it.s1)
+            push(cg_struct_order, uname)
+            let mut ufcsv: list[str] = []
+            let mut uftps: list[str] = []
+            for f in it.ps:
+                push(ufcsv, f.a)
+                push(uftps, f.b)
+            cg_struct_fields[uname] = cg_join(ufcsv, ",")
+            cg_struct_ftys[uname] = cg_join(uftps, ",")
+            cg_struct_tps[uname] = ""
+            cg_struct_methods[uname] = ""
+            cg_struct_display[uname] = it.s1
+            if not cg_lcontains(cg_unions, uname):
+                push(cg_unions, uname)
         elif tag == "def":
             push(cg_fn_units, uidx)
             push(cg_fn_nodes, it)
@@ -656,6 +686,9 @@ def cg_add_instantiation(uidx: int, nm: str):
         cg_struct_fields[sym] = cg_struct_fields[bsym]
         cg_struct_methods[sym] = cg_struct_methods[bsym]
         cg_struct_display[sym] = cg_struct_display[bsym] + substr(nm, bi, len(nm) - bi)
+        cg_struct_ftys[sym] = cg_struct_ftys[bsym]
+        cg_struct_tps[sym] = cg_struct_tps[bsym]
+        cg_lay[sym] = cg_lay[bsym]
     u.structmap[nm] = sym
 
 let mut cg_temps_out: list[str] = []
@@ -1010,6 +1043,9 @@ let cg_builtins: dict[str, str] = {
     "alloc": "mnd_bi_alloc", "own_new": "mnd_bi_own_new", "own_free": "mnd_bi_free",
     "arena_new": "mnd_bi_arena_new",
     "arena_alloc": "mnd_bi_arena_alloc", "arena_free": "mnd_bi_arena_free",
+    "alloc_new": "mnd_bi_alloc_new", "alloc_alloc": "mnd_bi_alloc_alloc",
+    "alloc_reset": "mnd_bi_alloc_reset", "alloc_free": "mnd_bi_alloc_free",
+    "alloc_total": "mnd_bi_alloc_total", "union_active": "mnd_bi_union_active",
     "ptr_len": "mnd_bi_ptr_len", "is_null": "mnd_bi_is_null",
     "map": "mnd_bi_map", "filter": "mnd_bi_filter", "sort": "mnd_bi_sort",
     "abs": "mnd_bi_abs", "sqrt": "mnd_bi_sqrt", "floor": "mnd_bi_floor",
@@ -1039,8 +1075,242 @@ def cg_wrap_ty(ty: str, e: str) -> str:
         return "mnd_f32v(" + e + ")"
     return e
 
+# ---- memory layout (v1.34) ----------------------------------------------------
+# the C-model layout, computed from the same facts the checker uses: a
+# scalar keeps its width, `bool` is one byte, and every value that is not
+# a struct or a union is an eight-byte handle; structs and unions lay out
+# by value with natural alignment, `@packed` removes the padding and
+# `@align(N)` raises the alignment of the whole to at least N
+
+def cg_lay_num(n: str) -> int:
+    let mut v = 0
+    let mut i = 0
+    while i < len(n) and n[i] >= "0" and n[i] <= "9":
+        v = v * 10 + ord(n[i]) - 48
+        i = i + 1
+    return v
+
+def cg_lay_align_up(v: int, a: int) -> int:
+    if a <= 1:
+        return v
+    let r = v % a
+    if r == 0:
+        return v
+    return v + a - r
+
+def cg_lay_enc_of(sym: str) -> list[int]:
+    let mut out: list[int] = [0, 0]
+    if cg_lay.has(sym):
+        let parts = split(cg_lay[sym], "|")
+        if parts[0] == "p":
+            out[0] = 1
+        out[1] = cg_lay_num(parts[1])
+    return out
+
+def cg_lay_is_handle(t: str) -> bool:
+    if t == "str" or t == "nil" or t == "bytes" or t == "Arena" or t == "Allocator" or t == "Mutex" or t == "Atomic":
+        return true
+    if len(t) >= 6 and substr(t, 0, 4) == "ptr[" and substr(t, len(t) - 1, 1) == "]":
+        return true
+    if len(t) >= 7 and substr(t, 0, 4) == "own[" and substr(t, len(t) - 1, 1) == "]":
+        return true
+    if len(t) >= 3 and t[0] == "[" and t[len(t) - 1] == "]" and not cg_is_arr(t):
+        return true
+    if len(t) >= 8 and substr(t, 0, 7) == "thread[" and substr(t, len(t) - 1, 1) == "]":
+        return true
+    if len(t) >= 5 and substr(t, 0, 3) == "fn(":
+        return true
+    return false
+
+def cg_lay_base_of(t: str) -> str:
+    let mut i = 0
+    while i < len(t):
+        if t[i] == "[":
+            return substr(t, 0, i)
+        i = i + 1
+    return t
+
+def cg_lay_sym(t: str) -> str:
+    let base = cg_lay_base_of(t)
+    if cg_structmap.has(base):
+        return cg_structmap[base]
+    return base
+
+def cg_lay_size(t: str, seen: list[str]) -> int:
+    if t == "i8" or t == "u8" or t == "bool":
+        return 1
+    if t == "i16" or t == "u16":
+        return 2
+    if t == "i32" or t == "u32" or t == "f32":
+        return 4
+    if t == "int" or t == "i64" or t == "u64" or t == "f64" or t == "nil":
+        return 8
+    if cg_enummap.has(t):
+        return 8
+    if cg_lay_is_handle(t):
+        return 8
+    if cg_is_arr(t):
+        let parts = cg_arr_parts(t)
+        let es = cg_lay_size(parts[0], seen)
+        if es < 0:
+            return es
+        return es * cg_lay_num(parts[1])
+    let sym = cg_lay_sym(t)
+    if not cg_struct_fields.has(sym):
+        return -1
+    if cg_struct_tps[sym] != "":
+        return -1
+    if cg_lcontains(seen, sym):
+        return -2
+    push(seen, sym)
+    let at = cg_lay_enc_of(sym)
+    let isu = cg_lcontains(cg_unions, sym)
+    let mut total = 0
+    let mut mal = 1
+    let mut bad = 0
+    let fraw = cg_struct_ftys[sym]
+    if fraw != "":
+        for ft in split(fraw, ","):
+            let fa = cg_lay_align(ft, seen)
+            if fa < 0:
+                bad = fa
+                break
+            let fs = cg_lay_size(ft, seen)
+            if fs < 0:
+                bad = fs
+                break
+            if isu:
+                if fs > total:
+                    total = fs
+            elif at[0] == 1:
+                total = total + fs
+            else:
+                total = cg_lay_align_up(total, fa)
+                total = total + fs
+            if fa > mal:
+                mal = fa
+    pop(seen)
+    if bad != 0:
+        return bad
+    if isu:
+        return cg_lay_align_up(total, mal)
+    if at[0] == 1:
+        return total
+    let mut al = mal
+    if at[1] > al:
+        al = at[1]
+    return cg_lay_align_up(total, al)
+
+def cg_lay_align(t: str, seen: list[str]) -> int:
+    if t == "i8" or t == "u8" or t == "bool":
+        return 1
+    if t == "i16" or t == "u16":
+        return 2
+    if t == "i32" or t == "u32" or t == "f32":
+        return 4
+    if t == "int" or t == "i64" or t == "u64" or t == "f64" or t == "nil":
+        return 8
+    if cg_enummap.has(t):
+        return 8
+    if cg_lay_is_handle(t):
+        return 8
+    if cg_is_arr(t):
+        return cg_lay_align(cg_arr_parts(t)[0], seen)
+    let sym = cg_lay_sym(t)
+    if not cg_struct_fields.has(sym):
+        return -1
+    if cg_struct_tps[sym] != "":
+        return -1
+    if cg_lcontains(seen, sym):
+        return -2
+    push(seen, sym)
+    let at = cg_lay_enc_of(sym)
+    let mut mal = 1
+    let mut bad = 0
+    let fraw = cg_struct_ftys[sym]
+    if fraw != "":
+        for ft in split(fraw, ","):
+            let fa = cg_lay_align(ft, seen)
+            if fa < 0:
+                bad = fa
+                break
+            if fa > mal:
+                mal = fa
+    pop(seen)
+    if bad != 0:
+        return bad
+    if cg_lcontains(cg_unions, sym):
+        return mal
+    if at[0] == 1:
+        return 1
+    if at[1] > mal:
+        return at[1]
+    return mal
+
+def cg_lay_field_offset(t: str, fname: str, seen: list[str]) -> int:
+    let sym = cg_lay_sym(t)
+    if not cg_struct_fields.has(sym):
+        return -1
+    if cg_struct_tps[sym] != "":
+        return -1
+    if cg_lcontains(cg_unions, sym):
+        let fnames = cg_struct_fields[sym]
+        if fnames != "":
+            for fn in split(fnames, ","):
+                if fn == fname:
+                    return 0
+        return -3
+    if cg_lcontains(seen, sym):
+        return -2
+    push(seen, sym)
+    let at = cg_lay_enc_of(sym)
+    let mut off = 0
+    let mut res = -3
+    let fnames = cg_struct_fields[sym]
+    let fraw = cg_struct_ftys[sym]
+    let mut names: list[str] = []
+    if fnames != "":
+        names = split(fnames, ",")
+    let mut tys: list[str] = []
+    if fraw != "":
+        tys = split(fraw, ",")
+    let mut fi = 0
+    while fi < len(names):
+        let fa = cg_lay_align(tys[fi], seen)
+        if fa < 0:
+            res = fa
+            break
+        if at[0] != 1:
+            off = cg_lay_align_up(off, fa)
+        if names[fi] == fname:
+            res = off
+            break
+        let fs = cg_lay_size(tys[fi], seen)
+        if fs < 0:
+            res = fs
+            break
+        off = off + fs
+        fi = fi + 1
+    pop(seen)
+    return res
+
 # an array type `[T;N]`: one top-level `;` between the element and the
 # length, counted on the same bracket walk the checker uses
+def cg_arr_parts(ty: str) -> list[str]:
+    let mut depth = 0
+    let mut semi = -1
+    let mut i = 0
+    while i < len(ty):
+        let c = ty[i]
+        if c == "[" or c == "(":
+            depth = depth + 1
+        elif c == "]" or c == ")":
+            depth = depth - 1
+        elif c == ";" and depth == 1:
+            semi = i
+        i = i + 1
+    return [substr(ty, 1, semi - 1), substr(ty, semi + 1, len(ty) - semi - 2)]
+
 def cg_is_arr(ty: str) -> bool:
     if len(ty) < 4 or ty[0] != "[" or ty[len(ty) - 1] != "]":
         return false
@@ -1154,6 +1424,22 @@ def cg_expr(node: Node) -> str:
         return "({ MndValue " + tmp + " = " + cg_expr(node.x) + "; if (" + tmp + ".u.st->fields[0].u.i == 1) { " + dtext + " return " + tmp + "; } " + tmp + ".u.st->fields[1]; })"
     if tag == "fnexpr":
         return cg_gen_fnexpr(node)
+    if tag == "sizeof" or tag == "alignof":
+        let mut lseen: list[str] = []
+        let mut lv = 0
+        if tag == "sizeof":
+            lv = cg_lay_size(node.s1, lseen)
+        else:
+            lv = cg_lay_align(node.s1, lseen)
+        if lv < 0:
+            cg_die("type `" + node.s1 + "` has no compile-time layout")
+        return "mnd_int_v(" + str(lv) + ")"
+    if tag == "offsetof":
+        let mut oseen: list[str] = []
+        let ov = cg_lay_field_offset(node.s1, node.s2, oseen)
+        if ov < 0:
+            cg_die("no layout offset for `" + node.s2 + "` on `" + node.s1 + "`")
+        return "mnd_int_v(" + str(ov) + ")"
     if tag == "field":
         let mv = cg_module_value(node)
         if mv != "":
@@ -1320,7 +1606,7 @@ def cg_gen_call(node: Node) -> str:
         # this frame, build the pointer view around them; the checker
         # rejects every path that would let the view escape
         if len(es) == 2:
-            return "({ int64_t sn = mnd_require_index(" + es[0] + "); if (sn < 0) mnd_panic(\"stack buffer length must not be negative\"); MndValue *ss = (MndValue *)alloca(sizeof(MndValue) * (size_t)(sn > 0 ? sn : 1)); for (int64_t si = 0; si < sn; si++) { ss[si] = " + es[1] + "; } MndPtr *sp = (MndPtr *)mnd_alloc(sizeof(MndPtr)); sp->slots = ss; sp->len = sn; sp->off = 0; sp->owner = NULL; mnd_ptr_v(MND_PTR, sp); })"
+            return "({ int64_t sn = mnd_require_index(" + es[0] + "); if (sn < 0) mnd_panic(\"stack buffer length must not be negative\"); MndValue *ss = (MndValue *)alloca(sizeof(MndValue) * (size_t)(sn > 0 ? sn : 1)); for (int64_t si = 0; si < sn; si++) { ss[si] = " + es[1] + "; } MndPtr *sp = (MndPtr *)mnd_alloc(sizeof(MndPtr)); sp->slots = ss; sp->len = sn; sp->off = 0; sp->owner = NULL; sp->gen = 0; mnd_ptr_v(MND_PTR, sp); })"
     if cg_builtins.has(name):
         return cg_calln(cg_builtins[name], es)
     if cg_ext_find(name) != "":
@@ -1647,7 +1933,7 @@ def cg_gen_init(uidx: int):
     cg_structmap = u.structmap
     let mut stmts: list[Node] = []
     for it in u.items:
-        if it.tag != "import" and it.tag != "from" and it.tag != "def" and it.tag != "struct" and it.tag != "enum" and it.tag != "extern":
+        if it.tag != "import" and it.tag != "from" and it.tag != "def" and it.tag != "struct" and it.tag != "union" and it.tag != "enum" and it.tag != "extern":
             push(stmts, it)
     let mut deps: list[int] = []
     for d in u.import_seq:
@@ -1718,7 +2004,10 @@ def cg_generate() -> list[str]:
             marr = "{0, 0}"
         push(cg_tables, "static const char *mnd_fld_" + sname + "[] = {" + farr + "};")
         push(cg_tables, "static const MndMethodEntry mnd_mtab_" + sname + "[] = {" + marr + "};")
-        push(cg_tables, "static const MndStructDef mnd_def_" + sname + " = {\"" + cg_struct_display[sname] + "\", " + str(len(fcsv)) + ", mnd_fld_" + sname + ", " + str(len(ments)) + ", mnd_mtab_" + sname + ", 0, NULL, NULL, 0};")
+        let mut utail = "0}"
+        if cg_lcontains(cg_unions, sname):
+            utail = "0, 1}"
+        push(cg_tables, "static const MndStructDef mnd_def_" + sname + " = {\"" + cg_struct_display[sname] + "\", " + str(len(fcsv)) + ", mnd_fld_" + sname + ", " + str(len(ments)) + ", mnd_mtab_" + sname + ", 0, NULL, NULL, " + utail + ";")
     push(cg_enums, "-1|mnd_def_Result|Result|Ok,Err|1,1|1|tag,p0")
     for enc in cg_enums:
         let ep = split(enc, "|")

@@ -1,0 +1,6 @@
+struct Loop:
+    next: Loop
+
+def main():
+    print(sizeof(Loop))
+main()

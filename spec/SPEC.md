@@ -586,7 +586,7 @@ print(sort(ns))                                        # [3, 5, 8]
 - All three work on any list, including empty lists and lists of enums or
   structs (for `map`/`filter`).
 
-## 9. Pointers, arenas and `unsafe`
+## 9. Pointers, arenas, allocators, unions and `unsafe`
 
 Mandela has no garbage collector. Bulk memory is managed explicitly:
 region-based arenas own most allocations, `own[T]` (§9.4) releases single
@@ -608,6 +608,12 @@ deterministic.
 | `own_new(n, fill)` | int, T -> own[T] | `n` malloc-backed slots, each a copy of `fill`; released only by `own_free`; see §9.4. |
 | `own_free(o)` | own[T] -> nil | Releases the slots immediately; a later use or a second release traps; see §9.4. |
 | `stack_alloc(n, fill)` | int, T -> ptr[T] | `n` slots carved from the C stack of the current frame; must not escape the function; see §9.5. |
+| `alloc_new(a)` | Arena -> Allocator | Binds a user allocator to the arena `a`; see §9.6. |
+| `alloc_alloc(al, n, fill)` | Allocator, int, T -> ptr[T] | Like `alloc`, but the slots are carved from the arena behind `al`; see §9.6. |
+| `alloc_total(al)` | Allocator -> int | Slot bytes the underlying arena has accounted so far; see §9.6. |
+| `alloc_reset(al)` | Allocator -> int | [unsafe] Releases the arena's chunks and returns the bytes released since the previous reset; see §9.6. |
+| `alloc_free(al)` | Allocator -> int | [unsafe] Frees the underlying arena and returns its total; see §9.6. |
+| `union_active(u)` | union -> str | The name of the active member of a union value; see §9.7. |
 | `ptr_len(p)` | ptr[T] -> int | Number of slots of the underlying allocation. |
 | `is_null(p)` | ptr[T] -> bool | `true` for the null pointer. |
 
@@ -669,7 +675,8 @@ math.
 | `panic: index out of bounds: the len is L but the index is I` | Checked slot access outside the allocation; `ptr` only reaches the checked form outside `unsafe`, which is `E0133`, so lists, arrays, slices and owned buffers are the checked cases. |
 | `panic: use after arena_free` | Access through a pointer whose arena was freed. |
 | `panic: double free of an arena` | `arena_free` on the same arena twice. |
-| `panic: use of a freed arena` | `arena_alloc` after `arena_free`. |
+| `panic: use of a freed arena` | `arena_alloc` or `alloc_alloc` after `arena_free` / `alloc_free`. |
+| `panic: use of a pointer from a reset arena` | Access through a pointer created before `alloc_reset` (§9.6). |
 | `panic: ptr length must not be negative` | Negative `alloc`/`arena_alloc` length. |
 
 ### 9.4 Owned buffers
@@ -718,6 +725,132 @@ unsafe:
 - A negative length panics (`stack buffer length must not be negative`).
 - Combined with unchecked indexing (§9.3) a stack buffer gives C-speed
   access on hot paths without touching the heap.
+
+### 9.6 User allocators over arenas (v1.34)
+
+An allocator is a first-class handle bound to one arena. Functions take an
+`Allocator` parameter and allocate into whatever storage the caller chose,
+the classic arena-passing pattern without a global:
+
+```text
+def fill(al: Allocator, n: int) -> ptr[int]:
+    let p = alloc_alloc(al, n, 0)
+    unsafe:
+        for i in range(n):
+            p[i] = i * i
+    return p
+
+def main():
+    let a = arena_new()
+    let al = alloc_new(a)
+    let p = fill(al, 4)
+    unsafe:
+        print(alloc_reset(al))   # 64: bytes released, arena stays usable
+    let q = fill(al, 2)          # fresh chunks behind the same allocator
+    unsafe:
+        print(alloc_free(al))    # 96: total bytes the arena accounted
+```
+
+| Function | Notes |
+| --- | --- |
+| `alloc_new(a)` | Safe. Panics if `a` was already freed. |
+| `alloc_alloc(al, n, fill)` | Safe. A negative length panics; the element type comes from `fill` (`E0282` when ambiguous). |
+| `alloc_total(al)` | Safe. The arena's running total of slot bytes. |
+| `alloc_reset(al)` | [unsafe] Frees every chunk of the underlying arena and returns the bytes released since the arena was created or last reset. The arena object stays alive: the next `alloc_alloc` starts fresh chunks. A pointer created before the reset traps on its next use with `use of a pointer from a reset arena`: the arena carries a generation counter and every view remembers the one it was born into. |
+| `alloc_free(al)` | [unsafe] Same as `arena_free` on the underlying arena: releases the chunks, returns the total, and every later use of the allocator or of any pointer into the arena traps. |
+
+An allocator is a handle like `Arena`: assignment copies the handle, and it
+cannot cross a spawn boundary (`an allocator cannot cross a spawn boundary`).
+
+### 9.7 Union types (v1.34)
+
+A union holds exactly one member of its declaration at a time:
+
+```text
+union Cell:
+    as_int: int
+    as_f64: f64
+    as_byte: u8
+
+def main():
+    let mut c = Cell { as_int: 42 }   # exactly one field, or E0630
+    print(c)                          # Cell { as_int: 42 }
+    c.as_f64 = 3.5                    # writing a member switches the active one
+    print(c.as_f64)                   # 3.5
+    print(union_active(c))            # as_f64
+```
+
+- The literal sets exactly one field; zero fields or two fields are `E0630`,
+  an unknown field is `E0560`, and the value must match the declared member
+  type (`E0308`). Unions take no type parameters and no methods.
+- Reading an inactive member panics:
+  `reading inactive field 'as_f64' of union 'Cell'`. Reading an unknown
+  member of a union type is rejected statically (`E0609`).
+- `union_active(u)` returns the active member's name as a `str`; anything
+  but a union is `E0308`.
+- `==` is `true` only when both sides have the same active member and equal
+  values; different active members are simply not equal, not a panic.
+- Assignment copies the handle: all names see the same union object, and
+  spawn passes a union by reference like a struct (§19).
+- `print` formats a union as `Name { field: value }` over the active member.
+- The declared layout of a union is the C one: size is the largest member,
+  alignment is the largest member alignment, and every member sits at
+  offset 0 (§9.8).
+
+### 9.8 Memory layout (v1.34)
+
+`sizeof(T)`, `alignof(T)` and `offset_of(T, "field")` compute the C-model
+layout of a type at compile time. The rules are the C rules:
+
+- A scalar keeps its width: `i8`/`u8`/`bool` are one byte, `i16`/`u16` are
+  two, `i32`/`u32`/`f32` are four, `int`/`i64`/`u64`/`f64` are eight.
+- Every value that is not a struct or a union is an eight-byte handle:
+  `str`, `bytes`, `ptr[T]`, `own[T]`, slices, lists, dicts, enums
+  (`Result[...]` included), `Arena`, `Allocator`, `Mutex`, `Atomic`,
+  thread handles and function values. A struct or a union lays out by
+  value: a field of struct type takes the nested struct's whole size.
+- A fixed-length array `[T; N]` is `N` times the element size with the
+  element's alignment.
+- Default struct layout is the C one: each field starts at the next
+  multiple of its alignment, the struct's alignment is the largest field
+  alignment, and the total size is padded up to it.
+- `@packed` removes the padding: fields sit back to back in declaration
+  order and the struct's alignment drops to one.
+- `@align(N)` raises the struct's alignment to at least `N` (a power of two
+  from 1 to 128, `E0629` otherwise) and pads the size up to it. `@packed`
+  and `@align` cannot combine (`E0629`).
+- A union's size is its largest member, its alignment the largest member
+  alignment, and every member sits at offset 0.
+- `offset_of` reports the byte offset of one field; on a union it is
+  always 0, and an unknown field is `E0609`.
+- A generic struct has no layout (`E0632`): the checker refuses
+  `sizeof(Box[int])` while `Box[T]` is parameterized. A struct that
+  contains itself by value has no finite layout (`E0631`).
+
+```text
+struct Offs:        # u8, u32, u16
+    a: u8
+    b: u32
+    c: u16
+
+@packed
+struct Tight:       # the same fields, no padding
+    a: u8
+    b: u32
+    c: u16
+
+def main():
+    print(sizeof(Offs))          # 12 (padded up to alignment 4)
+    print(offset_of(Offs, "b"))  # 4
+    print(sizeof(Tight))         # 7
+    print(offset_of(Tight, "b")) # 1
+```
+
+The numbers are the ones the C compiler would give the same declaration, so
+binary file formats and wire protocols are written against them without
+guesswork. The layout is a declared ABI: the runtime value model keeps
+handles, but `sizeof`/`alignof`/`offset_of` answer with the C-model numbers
+identically on both engines.
 
 ## 10. Statements
 

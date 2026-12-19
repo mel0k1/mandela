@@ -1,0 +1,8 @@
+def main():
+    let a = arena_new()
+    let al = alloc_new(a)
+    let p = alloc_alloc(al, 2, 0)
+    unsafe:
+        print(alloc_reset(al))
+        print(p[0])
+main()

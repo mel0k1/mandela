@@ -1,0 +1,40 @@
+# v1.34: unions hold one member at a time; the active one is recorded on
+# the value, reading any other member panics
+union Cell:
+    as_int: int
+    as_f64: f64
+    as_byte: u8
+
+def show(c: Cell) -> str:
+    return union_active(c)
+
+def main():
+    let mut c = Cell { as_int: 42 }
+    print(c)
+    print(c.as_int)
+    print(show(c))
+    c.as_f64 = 3.5
+    print(c)
+    print(c.as_f64)
+    print(show(c))
+    c.as_byte = 255u8
+    print(c.as_byte)
+    print(show(c))
+    c.as_int = 7
+    print(c.as_int)
+    let mut d = Cell { as_f64: 3.5 }
+    print(c == d)
+    print(Cell { as_int: 7 } == c)
+    d.as_int = 7
+    print(c == d)
+    print(c != d)
+    let mut wrap: list[Cell] = []
+    push(wrap, c)
+    push(wrap, d)
+    print(wrap)
+    let mut inner = Cell { as_int: 5 }
+    if show(inner) == "as_int":
+        inner.as_int = inner.as_int + 10
+    print(inner.as_int)
+
+main()

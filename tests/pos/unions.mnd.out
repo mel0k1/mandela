@@ -1,0 +1,15 @@
+Cell { as_int: 42 }
+42
+as_int
+Cell { as_f64: 3.5 }
+3.5
+as_f64
+255
+as_byte
+7
+false
+true
+true
+false
+[Cell { as_int: 7 }, Cell { as_int: 7 }]
+15

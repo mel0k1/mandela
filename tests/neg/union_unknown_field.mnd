@@ -1,0 +1,7 @@
+union Cell:
+    as_int: int
+
+def main():
+    let c = Cell { nope: 1 }
+    print(c)
+main()

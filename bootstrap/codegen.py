@@ -224,12 +224,14 @@ typedef struct MndMutex MndMutex;
 typedef struct MndAtomic MndAtomic;
 typedef struct MndThreadRec MndThreadRec;
 typedef struct MndBytes MndBytes;
+typedef struct MndUnion MndUnion;
+typedef struct MndAlloc MndAlloc;
 
 typedef MndValue (*MndCfn)(void *env, int64_t n, const MndValue *args);
 
 typedef struct { MndCfn fn; void *env; int64_t nparams; } MndFnPair;
 
-typedef enum { MND_NIL = 0, MND_INT, MND_U64, MND_FLOAT, MND_F32, MND_BOOL, MND_STR, MND_LIST, MND_ARR, MND_SLICE, MND_OWN, MND_STRUCT, MND_DICT, MND_PTR, MND_ARENA, MND_FN, MND_MUTEX, MND_ATOMIC, MND_THREAD, MND_BYTES } MndTag;
+typedef enum { MND_NIL = 0, MND_INT, MND_U64, MND_FLOAT, MND_F32, MND_BOOL, MND_STR, MND_LIST, MND_ARR, MND_SLICE, MND_OWN, MND_STRUCT, MND_DICT, MND_PTR, MND_ARENA, MND_FN, MND_MUTEX, MND_ATOMIC, MND_THREAD, MND_BYTES, MND_UNION, MND_ALLOC } MndTag;
 
 struct MndValue {
     MndTag tag;
@@ -248,6 +250,8 @@ struct MndValue {
         MndAtomic *at;
         MndThreadRec *th;
         MndBytes *by;
+        MndUnion *un;
+        MndAlloc *al;
     } u;
 };
 
@@ -262,14 +266,22 @@ struct MndArena {
     int64_t ccap;
     char *cur;
     int64_t left;
+    int64_t since;
+    int64_t gen;
 };
 
-struct MndPtr { MndValue *slots; int64_t len; int64_t off; MndArena *owner; };
+struct MndPtr { MndValue *slots; int64_t len; int64_t off; MndArena *owner; int64_t gen; };
 /* an owned buffer (v1.33): malloc-backed slots released deterministically
  * by free(); the struct itself stays reachable after the release so the
  * freed flag can trap every later use and every double free */
 struct MndOwn { MndValue *slots; int64_t len; int freed; };
 struct MndBytes { int64_t len; unsigned char *data; };
+/* a user allocator (v1.34): a handle bound to an arena so ptr buffers
+ * are carved from the arena the caller owns and released with it */
+struct MndAlloc { MndArena *ar; };
+/* a union value (v1.34): one member at a time, the active one recorded
+ * on the value so reading any other member panics deterministically */
+struct MndUnion { const MndStructDef *def; int64_t active; MndValue val; };
 
 static MndValue mnd_ptr_off(MndPtr *p, int64_t d);
 static void mnd_ptr_check(MndPtr *p);
@@ -288,6 +300,7 @@ struct MndStructDef {
     const char *const *variants;
     const int64_t *varieties;
     int64_t nvariants;
+    int is_union;
 };
 
 struct MndStruct { const MndStructDef *def; MndValue *fields; };
@@ -385,6 +398,8 @@ static const char *mnd_type_name(MndValue v) {
     case MND_THREAD: return "thread";
     case MND_BYTES: return "bytes";
     case MND_STRUCT: return v.u.st->def->name;
+    case MND_UNION: return v.u.un->def->name;
+    case MND_ALLOC: return "Allocator";
     }
     return "?";
 }
@@ -778,6 +793,19 @@ static void mnd_format_into(MndBuf *b, MndValue v, int nested) {
     case MND_PTR:
         mnd_buf_cstr(b, "<ptr>");
         break;
+    case MND_UNION: {
+        const MndStructDef *udef = v.u.un->def;
+        mnd_buf_cstr(b, udef->name);
+        mnd_buf_cstr(b, " { ");
+        mnd_buf_cstr(b, udef->field_names[v.u.un->active]);
+        mnd_buf_cstr(b, ": ");
+        mnd_format_into(b, v.u.un->val, 1);
+        mnd_buf_cstr(b, " }");
+        break;
+    }
+    case MND_ALLOC:
+        mnd_buf_cstr(b, "<allocator>");
+        break;
     case MND_ARENA:
         mnd_buf_cstr(b, "<arena>");
         break;
@@ -1040,6 +1068,12 @@ static int mnd_eq(MndValue a, MndValue b) {
         return 1;
     case MND_PTR:
         return a.u.pt->slots == b.u.pt->slots && a.u.pt->off == b.u.pt->off;
+    case MND_UNION:
+        if (a.u.un->def != b.u.un->def) return 0;
+        if (a.u.un->active != b.u.un->active) return 0;
+        return mnd_eq(a.u.un->val, b.u.un->val);
+    case MND_ALLOC:
+        return a.u.al == b.u.al;
     case MND_ARENA:
         return a.u.ar == b.u.ar;
     case MND_MUTEX:
@@ -1342,6 +1376,23 @@ static int64_t mnd_field_index(const MndStructDef *def, const char *name) {
 
 static MndValue mnd_struct_lit(const MndStructDef *def, int64_t n,
                                const char *const *names, const MndValue *vals) {
+    if (def->is_union) {
+        if (n != 1) mnd_panic("a union literal must set exactly one field");
+        int64_t ui = mnd_field_index(def, names[0]);
+        if (ui < 0) {
+            char msg[192];
+            snprintf(msg, sizeof(msg), "union `%s` has no field named `%s`", def->name, names[0]);
+            mnd_panic(msg);
+        }
+        MndUnion *un = (MndUnion *)mnd_alloc(sizeof(MndUnion));
+        un->def = def;
+        un->active = ui;
+        un->val = vals[0];
+        MndValue r;
+        r.tag = MND_UNION;
+        r.u.un = un;
+        return r;
+    }
     MndStruct *st = mnd_alloc(sizeof(MndStruct));
     st->def = def;
     st->fields = mnd_alloc(sizeof(MndValue) * (size_t)(def->nfields > 0 ? def->nfields : 1));
@@ -1359,6 +1410,20 @@ static MndValue mnd_struct_lit(const MndStructDef *def, int64_t n,
 }
 
 static MndValue mnd_struct_get(MndValue v, const char *name) {
+    if (v.tag == MND_UNION) {
+        int64_t ui = mnd_field_index(v.u.un->def, name);
+        if (ui < 0) {
+            char msg[192];
+            snprintf(msg, sizeof(msg), "no field `%s` on union `%s`", name, v.u.un->def->name);
+            mnd_panic(msg);
+        }
+        if (ui != v.u.un->active) {
+            char msg[192];
+            snprintf(msg, sizeof(msg), "reading inactive field `%s` of union `%s`", name, v.u.un->def->name);
+            mnd_panic(msg);
+        }
+        return v.u.un->val;
+    }
     if (v.tag != MND_STRUCT) {
         char msg[192];
         snprintf(msg, sizeof(msg), "no field `%s` on type `%s`", name, mnd_type_name(v));
@@ -1374,6 +1439,17 @@ static MndValue mnd_struct_get(MndValue v, const char *name) {
 }
 
 static void mnd_struct_set(MndValue v, const char *name, MndValue val) {
+    if (v.tag == MND_UNION) {
+        int64_t ui = mnd_field_index(v.u.un->def, name);
+        if (ui < 0) {
+            char msg[192];
+            snprintf(msg, sizeof(msg), "no field `%s` on union `%s`", name, v.u.un->def->name);
+            mnd_panic(msg);
+        }
+        v.u.un->active = ui;
+        v.u.un->val = val;
+        return;
+    }
     if (v.tag != MND_STRUCT) {
         char msg[192];
         snprintf(msg, sizeof(msg), "no field `%s` on type `%s`", name, mnd_type_name(v));
@@ -1970,6 +2046,7 @@ static MndArena mnd_g_arena;
 
 static void mnd_ptr_check(MndPtr *p) {
     if (p->owner != NULL && p->owner->freed) mnd_panic("use after arena_free");
+    if (p->owner != NULL && p->gen != p->owner->gen) mnd_panic("use of a pointer from a reset arena");
 }
 
 static void *mnd_arena_alloc(MndArena *ar, size_t n) {
@@ -2006,6 +2083,7 @@ static MndValue mnd_ptr_new(MndArena *ar, int64_t n, MndValue fill) {
     p->len = n;
     p->off = 0;
     p->owner = ar == &mnd_g_arena ? NULL : ar;
+    p->gen = ar == &mnd_g_arena ? 0 : ar->gen;
     return mnd_ptr_val(p);
 }
 
@@ -2015,6 +2093,7 @@ static MndValue mnd_ptr_off(MndPtr *p, int64_t d) {
     q->len = p->len;
     q->off = p->off + d;
     q->owner = p->owner;
+    q->gen = p->gen;
     return mnd_ptr_val(q);
 }
 
@@ -2058,6 +2137,7 @@ static MndValue mnd_bi_alloc(MndValue n, MndValue fill) {
     for (int64_t i = 0; i < k; i++) slots[i] = fill;
     MndPtr *p = (MndPtr *)mnd_alloc(sizeof(MndPtr));
     p->slots = slots;
+    p->gen = 0;
     p->len = k;
     p->off = 0;
     p->owner = NULL;
@@ -2073,6 +2153,8 @@ static MndValue mnd_bi_arena_new(void) {
     a->ccap = 0;
     a->cur = NULL;
     a->left = 0;
+    a->since = 0;
+    a->gen = 0;
     return mnd_arena_v(a);
 }
 
@@ -2097,6 +2179,72 @@ static MndValue mnd_bi_arena_free(MndValue a) {
     return mnd_int_v(ar->total);
 }
 
+static MndValue mnd_bi_alloc_new(MndValue a) {
+    if (a.tag != MND_ARENA) mnd_panic("alloc_new() expects an `Arena`");
+    MndArena *ar = a.u.ar;
+    if (ar->freed) mnd_panic("use of a freed arena");
+    MndAlloc *al = (MndAlloc *)mnd_alloc(sizeof(MndAlloc));
+    al->ar = ar;
+    MndValue r;
+    r.tag = MND_ALLOC;
+    r.u.al = al;
+    return r;
+}
+
+static MndArena *mnd_alloc_arg(MndValue v, const char *who) {
+    if (v.tag != MND_ALLOC) {
+        char msg[192];
+        snprintf(msg, sizeof(msg), "%s expects an `Allocator`, found `%s`", who, mnd_type_name(v));
+        mnd_panic(msg);
+    }
+    return v.u.al->ar;
+}
+
+static MndValue mnd_bi_alloc_alloc(MndValue alv, MndValue n, MndValue fill) {
+    MndArena *ar = mnd_alloc_arg(alv, "alloc_alloc()");
+    int64_t k = mnd_len_arg(n, "alloc_alloc()");
+    if (ar->freed) mnd_panic("use of a freed arena");
+    if (k < 0) mnd_panic("ptr length must not be negative");
+    ar->total += k * 16;
+    return mnd_ptr_new(ar, k, fill);
+}
+
+static MndValue mnd_bi_alloc_reset(MndValue alv) {
+    MndArena *ar = mnd_alloc_arg(alv, "alloc_reset()");
+    if (ar->freed) mnd_panic("use of a freed arena");
+    int64_t released = ar->total - ar->since;
+    ar->since = ar->total;
+    ar->gen = ar->gen + 1;
+    for (int64_t i = 0; i < ar->nchunks; i++) free(ar->chunks[i]);
+    ar->nchunks = 0;
+    ar->chunks = NULL;
+    ar->ccap = 0;
+    ar->cur = NULL;
+    ar->left = 0;
+    return mnd_int_v(released);
+}
+
+static MndValue mnd_bi_alloc_free(MndValue alv) {
+    MndArena *ar = mnd_alloc_arg(alv, "alloc_free()");
+    if (ar->freed) mnd_panic("double free of an arena");
+    ar->freed = 1;
+    for (int64_t i = 0; i < ar->nchunks; i++) free(ar->chunks[i]);
+    ar->nchunks = 0;
+    ar->chunks = NULL;
+    ar->cur = NULL;
+    ar->left = 0;
+    return mnd_int_v(ar->total);
+}
+
+static MndValue mnd_bi_alloc_total(MndValue alv) {
+    MndArena *ar = mnd_alloc_arg(alv, "alloc_total()");
+    return mnd_int_v(ar->total);
+}
+
+static MndValue mnd_bi_union_active(MndValue v) {
+    if (v.tag != MND_UNION) mnd_panic("union_active() expects a union");
+    return mnd_str_from_c(v.u.un->def->field_names[v.u.un->active]);
+}
 static MndValue mnd_bi_ptr_len(MndValue v) {
     MndPtr *p = mnd_ptr_arg(v, "ptr_len");
     mnd_ptr_check(p);
@@ -2483,6 +2631,7 @@ static MndValue mnd_deep_copy(MndValue v) {
         p->len = v.u.pt->len;
         p->off = 0;
         p->owner = NULL;
+        p->gen = 0;
         p->slots = v.u.pt->len > 0
             ? (MndValue *)mnd_alloc(sizeof(MndValue) * (size_t)v.u.pt->len)
             : NULL;
@@ -2500,6 +2649,19 @@ static MndValue mnd_deep_copy(MndValue v) {
             memcpy(nb->data, v.u.by->data, (size_t)v.u.by->len);
         return mnd_bytes_val(nb);
     }
+    case MND_UNION: {
+        MndUnion *un = (MndUnion *)mnd_alloc(sizeof(MndUnion));
+        un->def = v.u.un->def;
+        un->active = v.u.un->active;
+        un->val = mnd_deep_copy(v.u.un->val);
+        MndValue r;
+        r.tag = MND_UNION;
+        r.u.un = un;
+        return r;
+    }
+    case MND_ALLOC:
+        mnd_panic("an allocator cannot cross a spawn boundary");
+        return mnd_nil_v();
     case MND_ARENA:
         mnd_panic("an arena value cannot cross a spawn boundary");
         return mnd_nil_v();
@@ -2548,6 +2710,12 @@ static void mnd_share_check(MndValue v) {
         for (int64_t i = 0; i < v.u.pt->len; i++)
             mnd_share_check(v.u.pt->slots[v.u.pt->off + i]);
         return;
+    case MND_UNION:
+        mnd_share_check(v.u.un->val);
+        return;
+    case MND_ALLOC:
+        mnd_panic("an allocator cannot cross a spawn boundary");
+        return;
     case MND_ARENA:
         mnd_panic("an arena value cannot cross a spawn boundary");
         return;
@@ -2582,6 +2750,7 @@ static MndValue mnd_ffi_ptr_ret(void *p) {
     pt->len = 0;
     pt->off = (int64_t)(intptr_t)p;
     pt->owner = NULL;
+    pt->gen = 0;
     pt->slots = NULL;
     return mnd_ptr_val(pt);
 }
@@ -3151,6 +3320,10 @@ class CodeGen:
         self.global_ty = {}  # annotation of every global let
         self.fn_sig = {}     # name -> (ptypes, ret) of user functions
         self.struct_fty = {} # struct name -> [(fname, fty)]
+        self.struct_tps = {} # def symbol -> type parameters ("" when concrete)
+        self._fty_by_sym = {} # plain struct name -> def symbol
+        self.struct_lay = {} # def symbol -> "packed|align" recorded at collect
+        self.union_syms = set()
         self.cur_ret = [None]
         self.unsafe_depth = 0
         self.fndefers = [[]]
@@ -3320,10 +3493,28 @@ class CodeGen:
                 self.struct_order.append(name)
                 self.struct_fields[name] = [f[0] for f in it[2]]
                 self.struct_fty[it[1]] = it[2]
+                self._fty_by_sym[it[1]] = name
                 self.struct_methods[name] = [(m[1], name) for m in it[3]]
                 self.struct_display[name] = it[1]
+                self.struct_tps[name] = ",".join(it[6]) if len(it) > 6 else ""
+                packed = it[7] if len(it) > 7 else 0
+                align = it[8] if len(it) > 8 else 0
+                self.struct_lay[name] = "%s|%d" % ("p" if packed else "0", align)
                 for m in it[3]:
                     self.methods.append((unit, name, m))
+            elif it[0] == "union":
+                name = unit.prefix + it[1]
+                unit.structmap[it[1]] = name
+                unit.structs.append(it[1])
+                self.struct_order.append(name)
+                self.struct_fields[name] = [f[0] for f in it[2]]
+                self.struct_fty[it[1]] = it[2]
+                self._fty_by_sym[it[1]] = name
+                self.struct_methods[name] = []
+                self.struct_display[name] = it[1]
+                self.struct_tps[name] = ""
+                self.struct_lay[name] = "0|0"
+                self.union_syms.add(name)
             elif it[0] == "enum":
                 vnames = [v[1] for v in it[2]]
                 arities = [len(v[2]) for v in it[2]]
@@ -3572,6 +3763,220 @@ class CodeGen:
                  "`%s{...}`" % (m.dotted, node[2], node[2]))
         fail("error: cannot use module `%s` as a value" % m.dotted)
 
+    # -- memory layout (v1.34) --------------------------------------------------
+    # the C-model layout from the same facts the checker collects: a scalar
+    # keeps its width, `bool` is one byte, every value that is not a struct
+    # or a union is an eight-byte handle; structs and unions lay out by
+    # value with natural alignment, @packed removes the padding and
+    # @align(N) raises the alignment of the whole to at least N
+
+    def _lay_semi(self, s):
+        # a full `[T;N]` type: the top-level `;` sits at depth 1 inside the
+        # outermost bracket, the same walk the checker uses
+        depth = 0
+        semi = -1
+        for i, c in enumerate(s):
+            if c in "([":
+                depth += 1
+            elif c in ")]":
+                depth -= 1
+            elif c == ";" and depth == 1:
+                semi = i
+        return semi
+
+    def _lay_num(self, n):
+        v = 0
+        for c in n:
+            if not ("0" <= c <= "9"):
+                break
+            v = v * 10 + ord(c) - 48
+        return v
+
+    def _lay_align_up(self, v, a):
+        if a <= 1:
+            return v
+        r = v % a
+        return v if r == 0 else v + a - r
+
+    def _lay_is_handle(self, t):
+        if t in ("str", "nil", "bytes", "Arena", "Allocator", "Mutex", "Atomic"):
+            return True
+        for pre in ("ptr[", "own[", "thread["):
+            if t.startswith(pre) and t.endswith("]"):
+                return True
+        if t.startswith("[") and t.endswith("]"):
+            if self._lay_semi(t) < 0:
+                return True
+        if t.startswith("fn("):
+            return True
+        return False
+
+    def _lay_sym(self, t):
+        bi = t.find("[")
+        base = t[:bi] if bi >= 0 else t
+        return self.structmap.get(base, base)
+
+    def _lay_enc(self, sym):
+        enc = self.struct_lay.get(sym, "0|0")
+        parts = enc.split("|")
+        packed = 1 if parts[0] == "p" else 0
+        return packed, self._lay_num(parts[1])
+
+    def lay_size(self, t, seen):
+        if t in ("i8", "u8", "bool"):
+            return 1
+        if t in ("i16", "u16"):
+            return 2
+        if t in ("i32", "u32", "f32"):
+            return 4
+        if t in ("int", "i64", "u64", "f64", "nil"):
+            return 8
+        if t in self.enummap:
+            return 8
+        if self._lay_is_handle(t):
+            return 8
+        if t.startswith("[") and t.endswith("]"):
+            ci = self._lay_semi(t)
+            if ci >= 0:
+                es = self.lay_size(t[1:ci], seen)
+                if es < 0:
+                    return es
+                return es * self._lay_num(t[ci + 1:-1])
+            return 16
+        sym = self._lay_sym(t)
+        if sym not in self.struct_fields or self.struct_tps.get(sym):
+            return -1
+        if sym in seen:
+            return -2
+        seen.append(sym)
+        packed, align = self._lay_enc(sym)
+        isu = sym in self.union_syms
+        total = 0
+        mal = 1
+        bad = 0
+        fraw = self.struct_lay.get(sym) and self.struct_ftys_raw(sym) or ""
+        for ft in ([x for x in fraw.split(",")] if fraw else []):
+            fa = self.lay_align(ft, seen)
+            if fa < 0:
+                bad = fa
+                break
+            fs = self.lay_size(ft, seen)
+            if fs < 0:
+                bad = fs
+                break
+            if isu:
+                if fs > total:
+                    total = fs
+            elif packed:
+                total += fs
+            else:
+                total = self._lay_align_up(total, fa) + fs
+            if fa > mal:
+                mal = fa
+        seen.pop()
+        if bad:
+            return bad
+        if isu:
+            return self._lay_align_up(total, mal)
+        if packed:
+            return total
+        al = mal if mal > align else align
+        return self._lay_align_up(total, al)
+
+    def struct_ftys_raw(self, sym):
+        # field types of the def symbol, comma-joined; registered at collect
+        # under the plain name, so resolve through structmap
+        plain = None
+        for k, v in self._fty_by_sym.items():
+            if v == sym:
+                plain = k
+                break
+        if plain is None:
+            return ""
+        return ",".join(f[1] for f in self.struct_fty.get(plain, ()))
+
+    def lay_align(self, t, seen):
+        if t in ("i8", "u8", "bool"):
+            return 1
+        if t in ("i16", "u16"):
+            return 2
+        if t in ("i32", "u32", "f32"):
+            return 4
+        if t in ("int", "i64", "u64", "f64", "nil"):
+            return 8
+        if t in self.enummap:
+            return 8
+        if self._lay_is_handle(t):
+            return 8
+        if t.startswith("[") and t.endswith("]"):
+            ci = self._lay_semi(t)
+            if ci >= 0:
+                return self.lay_align(t[1:ci], seen)
+            return 8
+        sym = self._lay_sym(t)
+        if sym not in self.struct_fields or self.struct_tps.get(sym):
+            return -1
+        if sym in seen:
+            return -2
+        seen.append(sym)
+        packed, align = self._lay_enc(sym)
+        mal = 1
+        bad = 0
+        fraw = self.struct_ftys_raw(sym)
+        for ft in ([x for x in fraw.split(",")] if fraw else []):
+            fa = self.lay_align(ft, seen)
+            if fa < 0:
+                bad = fa
+                break
+            if fa > mal:
+                mal = fa
+        seen.pop()
+        if bad:
+            return bad
+        if sym in self.union_syms:
+            return mal
+        if packed:
+            return 1
+        return align if align > mal else mal
+
+    def lay_field_offset(self, t, fname, seen):
+        sym = self._lay_sym(t)
+        if sym not in self.struct_fields or self.struct_tps.get(sym):
+            return -1
+        if sym in self.union_syms:
+            for f in self.struct_fields[sym]:
+                if f == fname:
+                    return 0
+            return -3
+        if sym in seen:
+            return -2
+        seen.append(sym)
+        packed, _align = self._lay_enc(sym)
+        fraw = self.struct_ftys_raw(sym)
+        tys = fraw.split(",") if fraw else []
+        names = self.struct_fields[sym]
+        off = 0
+        res = -3
+        fi = 0
+        while fi < len(names):
+            fa = self.lay_align(tys[fi], seen)
+            if fa < 0:
+                res = fa
+                break
+            if not packed:
+                off = self._lay_align_up(off, fa)
+            if names[fi] == fname:
+                res = off
+                break
+            fs = self.lay_size(tys[fi], seen)
+            if fs < 0:
+                res = fs
+                break
+            off += fs
+            fi += 1
+        seen.pop()
+        return res
+
     def expr(self, node, want=None):
         tag = node[0]
         if tag == "num":
@@ -3651,6 +4056,18 @@ class CodeGen:
                     % (tmp, self.expr(node[1]), tmp, dtext, tmp, tmp))
         if tag == "fnexpr":
             return self.gen_fnexpr(node)
+        if tag == "sizeof" or tag == "alignof":
+            seen = []
+            v = self.lay_size(node[1], seen) if tag == "sizeof" \
+                else self.lay_align(node[1], seen)
+            if v < 0:
+                fail("error: type `%s` has no compile-time layout" % node[1])
+            return "mnd_int_v(%d)" % v
+        if tag == "offsetof":
+            v = self.lay_field_offset(node[1], node[2], [])
+            if v < 0:
+                fail("error: no layout offset for `%s` on `%s`" % (node[2], node[1]))
+            return "mnd_int_v(%d)" % v
         if tag == "field":
             mv = self.module_value(node)
             if mv is not None:
@@ -3852,6 +4269,9 @@ class CodeGen:
             "alloc": "mnd_bi_alloc", "own_new": "mnd_bi_own_new", "own_free": "mnd_bi_free",
             "arena_new": "mnd_bi_arena_new",
             "arena_alloc": "mnd_bi_arena_alloc", "arena_free": "mnd_bi_arena_free",
+            "alloc_new": "mnd_bi_alloc_new", "alloc_alloc": "mnd_bi_alloc_alloc",
+            "alloc_reset": "mnd_bi_alloc_reset", "alloc_free": "mnd_bi_alloc_free",
+            "alloc_total": "mnd_bi_alloc_total", "union_active": "mnd_bi_union_active",
             "ptr_len": "mnd_bi_ptr_len", "is_null": "mnd_bi_is_null",
             "map": "mnd_bi_map", "filter": "mnd_bi_filter", "sort": "mnd_bi_sort",
             "join": "mnd_bi_join",
@@ -3881,7 +4301,7 @@ class CodeGen:
                         "sizeof(MndValue) * (size_t)(sn > 0 ? sn : 1)); "
                         "for (int64_t si = 0; si < sn; si++) { ss[si] = %s; } "
                         "MndPtr *sp = (MndPtr *)mnd_alloc(sizeof(MndPtr)); "
-                        "sp->slots = ss; sp->len = sn; sp->off = 0; sp->owner = NULL; "
+                        "sp->slots = ss; sp->len = sn; sp->off = 0; sp->owner = NULL; sp->gen = 0; "
                         "mnd_ptr_v(MND_PTR, sp); })" % (es[0], es[1]))
         if name in builtins:
             return self.calln(builtins[name], es)
@@ -4035,6 +4455,8 @@ class CodeGen:
             self.struct_methods[sym] = [(mn, bsym)
                                         for mn, own in self.struct_methods[bsym]]
             self.struct_display[sym] = self.struct_display[bsym] + nm[bi:]
+            self.struct_tps[sym] = self.struct_tps[bsym]
+            self.struct_lay[sym] = self.struct_lay[bsym]
         u.structmap[nm] = sym
 
     # -- match -------------------------------------------------------------------
@@ -4257,10 +4679,11 @@ class CodeGen:
                                % (sname, farr))
             self.tables.append("static const MndMethodEntry mnd_mtab_%s[] = {%s};"
                                % (sname, marr))
+            utail = "0, 1" if sname in self.union_syms else "0"
             self.tables.append(
-                'static const MndStructDef mnd_def_%s = {"%s", %d, mnd_fld_%s, %d, mnd_mtab_%s, 0, NULL, NULL, 0};'
+                'static const MndStructDef mnd_def_%s = {"%s", %d, mnd_fld_%s, %d, mnd_mtab_%s, 0, NULL, NULL, %s};'
                 % (sname, self.struct_display[sname], len(fields), sname,
-                   len(methods), sname))
+                   len(methods), sname, utail))
         self.enums.append((None, ["enum", "Result", []], "mnd_def_Result",
                            ["Ok", "Err"], [1, 1], 1, ["tag", "p0"]))
         for unit, it, defname, vnames, arities, maxar, fnames in self.enums:
@@ -4342,7 +4765,7 @@ class CodeGen:
         self.globals = unit.namemap
         self.structmap = unit.structmap
         stmts = [it for it in unit.items
-                 if it[0] not in ("import", "from", "def", "struct", "enum")]
+                 if it[0] not in ("import", "from", "def", "struct", "union", "enum")]
         deps = [d for d in unit.import_seq if d.path is not None]
         if unit.dotted == "":
             for d in deps:

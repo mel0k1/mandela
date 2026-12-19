@@ -1,0 +1,1 @@
+error[E0632]: type `Box[int]` has no compile-time layout

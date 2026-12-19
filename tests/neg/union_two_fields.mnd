@@ -1,0 +1,8 @@
+union Cell:
+    as_int: int
+    as_f64: f64
+
+def main():
+    let c = Cell { as_int: 1, as_f64: 2.5 }
+    print(c.as_int)
+main()

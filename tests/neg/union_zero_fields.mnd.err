@@ -1,0 +1,1 @@
+error[E0630]: a union literal must set exactly one field, found 0
