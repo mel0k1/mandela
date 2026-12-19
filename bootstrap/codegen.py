@@ -4775,6 +4775,806 @@ class CodeGen:
         self.bodies.append("}")
 
 
+OPT_STATE = {
+    "names": [], "nodes": [], "impure": [], "pure": [], "loopfree": [],
+    "bad": [], "callees": [], "fold": [],
+    "pos": 0, "blk": 0, "special": False, "locals": {}, "reads": {},
+    "stores": [], "decide": {},
+}
+
+
+class _OStore:
+    __slots__ = ("name", "pos", "blk", "loop", "islet", "isexpr", "node")
+
+    def __init__(self, name, pos, blk, loop, islet, isexpr, node):
+        self.name = name
+        self.pos = pos
+        self.blk = blk
+        self.loop = loop
+        self.islet = islet
+        self.isexpr = isexpr
+        self.node = node
+
+
+def _wrap64(v):
+    v &= (1 << 64) - 1
+    if v >= (1 << 63):
+        v -= 1 << 64
+    return v
+
+
+def _ovi(i):
+    return {"done": False, "ok": True, "isb": False, "i": i, "b": False}
+
+
+def _ovb(b):
+    return {"done": False, "ok": True, "isb": True, "i": 0, "b": b}
+
+
+def _ofail():
+    return {"done": False, "ok": False, "isb": False, "i": 0, "b": False}
+
+
+def _olidx(name):
+    try:
+        return OPT_STATE["names"].index(name)
+    except ValueError:
+        return -1
+
+
+def opt_run(loader):
+    for u in loader.order:
+        _opt_unit(u.dotted, u.items)
+
+
+def _opt_unit(dotted, items):
+    S = OPT_STATE
+    S["names"] = []
+    S["nodes"] = []
+    S["impure"] = []
+    S["pure"] = []
+    S["loopfree"] = []
+    S["bad"] = []
+    S["callees"] = []
+    S["fold"] = []
+    for it in items:
+        if it[0] == "def":
+            S["names"].append(it[1])
+            S["nodes"].append(it)
+        elif it[0] == "struct":
+            for m in it[3]:
+                if m[0] == "def":
+                    S["names"].append(m[1])
+                    S["nodes"].append(m)
+    n = len(S["names"])
+    for _ in range(n):
+        S["impure"].append(False)
+        S["pure"].append(False)
+        S["loopfree"].append(True)
+        S["bad"].append(False)
+        S["fold"].append(False)
+        S["callees"].append([])
+    for i in range(n):
+        _scan_def(S["nodes"][i], i)
+    _fixpoint(n)
+    for i in range(n):
+        d = S["nodes"][i]
+        pok = True
+        for p in d[2]:
+            if p[1] != "int" and p[1] != "bool":
+                pok = False
+        if len(d[7]) > 0:
+            pok = False
+        if d[3] != "int" and d[3] != "bool" and d[3] != "":
+            pok = False
+        S["fold"][i] = S["pure"][i] and S["loopfree"][i] and not S["bad"][i] and pok
+    _fold_items(items)
+    for i in range(n):
+        S["nodes"][i][4] = _strip(S["nodes"][i][4])
+    for i in range(n):
+        d = S["nodes"][i]
+        S["pos"] = 0
+        S["special"] = False
+        S["locals"] = {}
+        for pp in d[2]:
+            S["locals"][pp[0]] = -1
+        S["reads"] = {}
+        S["stores"] = []
+        S["decide"] = {}
+        _walk(d[4], False, 0)
+        _decide_stores()
+        S["pos"] = 0
+        d[4] = _walk(d[4], False, 1)
+
+
+def _fixpoint(n):
+    S = OPT_STATE
+    for i in range(n):
+        S["pure"][i] = not S["impure"][i]
+    changed = True
+    guard = 0
+    while changed and guard <= n + 1:
+        changed = False
+        guard += 1
+        for i in range(n):
+            if S["pure"][i]:
+                for cn in S["callees"][i]:
+                    ci = _olidx(cn)
+                    if ci >= 0 and not S["pure"][ci]:
+                        S["pure"][i] = False
+                        changed = True
+
+
+def _scan_def(d, idx):
+    S = OPT_STATE
+    scanlocals = {}
+    for p in d[2]:
+        if p[1] != "int" and p[1] != "bool" and p[1] != "":
+            S["impure"][idx] = True
+        scanlocals[p[0]] = True
+    _scan_stmts(d[4], idx, False, scanlocals)
+
+
+def _scan_stmts(stmts, idx, inloop, scanlocals):
+    for st in stmts:
+        _scan_stmt(st, idx, inloop, scanlocals)
+
+
+def _scan_stmt(st, idx, inloop, scanlocals):
+    S = OPT_STATE
+    tag = st[0]
+    if tag in ("let", "const"):
+        _expr_scan(st[3], idx)
+        if st[1] not in scanlocals:
+            scanlocals[st[1]] = True
+        return
+    if tag == "for":
+        if st[1] not in scanlocals:
+            scanlocals[st[1]] = True
+        _expr_scan(st[2], idx)
+        _scan_stmts(st[3], idx, True, scanlocals)
+        return
+    if tag == "assign":
+        if st[1][0] != "var":
+            S["impure"][idx] = True
+        elif st[1][1] not in scanlocals:
+            S["impure"][idx] = True
+        _expr_scan(st[2], idx)
+        return
+    if tag == "expr":
+        _expr_scan(st[1], idx)
+        return
+    if tag == "return":
+        if st[1] is not None:
+            _expr_scan(st[1], idx)
+        return
+    if tag == "if":
+        for br in st[1]:
+            _expr_scan(br[0], idx)
+            _scan_stmts(br[1], idx, inloop, scanlocals)
+        if st[2] is not None:
+            _scan_stmts(st[2], idx, inloop, scanlocals)
+        return
+    if tag == "while":
+        S["loopfree"][idx] = False
+        _expr_scan(st[1], idx)
+        _scan_stmts(st[2], idx, True, scanlocals)
+        return
+    if tag == "for":
+        S["loopfree"][idx] = False
+        _expr_scan(st[2], idx)
+        _scan_stmts(st[3], idx, True, scanlocals)
+        return
+    if tag == "unsafe":
+        S["impure"][idx] = True
+        S["bad"][idx] = True
+        return
+    if tag in ("match", "defer", "mac"):
+        S["impure"][idx] = True
+        S["bad"][idx] = True
+        return
+    if tag in ("break", "continue"):
+        return
+    S["impure"][idx] = True
+
+
+def _expr_scan(e, idx):
+    S = OPT_STATE
+    tag = e[0]
+    if tag in ("num", "bool", "str", "fnum", "nil", "var"):
+        return
+    if tag == "bin":
+        _expr_scan(e[2], idx)
+        _expr_scan(e[3], idx)
+        return
+    if tag == "un":
+        _expr_scan(e[2], idx)
+        return
+    if tag == "field":
+        _expr_scan(e[1], idx)
+        return
+    if tag == "slit":
+        for p in e[2]:
+            _expr_scan(p[1], idx)
+        return
+    if tag == "list":
+        for it in e[1]:
+            _expr_scan(it, idx)
+        return
+    if tag == "dict":
+        for p in e[1]:
+            _expr_scan(p[0], idx)
+            _expr_scan(p[1], idx)
+        return
+    if tag == "call":
+        if e[1][0] == "var":
+            ci = _olidx(e[1][1])
+            if ci >= 0:
+                S["callees"][idx].append(e[1][1])
+            else:
+                S["impure"][idx] = True
+        else:
+            S["impure"][idx] = True
+        for a in e[2]:
+            _expr_scan(a, idx)
+        return
+    S["impure"][idx] = True
+
+
+def _fold_items(items):
+    for it in items:
+        if it[0] == "def":
+            _fold_stmts(it[4])
+        elif it[0] == "struct":
+            for m in it[3]:
+                if m[0] == "def":
+                    _fold_stmts(m[4])
+        elif it[0] == "let":
+            if it[3] is not None:
+                _fold_expr(it[3])
+
+
+def _fold_stmts(stmts):
+    for st in stmts:
+        _fold_stmt(st)
+
+
+def _fold_stmt(st):
+    tag = st[0]
+    if tag in ("let", "const"):
+        if st[3] is not None:
+            _fold_expr(st[3])
+        return
+    if tag == "assign":
+        _fold_expr(st[1])
+        _fold_expr(st[2])
+        return
+    if tag in ("expr", "return"):
+        if st[1] is not None:
+            _fold_expr(st[1])
+        return
+    if tag == "if":
+        for br in st[1]:
+            _fold_expr(br[0])
+            _fold_stmts(br[1])
+        if st[2] is not None:
+            _fold_stmts(st[2])
+        return
+    if tag == "while":
+        _fold_expr(st[1])
+        _fold_stmts(st[2])
+        return
+    if tag == "for":
+        _fold_expr(st[2])
+        _fold_stmts(st[3])
+        return
+    if tag == "unsafe":
+        _fold_stmts(st[1])
+        return
+
+
+def _fold_expr(e):
+    tag = e[0]
+    if tag == "call":
+        for a in e[2]:
+            _fold_expr(a)
+        _try_fold(e)
+        return
+    if tag == "bin":
+        _fold_expr(e[2])
+        _fold_expr(e[3])
+        return
+    if tag == "un":
+        _fold_expr(e[2])
+        return
+    if tag == "field":
+        _fold_expr(e[1])
+        return
+    if tag == "index":
+        _fold_expr(e[1])
+        _fold_expr(e[2])
+        return
+    if tag == "slit":
+        for p in e[2]:
+            _fold_expr(p[1])
+        return
+    if tag == "list":
+        for it in e[1]:
+            _fold_expr(it)
+        return
+    if tag == "dict":
+        for p in e[1]:
+            _fold_expr(p[0])
+            _fold_expr(p[1])
+        return
+
+
+def _try_fold(c):
+    if c[1][0] != "var":
+        return False
+    idx = _olidx(c[1][1])
+    if idx < 0 or not OPT_STATE["fold"][idx]:
+        return False
+    d = OPT_STATE["nodes"][idx]
+    if len(c[2]) != len(d[2]):
+        return False
+    env = {}
+    for k in range(len(d[2])):
+        p = d[2][k]
+        a = c[2][k]
+        v = _arg_val(a)
+        if not v["ok"]:
+            return False
+        if p[1] == "int" and v["isb"]:
+            return False
+        if p[1] == "bool" and not v["isb"]:
+            return False
+        env[p[0]] = v
+    r = _eval_block(d[4], env, 1)
+    if not r["done"]:
+        return False
+    if r["isb"]:
+        c[:] = ["bool", r["b"], c[2], c[3]]
+    else:
+        c[:] = ["num", r["i"], c[2], c[3], ""]
+    return True
+
+
+def _arg_val(a):
+    if a[0] == "num" and a[4] == "":
+        return _ovi(a[1])
+    if a[0] == "bool":
+        return _ovb(a[1])
+    if a[0] == "un" and a[1] == "-" and a[2][0] == "num" and a[2][4] == "":
+        return _ovi(_wrap64(-a[2][1]))
+    return _ofail()
+
+
+def _eval_block(stmts, env, depth):
+    if depth > 48:
+        return _ofail()
+    for st in stmts:
+        r = _eval_stmt(st, env, depth)
+        if not r["ok"]:
+            return r
+        if r["done"]:
+            return r
+    return _ovi(0)
+
+
+def _eval_stmt(st, env, depth):
+    tag = st[0]
+    if tag in ("let", "const"):
+        v = _eval_expr(st[3], env, depth)
+        if not v["ok"]:
+            return v
+        env[st[1]] = v
+        return _ovi(0)
+    if tag == "assign":
+        if st[1][0] != "var":
+            return _ofail()
+        v = _eval_expr(st[2], env, depth)
+        if not v["ok"]:
+            return v
+        if st[1][1] not in env:
+            return _ofail()
+        env[st[1][1]] = v
+        return _ovi(0)
+    if tag == "expr":
+        return _eval_expr(st[1], env, depth)
+    if tag == "return":
+        if st[1] is None:
+            return _ofail()
+        v = _eval_expr(st[1], env, depth)
+        if not v["ok"]:
+            return v
+        r = dict(v)
+        r["done"] = True
+        return r
+    if tag == "if":
+        for br in st[1]:
+            cv = _eval_expr(br[0], env, depth)
+            if not cv["ok"]:
+                return cv
+            if cv["isb"] and cv["b"]:
+                return _eval_block(br[1], env, depth)
+        if st[2] is not None:
+            return _eval_block(st[2], env, depth)
+        return _ovi(0)
+    return _ofail()
+
+
+def _eval_expr(e, env, depth):
+    tag = e[0]
+    if tag == "num":
+        if e[4] != "":
+            return _ofail()
+        return _ovi(e[1])
+    if tag == "bool":
+        return _ovb(e[1])
+    if tag == "un":
+        v = _eval_expr(e[2], env, depth)
+        if not v["ok"]:
+            return v
+        if e[1] == "-" and not v["isb"]:
+            return _ovi(_wrap64(-v["i"]))
+        if e[1] == "not" and v["isb"]:
+            return _ovb(not v["b"])
+        return _ofail()
+    if tag == "bin":
+        op = e[1]
+        if op in ("and", "or"):
+            a = _eval_expr(e[2], env, depth)
+            b = _eval_expr(e[3], env, depth)
+            if not a["ok"] or not b["ok"] or not a["isb"] or not b["isb"]:
+                return _ofail()
+            if op == "and":
+                return _ovb(a["b"] and b["b"])
+            return _ovb(a["b"] or b["b"])
+        a = _eval_expr(e[2], env, depth)
+        b = _eval_expr(e[3], env, depth)
+        if not a["ok"] or not b["ok"]:
+            return _ofail()
+        if op in ("==", "!="):
+            if a["isb"] != b["isb"]:
+                return _ofail()
+            if a["isb"]:
+                eq = a["b"] == b["b"]
+            else:
+                eq = a["i"] == b["i"]
+            if op == "==":
+                return _ovb(eq)
+            return _ovb(not eq)
+        if a["isb"] or b["isb"]:
+            return _ofail()
+        if op == "+":
+            return _ovi(_wrap64(a["i"] + b["i"]))
+        if op == "-":
+            return _ovi(_wrap64(a["i"] - b["i"]))
+        if op == "*":
+            return _ovi(_wrap64(a["i"] * b["i"]))
+        if op == "/":
+            if b["i"] == 0:
+                return _ofail()
+            q = abs(a["i"]) // abs(b["i"])
+            if (a["i"] < 0) != (b["i"] < 0):
+                q = -q
+            return _ovi(_wrap64(q))
+        if op == "%":
+            if b["i"] == 0:
+                return _ofail()
+            q = abs(a["i"]) // abs(b["i"])
+            if (a["i"] < 0) != (b["i"] < 0):
+                q = -q
+            return _ovi(a["i"] - q * b["i"])
+        if op == "<":
+            return _ovb(a["i"] < b["i"])
+        if op == "<=":
+            return _ovb(a["i"] <= b["i"])
+        if op == ">":
+            return _ovb(a["i"] > b["i"])
+        if op == ">=":
+            return _ovb(a["i"] >= b["i"])
+        return _ofail()
+    if tag == "var":
+        if e[1] not in env:
+            return _ofail()
+        return env[e[1]]
+    if tag == "call":
+        if e[1][0] != "var":
+            return _ofail()
+        idx = _olidx(e[1][1])
+        if idx < 0 or not OPT_STATE["fold"][idx]:
+            return _ofail()
+        d = OPT_STATE["nodes"][idx]
+        if len(e[2]) != len(d[2]):
+            return _ofail()
+        env2 = {}
+        for k in range(len(d[2])):
+            av = _eval_expr(e[2][k], env, depth)
+            if not av["ok"]:
+                return av
+            if d[2][k][1] == "int" and av["isb"]:
+                return _ofail()
+            if d[2][k][1] == "bool" and not av["isb"]:
+                return _ofail()
+            env2[d[2][k][0]] = av
+        return _eval_block(d[4], env2, depth + 1)
+    return _ofail()
+
+
+def _strip(stmts):
+    out = []
+    stopped = False
+    for st in stmts:
+        if not stopped:
+            out.append(st)
+        if st[0] in ("return", "break", "continue"):
+            stopped = True
+    for st in out:
+        _strip_children(st)
+    return out
+
+
+def _strip_children(st):
+    tag = st[0]
+    if tag == "if":
+        for i in range(len(st[1])):
+            st[1][i][1] = _strip(st[1][i][1])
+        if st[2] is not None:
+            st[2] = _strip(st[2])
+        return
+    if tag == "while":
+        st[2] = _strip(st[2])
+        return
+    if tag == "for":
+        st[3] = _strip(st[3])
+        return
+    if tag == "unsafe":
+        st[1] = _strip(st[1])
+        return
+
+
+def _walk(stmts, inloop, phase):
+    S = OPT_STATE
+    S["blk"] += 1
+    myblk = S["blk"]
+    out = []
+    for st in stmts:
+        p = S["pos"]
+        S["pos"] += 1
+        keep = True
+        if phase == 1 and p in S["decide"]:
+            keep = not S["decide"][p]
+        if phase == 0:
+            _record(st, p, myblk, inloop)
+        if keep:
+            _children(st, inloop, phase)
+            out.append(st)
+        elif phase == 1:
+            _children(st, inloop, 2)
+    return out
+
+
+def _children(st, inloop, phase):
+    tag = st[0]
+    if tag == "if":
+        for i in range(len(st[1])):
+            st[1][i][1] = _walk(st[1][i][1], inloop, phase)
+        if st[2] is not None:
+            st[2] = _walk(st[2], inloop, phase)
+        return
+    if tag == "while":
+        st[2] = _walk(st[2], True, phase)
+        return
+    if tag == "for":
+        st[3] = _walk(st[3], True, phase)
+        return
+    if tag == "unsafe":
+        st[1] = _walk(st[1], inloop, phase)
+        return
+
+
+def _record(st, p, blk, inloop):
+    S = OPT_STATE
+    tag = st[0]
+    if tag in ("match", "defer", "mac"):
+        S["special"] = True
+        return
+    if tag in ("let", "const"):
+        _reads_expr(st[3], p)
+        if st[1] not in S["locals"]:
+            S["locals"][st[1]] = p
+        S["stores"].append(_OStore(st[1], p, blk, inloop, True, False, st))
+        return
+    if tag == "for":
+        if st[1] not in S["locals"]:
+            S["locals"][st[1]] = p
+        _reads_expr(st[2], p)
+        return
+    if tag == "assign":
+        if st[1][0] == "var" and st[1][1] in S["locals"] \
+                and S["locals"][st[1][1]] < p:
+            _reads_expr(st[2], p)
+            S["stores"].append(_OStore(st[1][1], p, blk, inloop, False, False, st))
+        else:
+            _reads_target(st[1], p)
+            _reads_expr(st[2], p)
+        return
+    if tag == "expr":
+        _reads_expr(st[1], p)
+        S["stores"].append(_OStore("", p, blk, inloop, False, True, st))
+        return
+    if tag == "return":
+        if st[1] is not None:
+            _reads_expr(st[1], p)
+        return
+    if tag == "if":
+        for br in st[1]:
+            _reads_expr(br[0], p)
+        return
+    if tag == "while":
+        _reads_expr(st[1], p)
+        return
+    if tag == "for":
+        _reads_expr(st[2], p)
+        return
+
+
+def _reads_target(t, p):
+    S = OPT_STATE
+    if t[0] == "var":
+        S["reads"].setdefault(t[1], []).append(p)
+        return
+    if t[0] == "index":
+        _reads_expr(t[1], p)
+        _reads_expr(t[2], p)
+        return
+    if t[0] == "field":
+        _reads_expr(t[1], p)
+        return
+
+
+def _reads_expr(e, p):
+    S = OPT_STATE
+    tag = e[0]
+    if tag in ("fnexpr", "mac"):
+        S["special"] = True
+        return
+    if tag in ("num", "bool", "str", "fnum", "nil"):
+        return
+    if tag == "var":
+        S["reads"].setdefault(e[1], []).append(p)
+        return
+    if tag == "bin":
+        _reads_expr(e[2], p)
+        _reads_expr(e[3], p)
+        return
+    if tag == "index":
+        _reads_expr(e[1], p)
+        _reads_expr(e[2], p)
+        return
+    if tag == "un":
+        _reads_expr(e[2], p)
+        return
+    if tag == "field":
+        _reads_expr(e[1], p)
+        return
+    if tag == "call":
+        if e[1][0] == "var":
+            if _olidx(e[1][1]) < 0:
+                S["reads"].setdefault(e[1][1], []).append(p)
+        else:
+            _reads_expr(e[1], p)
+        for a in e[2]:
+            _reads_expr(a, p)
+        return
+    if tag == "slit":
+        for pr in e[2]:
+            _reads_expr(pr[1], p)
+        return
+    if tag == "list":
+        for it in e[1]:
+            _reads_expr(it, p)
+        return
+    if tag == "dict":
+        for pr in e[1]:
+            _reads_expr(pr[0], p)
+            _reads_expr(pr[1], p)
+        return
+
+
+def _decide_stores():
+    S = OPT_STATE
+    if S["special"]:
+        return
+    counts = {}
+    lets = {}
+    for s in S["stores"]:
+        if s.isexpr:
+            if _is_pure_expr(s.node[1]):
+                S["decide"][s.pos] = True
+            continue
+        if not s.islet:
+            counts[s.name] = counts.get(s.name, 0) + 1
+    for s in S["stores"]:
+        if s.islet:
+            lets[s.name] = lets.get(s.name, 0) + 1
+    for s in S["stores"]:
+        if s.isexpr:
+            continue
+        if s.islet:
+            if s.name not in S["reads"] and s.name not in counts \
+                    and lets[s.name] == 1 and _is_pure_expr(s.node[3]):
+                S["decide"][s.pos] = True
+            continue
+        if s.loop:
+            continue
+        if _read_between(s.name, s.pos, _next_store(s.name, s.pos, s.blk)):
+            continue
+        if not _is_pure_expr(s.node[2]):
+            continue
+        S["decide"][s.pos] = True
+
+
+def _next_store(name, p, blk):
+    S = OPT_STATE
+    best = S["pos"]
+    for s in S["stores"]:
+        if not s.islet and not s.isexpr and s.name == name and s.blk == blk \
+                and s.pos > p and s.pos < best:
+            best = s.pos
+    return best
+
+
+def _read_between(name, p, q):
+    S = OPT_STATE
+    if name not in S["reads"]:
+        return False
+    for r in S["reads"][name]:
+        if p < r <= q:
+            return True
+    return False
+
+
+def _is_pure_expr(e):
+    tag = e[0]
+    if tag in ("num", "bool", "str", "fnum", "nil", "var"):
+        return True
+    if tag == "bin":
+        return _is_pure_expr(e[2]) and _is_pure_expr(e[3])
+    if tag == "un":
+        return _is_pure_expr(e[2])
+    if tag == "field":
+        return False
+    if tag == "slit":
+        for p in e[2]:
+            if not _is_pure_expr(p[1]):
+                return False
+        return True
+    if tag == "list":
+        for it in e[1]:
+            if not _is_pure_expr(it):
+                return False
+        return True
+    if tag == "dict":
+        for p in e[1]:
+            if not _is_pure_expr(p[0]) or not _is_pure_expr(p[1]):
+                return False
+        return True
+    if tag == "call":
+        if e[1][0] != "var":
+            return False
+        idx = _olidx(e[1][1])
+        if idx < 0 or not OPT_STATE["pure"][idx]:
+            return False
+        for a in e[2]:
+            if not _is_pure_expr(a):
+                return False
+        return True
+    return False
+
+
 def fail(msg, code=1):
     sys.stderr.write(msg.rstrip("\n") + "\n")
     sys.exit(code)
@@ -4848,6 +5648,7 @@ def main():
     cg = CodeGen()
     try:
         prog = ModLoader(src).load_entry(src)
+        opt_run(prog)
         csource = cg.generate(prog)
     except mandela.CompileError as e:
         fail("error: %s\n  --> %s:%d:%d" % (e.msg, e.file, e.line, e.col))

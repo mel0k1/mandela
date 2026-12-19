@@ -1,4 +1,5 @@
 import err
+import opt
 import parser
 import cruntime
 from ast import Node, Pair
@@ -2313,6 +2314,12 @@ def cg_emit_split(dir: str):
 
 def emit_entry(path: str):
     cg_load_entry(path)
+    let oitems: list[list[Node]] = []
+    let onames: list[str] = []
+    for ui in u_order:
+        push(onames, u_units[ui].dotted)
+        push(oitems, u_units[ui].items)
+    opt.opt_run(onames, oitems)
     if cg_split_dir != "":
         cg_emit_split(cg_split_dir)
         return

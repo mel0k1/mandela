@@ -1,0 +1,33 @@
+def inc(a: int) -> int:
+    return a + 1
+
+def main():
+    let mut x = 10
+    x = 20
+    print(str(x))
+    let mut y = 1
+    let mut k = 0
+    while k < 3:
+        y = y * 2
+        k = k + 1
+    print(str(y))
+    let mut z = 5
+    if x > 10:
+        z = 6
+    print(str(z))
+    let mut w = 1
+    w = 2
+    w = 3
+    print(str(w))
+    let mut t = 8
+    inc(41)
+    print("done " + str(inc(t)))
+    let cs = [0]
+    let mut m = 0
+    m = 1
+    if cs[0] == 1:
+        m = 2
+        print("branch " + str(m))
+    print("main " + str(m))
+
+main()

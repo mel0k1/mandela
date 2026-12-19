@@ -1,0 +1,23 @@
+def purehelper(a: int) -> int:
+    return a + 1
+
+def main():
+    print("start")
+    purehelper(9)
+    return
+    print("unreachable")
+    purehelper(100)
+
+def loopedge() -> int:
+    let mut i = 0
+    while i < 2:
+        i = i + 1
+        break
+        print("after-break")
+    return i
+
+def main2():
+    print("end " + str(loopedge()))
+
+main()
+main2()

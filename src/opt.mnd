@@ -1,0 +1,802 @@
+from ast import Node, Pair
+
+struct EV:
+    done: bool
+    ok: bool
+    isb: bool
+    i: int
+    b: bool
+
+struct OStore:
+    name: str
+    pos: int
+    blk: int
+    loop: bool
+    islet: bool
+    isexpr: bool
+    node: Node
+
+let mut o_unames: list[str] = []
+let mut o_uitems: list[list[Node]] = []
+let mut o_dnames: list[str] = []
+let mut o_dnodes: list[Node] = []
+let mut o_dimpure: list[bool] = []
+let mut o_dpure: list[bool] = []
+let mut o_dloopfree: list[bool] = []
+let mut o_dbad: list[bool] = []
+let mut o_dcallees: list[list[str]] = []
+let mut o_dfold: list[bool] = []
+let mut o_pos = 0
+let mut o_blk = 0
+let mut o_special = false
+let mut o_locals: dict[str, int] = {}
+let mut o_reads: dict[str, list[int]] = {}
+let mut o_stores: list[OStore] = []
+let mut o_decide: dict[int, bool] = {}
+
+def o_vi(v: int) -> EV:
+    return EV{done: false, ok: true, isb: false, i: v, b: false}
+
+def o_vb(v: bool) -> EV:
+    return EV{done: false, ok: true, isb: true, i: 0, b: v}
+
+def o_fail() -> EV:
+    return EV{done: false, ok: false, isb: false, i: 0, b: false}
+
+def o_lidx(name: str) -> int:
+    let mut i = 0
+    while i < len(o_dnames):
+        if o_dnames[i] == name:
+            return i
+        i = i + 1
+    return -1
+
+def opt_run(names: list[str], items: list[list[Node]]):
+    o_unames = names
+    o_uitems = items
+    let mut ui = 0
+    while ui < len(o_uitems):
+        o_unit(ui)
+        ui = ui + 1
+
+def o_unit(ui: int):
+    o_dnames = []
+    o_dnodes = []
+    o_dimpure = []
+    o_dpure = []
+    o_dloopfree = []
+    o_dbad = []
+    o_dcallees = []
+    o_dfold = []
+    for it in o_uitems[ui]:
+        if it.tag == "def":
+            push(o_dnames, it.s1)
+            push(o_dnodes, it)
+        if it.tag == "struct":
+            for m in it.xs:
+                if m.tag == "def":
+                    push(o_dnames, m.s1)
+                    push(o_dnodes, m)
+    let n = len(o_dnames)
+    let mut i = 0
+    while i < n:
+        push(o_dimpure, false)
+        push(o_dpure, false)
+        push(o_dloopfree, true)
+        push(o_dbad, false)
+        push(o_dfold, false)
+        push(o_dcallees, [])
+        i = i + 1
+    i = 0
+    while i < n:
+        o_scan_def(o_dnodes[i], i)
+        i = i + 1
+    o_fixpoint(n)
+    i = 0
+    while i < n:
+        let d = o_dnodes[i]
+        let mut pok = true
+        for p in d.ps:
+            if p.b != "int" and p.b != "bool":
+                pok = false
+        if len(d.tps) > 0:
+            pok = false
+        if d.s2 != "int" and d.s2 != "bool" and d.s2 != "":
+            pok = false
+        o_dfold[i] = o_dpure[i] and o_dloopfree[i] and not o_dbad[i] and pok
+        i = i + 1
+    o_fold_items(o_uitems[ui])
+    i = 0
+    while i < n:
+        let mut d = o_dnodes[i]
+        d.xs = o_strip(d.xs)
+        i = i + 1
+    i = 0
+    while i < n:
+        let mut d = o_dnodes[i]
+        o_pos = 0
+        o_special = false
+        o_locals = {}
+        for pp in d.ps:
+            o_locals[pp.a] = -1
+        o_reads = {}
+        o_stores = []
+        o_decide = {}
+        o_walk(d.xs, false, 0)
+        o_decide_stores()
+        o_pos = 0
+        d.xs = o_walk(d.xs, false, 1)
+        i = i + 1
+
+def o_fixpoint(n: int):
+    let mut i = 0
+    while i < n:
+        o_dpure[i] = not o_dimpure[i]
+        i = i + 1
+    let mut changed = true
+    let mut guard = 0
+    while changed and guard <= n + 1:
+        changed = false
+        guard = guard + 1
+        i = 0
+        while i < n:
+            if o_dpure[i]:
+                for cn in o_dcallees[i]:
+                    let ci = o_lidx(cn)
+                    if ci >= 0 and not o_dpure[ci]:
+                        o_dpure[i] = false
+                        changed = true
+            i = i + 1
+
+def o_scan_def(d: Node, idx: int):
+    let scanlocals: dict[str, bool] = {}
+    for p in d.ps:
+        if p.b != "int" and p.b != "bool" and p.b != "":
+            o_dimpure[idx] = true
+        scanlocals[p.a] = true
+    o_scan_stmts(d.xs, idx, false, scanlocals)
+
+def o_scan_stmts(stmts: list[Node], idx: int, inloop: bool,
+                 scanlocals: dict[str, bool]):
+    for st in stmts:
+        o_scan_stmt(st, idx, inloop, scanlocals)
+
+def o_scan_stmt(st: Node, idx: int, inloop: bool,
+                scanlocals: dict[str, bool]):
+    let tag = st.tag
+    if tag == "let" or tag == "const":
+        o_expr_scan(st.x, idx)
+        if not scanlocals.has(st.s1):
+            scanlocals[st.s1] = true
+        return
+    if tag == "for":
+        if not scanlocals.has(st.s1):
+            scanlocals[st.s1] = true
+        o_expr_scan(st.x, idx)
+        o_scan_stmts(st.xs, idx, true, scanlocals)
+        return
+    if tag == "assign":
+        if st.x.tag != "var":
+            o_dimpure[idx] = true
+        elif not scanlocals.has(st.x.s1):
+            o_dimpure[idx] = true
+        o_expr_scan(st.y, idx)
+        return
+    if tag == "expr":
+        o_expr_scan(st.x, idx)
+        return
+    if tag == "return":
+        if st.x != nil:
+            o_expr_scan(st.x, idx)
+        return
+    if tag == "if":
+        for br in st.xs:
+            o_expr_scan(br.x, idx)
+            o_scan_stmts(br.xs, idx, inloop, scanlocals)
+        if st.y != nil:
+            o_scan_stmts(st.y.xs, idx, inloop, scanlocals)
+        return
+    if tag == "while":
+        o_dloopfree[idx] = false
+        o_expr_scan(st.x, idx)
+        o_scan_stmts(st.xs, idx, true, scanlocals)
+        return
+    if tag == "for":
+        o_dloopfree[idx] = false
+        o_expr_scan(st.x, idx)
+        o_scan_stmts(st.xs, idx, true, scanlocals)
+        return
+    if tag == "unsafe":
+        o_dimpure[idx] = true
+        o_dbad[idx] = true
+        return
+    if tag == "match" or tag == "defer" or tag == "mac":
+        o_dimpure[idx] = true
+        o_dbad[idx] = true
+        return
+    if tag == "break" or tag == "continue":
+        return
+    o_dimpure[idx] = true
+
+def o_expr_scan(e: Node, idx: int):
+    let tag = e.tag
+    if tag == "num" or tag == "bool" or tag == "str" or tag == "fnum" or tag == "nil":
+        return
+    if tag == "var":
+        return
+    if tag == "bin":
+        o_expr_scan(e.x, idx)
+        o_expr_scan(e.y, idx)
+        return
+    if tag == "un":
+        o_expr_scan(e.x, idx)
+        return
+    if tag == "field":
+        o_expr_scan(e.x, idx)
+        return
+    if tag == "slit":
+        for p in e.ps:
+            o_expr_scan(p.v, idx)
+        return
+    if tag == "list":
+        for it in e.xs:
+            o_expr_scan(it, idx)
+        return
+    if tag == "dict":
+        for p in e.ps:
+            o_expr_scan(p.k, idx)
+            o_expr_scan(p.v, idx)
+        return
+    if tag == "call":
+        if e.x.tag == "var":
+            let ci = o_lidx(e.x.s1)
+            if ci >= 0:
+                push(o_dcallees[idx], e.x.s1)
+            else:
+                o_dimpure[idx] = true
+        else:
+            o_dimpure[idx] = true
+        for a in e.xs:
+            o_expr_scan(a, idx)
+        return
+    o_dimpure[idx] = true
+
+def o_fold_items(items: list[Node]):
+    for it in items:
+        if it.tag == "def":
+            o_fold_stmts(it.xs)
+        if it.tag == "struct":
+            for m in it.xs:
+                if m.tag == "def":
+                    o_fold_stmts(m.xs)
+        if it.tag == "let":
+            if it.x != nil:
+                o_fold_expr(it.x)
+
+def o_fold_stmts(stmts: list[Node]):
+    for st in stmts:
+        o_fold_stmt(st)
+
+def o_fold_stmt(st: Node):
+    let tag = st.tag
+    if tag == "let" or tag == "const" or tag == "assign" or tag == "expr" or tag == "return":
+        if st.x != nil:
+            o_fold_expr(st.x)
+        if tag == "assign" and st.y != nil:
+            o_fold_expr(st.y)
+        return
+    if tag == "if":
+        for br in st.xs:
+            o_fold_expr(br.x)
+            o_fold_stmts(br.xs)
+        if st.y != nil:
+            o_fold_stmts(st.y.xs)
+        return
+    if tag == "while":
+        o_fold_expr(st.x)
+        o_fold_stmts(st.xs)
+        return
+    if tag == "for":
+        o_fold_expr(st.x)
+        o_fold_stmts(st.xs)
+        return
+    if tag == "unsafe":
+        o_fold_stmts(st.xs)
+        return
+
+def o_fold_expr(e: Node):
+    let tag = e.tag
+    if tag == "call":
+        for a in e.xs:
+            o_fold_expr(a)
+        o_try_fold(e)
+        return
+    if tag == "bin":
+        o_fold_expr(e.x)
+        o_fold_expr(e.y)
+        return
+    if tag == "un":
+        o_fold_expr(e.x)
+        return
+    if tag == "field":
+        o_fold_expr(e.x)
+        return
+    if tag == "index":
+        o_fold_expr(e.x)
+        o_fold_expr(e.y)
+        return
+    if tag == "slit":
+        for p in e.ps:
+            o_fold_expr(p.v)
+        return
+    if tag == "list":
+        for it in e.xs:
+            o_fold_expr(it)
+        return
+    if tag == "dict":
+        for p in e.ps:
+            o_fold_expr(p.k)
+            o_fold_expr(p.v)
+        return
+
+def o_try_fold(c: Node) -> bool:
+    if c.x.tag != "var":
+        return false
+    let idx = o_lidx(c.x.s1)
+    if idx < 0:
+        return false
+    if not o_dfold[idx]:
+        return false
+    let d = o_dnodes[idx]
+    if len(c.xs) != len(d.ps):
+        return false
+    let env: dict[str, EV] = {}
+    let mut k = 0
+    while k < len(d.ps):
+        let p = d.ps[k]
+        let a = c.xs[k]
+        let v = o_arg_val(a)
+        if not v.ok:
+            return false
+        if p.b == "int" and v.isb:
+            return false
+        if p.b == "bool" and not v.isb:
+            return false
+        env[p.a] = v
+        k = k + 1
+    let r = o_eval_block(d.xs, env, 1)
+    if not r.done:
+        return false
+    if r.isb:
+        c.tag = "bool"
+        c.b1 = r.b
+    else:
+        c.tag = "num"
+        c.i1 = r.i
+    c.s1 = ""
+    c.s2 = ""
+    c.x = nil
+    c.y = nil
+    c.xs = []
+    c.ps = []
+    c.tas = []
+    c.f1 = 0.0
+    return true
+
+def o_arg_val(a: Node) -> EV:
+    if a.tag == "num" and a.s2 == "":
+        return o_vi(a.i1)
+    if a.tag == "bool":
+        return o_vb(a.b1)
+    if a.tag == "un" and a.s1 == "-" and a.x.tag == "num" and a.x.s2 == "":
+        return o_vi(-a.x.i1)
+    return o_fail()
+
+def o_eval_block(stmts: list[Node], env: dict[str, EV], depth: int) -> EV:
+    if depth > 48:
+        return o_fail()
+    for st in stmts:
+        let r = o_eval_stmt(st, env, depth)
+        if not r.ok:
+            return r
+        if r.done:
+            return r
+    return o_vi(0)
+
+def o_eval_stmt(st: Node, env: dict[str, EV], depth: int) -> EV:
+    let tag = st.tag
+    if tag == "let" or tag == "const":
+        let v = o_eval_expr(st.x, env, depth)
+        if not v.ok:
+            return v
+        env[st.s1] = v
+        return o_vi(0)
+    if tag == "assign":
+        if st.x.tag != "var":
+            return o_fail()
+        let v = o_eval_expr(st.y, env, depth)
+        if not v.ok:
+            return v
+        if not env.has(st.x.s1):
+            return o_fail()
+        env[st.x.s1] = v
+        return o_vi(0)
+    if tag == "expr":
+        return o_eval_expr(st.x, env, depth)
+    if tag == "return":
+        if st.x == nil:
+            return o_fail()
+        let v = o_eval_expr(st.x, env, depth)
+        if not v.ok:
+            return v
+        let mut r = v
+        r.done = true
+        return r
+    if tag == "if":
+        for br in st.xs:
+            let cv = o_eval_expr(br.x, env, depth)
+            if not cv.ok:
+                return cv
+            if cv.isb and cv.b:
+                return o_eval_block(br.xs, env, depth)
+        if st.y != nil:
+            return o_eval_block(st.y.xs, env, depth)
+        return o_vi(0)
+    return o_fail()
+
+def o_eval_expr(e: Node, env: dict[str, EV], depth: int) -> EV:
+    let tag = e.tag
+    if tag == "num":
+        if e.s2 != "":
+            return o_fail()
+        return o_vi(e.i1)
+    if tag == "bool":
+        return o_vb(e.b1)
+    if tag == "un":
+        let v = o_eval_expr(e.x, env, depth)
+        if not v.ok:
+            return v
+        if e.s1 == "-" and not v.isb:
+            return o_vi(-v.i)
+        if e.s1 == "not" and v.isb:
+            return o_vb(not v.b)
+        return o_fail()
+    if tag == "bin":
+        let op = e.s1
+        if op == "and" or op == "or":
+            let a = o_eval_expr(e.x, env, depth)
+            let b = o_eval_expr(e.y, env, depth)
+            if not a.ok or not b.ok or not a.isb or not b.isb:
+                return o_fail()
+            if op == "and":
+                return o_vb(a.b and b.b)
+            return o_vb(a.b or b.b)
+        let a = o_eval_expr(e.x, env, depth)
+        let b = o_eval_expr(e.y, env, depth)
+        if not a.ok or not b.ok:
+            return o_fail()
+        if op == "==" or op == "!=":
+            if a.isb != b.isb:
+                return o_fail()
+            let mut eq = false
+            if a.isb:
+                eq = a.b == b.b
+            else:
+                eq = a.i == b.i
+            if op == "==":
+                return o_vb(eq)
+            return o_vb(not eq)
+        if a.isb or b.isb:
+            return o_fail()
+        if op == "+":
+            return o_vi(a.i + b.i)
+        if op == "-":
+            return o_vi(a.i - b.i)
+        if op == "*":
+            return o_vi(a.i * b.i)
+        if op == "/":
+            if b.i == 0:
+                return o_fail()
+            return o_vi(a.i / b.i)
+        if op == "%":
+            if b.i == 0:
+                return o_fail()
+            return o_vi(a.i % b.i)
+        if op == "<":
+            return o_vb(a.i < b.i)
+        if op == "<=":
+            return o_vb(a.i <= b.i)
+        if op == ">":
+            return o_vb(a.i > b.i)
+        if op == ">=":
+            return o_vb(a.i >= b.i)
+        return o_fail()
+    if tag == "var":
+        if not env.has(e.s1):
+            return o_fail()
+        return env[e.s1]
+    if tag == "call":
+        if e.x.tag != "var":
+            return o_fail()
+        let idx = o_lidx(e.x.s1)
+        if idx < 0:
+            return o_fail()
+        if not o_dfold[idx]:
+            return o_fail()
+        let d = o_dnodes[idx]
+        if len(e.xs) != len(d.ps):
+            return o_fail()
+        let env2: dict[str, EV] = {}
+        let mut k = 0
+        while k < len(d.ps):
+            let av = o_eval_expr(e.xs[k], env, depth)
+            if not av.ok:
+                return av
+            if d.ps[k].b == "int" and av.isb:
+                return o_fail()
+            if d.ps[k].b == "bool" and not av.isb:
+                return o_fail()
+            env2[d.ps[k].a] = av
+            k = k + 1
+        return o_eval_block(d.xs, env2, depth + 1)
+    return o_fail()
+
+def o_strip(stmts: list[Node]) -> list[Node]:
+    let mut out: list[Node] = []
+    let mut stopped = false
+    for st in stmts:
+        if not stopped:
+            push(out, st)
+        if st.tag == "return" or st.tag == "break" or st.tag == "continue":
+            stopped = true
+    for st in out:
+        o_strip_stmt(st)
+    return out
+
+def o_strip_stmt(st: Node):
+    let tag = st.tag
+    if tag == "if":
+        let mut i = 0
+        while i < len(st.xs):
+            let br = st.xs[i]
+            st.xs[i].xs = o_strip(br.xs)
+            i = i + 1
+        if st.y != nil:
+            st.y.xs = o_strip(st.y.xs)
+        return
+    if tag == "while" or tag == "for" or tag == "unsafe":
+        st.xs = o_strip(st.xs)
+        return
+
+def o_walk(stmts: list[Node], inloop: bool, phase: int) -> list[Node]:
+    o_blk = o_blk + 1
+    let myblk = o_blk
+    let mut out: list[Node] = []
+    for st in stmts:
+        let p = o_pos
+        o_pos = o_pos + 1
+        let mut keep = true
+        if phase == 1 and o_decide.has(p):
+            keep = not o_decide[p]
+        if phase == 0:
+            o_record(st, p, myblk, inloop)
+        if keep:
+            o_rewrite_children(st, inloop, phase)
+            push(out, st)
+        elif phase == 1:
+            o_rewrite_children(st, inloop, 2)
+    return out
+
+def o_record(st: Node, p: int, blk: int, inloop: bool):
+    let tag = st.tag
+    if tag == "match" or tag == "defer" or tag == "mac":
+        o_special = true
+        return
+    if tag == "let" or tag == "const":
+        o_reads_expr(st.x, p)
+        if not o_locals.has(st.s1):
+            o_locals[st.s1] = p
+        let s = OStore{name: st.s1, pos: p, blk: blk, loop: inloop,
+                       islet: true, isexpr: false, node: st}
+        push(o_stores, s)
+        return
+    if tag == "for":
+        if not o_locals.has(st.s1):
+            o_locals[st.s1] = p
+        o_reads_expr(st.x, p)
+        return
+    if tag == "assign":
+        if st.x.tag == "var" and o_locals.has(st.x.s1) and o_locals[st.x.s1] < p:
+            o_reads_expr(st.y, p)
+            let s = OStore{name: st.x.s1, pos: p, blk: blk, loop: inloop,
+                           islet: false, isexpr: false, node: st}
+            push(o_stores, s)
+        else:
+            o_reads_target(st.x, p)
+            o_reads_expr(st.y, p)
+        return
+    if tag == "expr":
+        o_reads_expr(st.x, p)
+        let s = OStore{name: "", pos: p, blk: blk, loop: inloop,
+                       islet: false, isexpr: true, node: st}
+        push(o_stores, s)
+        return
+    if tag == "return":
+        if st.x != nil:
+            o_reads_expr(st.x, p)
+        return
+    if tag == "if":
+        for br in st.xs:
+            o_reads_expr(br.x, p)
+        return
+    if tag == "while" or tag == "for":
+        o_reads_expr(st.x, p)
+        return
+
+def o_reads_target(t: Node, p: int):
+    if t.tag == "var":
+        o_read_add(t.s1, p)
+        return
+    if t.tag == "index":
+        o_reads_expr(t.x, p)
+        o_reads_expr(t.y, p)
+        return
+    if t.tag == "field":
+        o_reads_expr(t.x, p)
+        return
+
+def o_reads_expr(e: Node, p: int):
+    let tag = e.tag
+    if tag == "fnexpr" or tag == "mac":
+        o_special = true
+        return
+    if tag == "num" or tag == "bool" or tag == "str" or tag == "fnum" or tag == "nil":
+        return
+    if tag == "var":
+        o_read_add(e.s1, p)
+        return
+    if tag == "bin" or tag == "index":
+        o_reads_expr(e.x, p)
+        o_reads_expr(e.y, p)
+        return
+    if tag == "un":
+        o_reads_expr(e.x, p)
+        return
+    if tag == "field":
+        o_reads_expr(e.x, p)
+        return
+    if tag == "call":
+        if e.x.tag == "var":
+            if o_lidx(e.x.s1) < 0:
+                o_read_add(e.x.s1, p)
+        else:
+            o_reads_expr(e.x, p)
+        for a in e.xs:
+            o_reads_expr(a, p)
+        return
+    if tag == "slit":
+        for pr in e.ps:
+            o_reads_expr(pr.v, p)
+        return
+    if tag == "list":
+        for it in e.xs:
+            o_reads_expr(it, p)
+        return
+    if tag == "dict":
+        for pr in e.ps:
+            o_reads_expr(pr.k, p)
+            o_reads_expr(pr.v, p)
+        return
+
+def o_read_add(name: str, p: int):
+    if not o_reads.has(name):
+        o_reads[name] = []
+    push(o_reads[name], p)
+
+def o_rewrite_children(st: Node, inloop: bool, phase: int):
+    let tag = st.tag
+    if tag == "if":
+        let mut i = 0
+        while i < len(st.xs):
+            let br = st.xs[i]
+            st.xs[i].xs = o_walk(br.xs, inloop, phase)
+            i = i + 1
+        if st.y != nil:
+            st.y.xs = o_walk(st.y.xs, inloop, phase)
+        return
+    if tag == "while" or tag == "for":
+        st.xs = o_walk(st.xs, true, phase)
+        return
+    if tag == "unsafe":
+        st.xs = o_walk(st.xs, inloop, phase)
+        return
+
+def o_decide_stores():
+    if o_special:
+        return
+    let mut counts: dict[str, int] = {}
+    let mut lets: dict[str, int] = {}
+    for s in o_stores:
+        if s.isexpr:
+            if o_is_pure_expr(s.node.x):
+                o_decide[s.pos] = true
+            continue
+        if not s.islet:
+            if not counts.has(s.name):
+                counts[s.name] = 0
+            counts[s.name] = counts[s.name] + 1
+    for s in o_stores:
+        if s.islet:
+            if not lets.has(s.name):
+                lets[s.name] = 0
+            lets[s.name] = lets[s.name] + 1
+    for s in o_stores:
+        if s.isexpr:
+            continue
+        if s.islet:
+            if not o_reads.has(s.name) and not counts.has(s.name) and lets[s.name] == 1 and o_is_pure_expr(s.node.x):
+                o_decide[s.pos] = true
+            continue
+        if s.loop:
+            continue
+        if o_read_between(s.name, s.pos, o_next_store(s.name, s.pos, s.blk)):
+            continue
+        if not o_is_pure_expr(s.node.y):
+            continue
+        o_decide[s.pos] = true
+
+def o_next_store(name: str, p: int, blk: int) -> int:
+    let mut best = o_pos
+    for s in o_stores:
+        if not s.islet and not s.isexpr and s.name == name and s.blk == blk and s.pos > p and s.pos < best:
+            best = s.pos
+    return best
+
+def o_read_between(name: str, p: int, q: int) -> bool:
+    if not o_reads.has(name):
+        return false
+    for r in o_reads[name]:
+        if r > p and r <= q:
+            return true
+    return false
+
+def o_is_pure_expr(e: Node) -> bool:
+    let tag = e.tag
+    if tag == "num" or tag == "bool" or tag == "str" or tag == "fnum" or tag == "nil":
+        return true
+    if tag == "var":
+        return true
+    if tag == "bin" or tag == "un":
+        if tag == "bin":
+            return o_is_pure_expr(e.x) and o_is_pure_expr(e.y)
+        return o_is_pure_expr(e.x)
+    if tag == "field":
+        return false
+    if tag == "slit":
+        for p in e.ps:
+            if not o_is_pure_expr(p.v):
+                return false
+        return true
+    if tag == "list":
+        for it in e.xs:
+            if not o_is_pure_expr(it):
+                return false
+        return true
+    if tag == "dict":
+        for p in e.ps:
+            if not o_is_pure_expr(p.k) or not o_is_pure_expr(p.v):
+                return false
+        return true
+    if tag == "call":
+        if e.x.tag != "var":
+            return false
+        let idx = o_lidx(e.x.s1)
+        if idx < 0:
+            return false
+        if not o_dpure[idx]:
+            return false
+        for a in e.xs:
+            if not o_is_pure_expr(a):
+                return false
+        return true
+    return false

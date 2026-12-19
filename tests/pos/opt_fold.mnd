@@ -1,0 +1,29 @@
+def sq(x: int) -> int:
+    return x * x
+
+def clamp(x: int, lo: int, hi: int) -> int:
+    if x < lo:
+        return lo
+    if x > hi:
+        return hi
+    return x
+
+def flag(on: bool) -> bool:
+    return not on
+
+def wrapadd(a: int, b: int) -> int:
+    return a + b
+
+def deep() -> int:
+    return wrapadd(sq(3), sq(4))
+
+def main():
+    print(str(sq(5)))
+    print(str(clamp(7, 0, 10)))
+    print(str(clamp(99, 0, 10)))
+    print(str(clamp(-3, 0, 10)))
+    print(str(flag(false)))
+    print(str(deep()))
+    print(str(wrapadd(9223372036854775807, 1)))
+
+main()

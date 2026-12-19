@@ -1830,3 +1830,37 @@ step needs python again. The reference stays in the tree — the second
 engine of every positive test, the
 `run` interpreter under `MANDALA_BOOTSTRAP=1`, and the agreement check
 in `make reference`.
+
+## 23. The optimizer: folding, inlining and dead code (v1.38)
+
+Before code emission every module's AST runs through an optimizer pass
+(`src/opt.mnd`, mirrored in `bootstrap/codegen.py`). The pass is
+behavior preserving: a program prints the same whether the optimizer
+fires or not, and the compiler builds itself through it — the fixed
+point of `make bootstrap` proves the python-hosted and the native
+optimizers agree on the compiler's own source byte for byte.
+
+The pass has four parts:
+
+- Purity analysis. Every function of a module is classified by a
+  fixpoint: a function is pure when it touches no globals, calls only
+  other pure functions of the same module and uses no indexing,
+  methods, threads, FFI, `defer`, `match`, lambdas or `unsafe` blocks.
+- Folding and inlining. A call to a pure, loop-free function whose
+  parameters are all `int` or `bool` and whose arguments are all
+  constant literals is evaluated at compile time and replaced by the
+  resulting literal. Calls inside such bodies inline through the same
+  evaluator, so a `nested()` body of `dbl(dbl(3))` becomes one
+  literal. Integer arithmetic wraps at 64 bits exactly like the
+  runtime; division by a constant zero stays unfolded so the runtime
+  panic survives.
+- Unreachable code elimination. Statements after `return`, `break` or
+  `continue` in a block are dropped.
+- Dead stores and unused locals. Assignments are versioned SSA-style;
+  a store to a variable that is overwritten before any read, with a
+  pure right-hand side, is dropped. A local binding that is never read
+  or assigned again, with a pure initializer, is dropped. Stores inside
+  loop bodies are kept.
+
+The `build`, `run` and `--emit c` paths run the optimizer; `check`,
+`lex`, `ast`, the LSP and the interpreter do not.
