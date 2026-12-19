@@ -1,7 +1,4 @@
-# Ownership and release (v1.33)
 
-# own[T]: a heap buffer with one explicit release point. The deferred
-# own_free runs on every exit path, so no branch leaks the buffer.
 def top(src: [int], k: int) -> int:
     let acc = own_new(k, 0)
     defer own_free(acc)
@@ -16,22 +13,20 @@ def top(src: [int], k: int) -> int:
     return best
 
 let readings: [int;5] = [3, 17, 5, 9, 2]
-print(top(readings, 3))            # 17
+print(top(readings, 3))            
 
-# The handle is shared by assignment, the release is explicit.
 let o = own_new(2, 1)
 let alias = o
-print(alias == o)                  # true: same buffer
-print(len(alias))                  # 2
+print(alias == o)                  
+print(len(alias))                  
 own_free(o)
 
-# Stack buffers with unchecked access and defer (see stackbuf.mnd)
 def probe(x: int) -> int:
     let o = own_new(1, x)
     defer own_free(o)
     if x > 10:
-        return o[0] * 2            # the defer runs here too
+        return o[0] * 2            
     return o[0]
 
-print(probe(21))                   # 42
-print(probe(4))                    # 4
+print(probe(21))                   
+print(probe(4))                    

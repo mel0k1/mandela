@@ -52,19 +52,16 @@ let h2 = spawn(sum_up, 200)
 print(join(h1))
 print(join(h2))
 
-# a list crosses by reference: the child's mutation is visible here
 let xs = [1, 2, 3]
 print(join(spawn(mutate, xs)))
 print(xs[0])
 
-# a dict crosses by reference too
 let d = {"a": 1}
 join(spawn(putter, d, mutex_new()))
 print(d["from-thread"])
 print(d["a"])
 print(len(d))
 
-# four threads push into one shared list under a mutex
 let m = mutex_new()
 let ys: list[int] = []
 let mut hs: list[thread[nil]] = []

@@ -1,4 +1,3 @@
-# v1.34: the C-model layout of a type is computable in the language
 struct Offs:
     a: u8
     b: u32

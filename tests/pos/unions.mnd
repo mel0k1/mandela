@@ -1,5 +1,3 @@
-# v1.34: unions hold one member at a time; the active one is recorded on
-# the value, reading any other member panics
 union Cell:
     as_int: int
     as_f64: f64

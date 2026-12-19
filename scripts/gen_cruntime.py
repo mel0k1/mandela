@@ -15,7 +15,6 @@ m = re.search(r"RUNTIME_C = r'''(.*?)'''\n", text, re.S)
 assert m, "RUNTIME_C block not found"
 body = m.group(1)
 
-# Mandala string literal escaping (matches src/lexer.mnd lx_string).
 esc = (body.replace("\\", "\\\\").replace('"', '\\"')
        .replace("\t", "\\t").replace("\r", "\\r").replace("\n", "\\n"))
 

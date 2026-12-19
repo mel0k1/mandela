@@ -1,29 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Mandela toolchain wrapper.
-# Default engine: the self-built compiler (mandela-bin) with the code
-# generator written in Mandela itself — build and run need no Python at all.
-# v1.4: run and build go through a build cache keyed by a hash of the source
-# files (entry + every imported module), the compiler binary and the system
-# toolchain; unchanged sources execute the cached binary directly.
-# v1.5: the strict check is incremental — a module whose own content and all
-# modules loaded before it hash-match the last passing check is skipped by
-# the checker (its declarations are still collected for dependents).
-# v1.6: keys use the dependency graph instead of load order — a module is
-# skipped when its content and the content of its transitive dependencies
-# are unchanged; markers also store the module's warnings so the checker can
-# replay them, and are refreshed per unit even when a sibling fails.
-# v1.7: a successful check also writes a manifest (module list in load
-# order, content hashes, marker keys); when every file still hashes to its
-# manifest value and every marker exists, a repeat check replays warnings
-# and skips the compiler entirely.
-# v1.28: python-free bootstrap. A missing mandela-bin is self-built with
-# nothing but cc: the C seed (bootstrap/stage0.c, a hand-written
-# interpreter for the compiler-source subset of Mandela) compiles the
-# compiler source to C and cc builds the binary. The Python layer
-# (bootstrap/mandela.py) is now only the reference engine — the fallback
-# below and the tests (MANDALA_BOOTSTRAP=1 forces it).
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 ROOT="$(cd "$(dirname "$SELF")/.." && pwd)"
@@ -38,7 +15,6 @@ ENTRY="$ROOT/src/main.mnd"
 CC_BIN="${CC:-cc}"
 LINKARGS=""
 
-# builds build/mandela-bin from source through the C seed; python-free
 selfbuild_bin() {
     command -v "$CC_BIN" >/dev/null 2>&1 || return 1
     [ -f "$STAGE0_SRC" ] || return 1
@@ -67,7 +43,6 @@ native_bin() {
             return 0
         fi
     done
-    # v1.28: a fresh checkout builds its own compiler with cc only
     selfbuild_bin || return 1
     [ -x "$ROOT/build/mandela-bin" ] || return 1
     printf '%s\n' "$ROOT/build/mandela-bin"
@@ -81,12 +56,6 @@ usage() {
     echo "       mandela version"
 }
 
-# ---- build cache -------------------------------------------------------------
-# Layout: $MANDELA_CACHE/obj/<key>/{prog.c,prog,meta}, key = sha256 over the
-# compiler identity (version + binary hash), the system toolchain identity,
-# the entry path and every loaded module path with its content hash. Setting
-# MANDELA_CACHE=off disables caching; MANDELA_DEBUG=1 reports hits and misses
-# on stderr.
 
 CACHE_DIR=""
 cache_enabled() {
@@ -106,7 +75,7 @@ file_sha() {
     sha256sum "$1" 2>/dev/null | awk '{print $1}' || true
 }
 
-cache_key() {  # $1 = entry file, $2 = deps (newline-separated module paths)
+cache_key() {
     local nb_sha cc_id
     nb_sha="$(file_sha "$NB")"
     cc_id="$(stat -c '%n %s %Y' "$(command -v "$CC_BIN")" 2>/dev/null || echo "cc-unknown")"
@@ -124,7 +93,7 @@ cache_key() {  # $1 = entry file, $2 = deps (newline-separated module paths)
     } | sha256sum | awk '{print $1}'
 }
 
-wrapper_build_manifest() {  # $1 = entry file; prints the stored obj key on a full hit
+wrapper_build_manifest() {
     local d="$CACHE_DIR/obj/manifests"
     local mf="$d/$(printf '%s' "$1" | sha256sum 2>/dev/null | awk '{print $1}')"
     [ -n "$mf" ] && [ -f "$mf" ] || return 1
@@ -176,7 +145,7 @@ wrapper_build_manifest() {  # $1 = entry file; prints the stored obj key on a fu
     printf '%s' "$mdeps"
 }
 
-cache_manifest_write_build() {  # $1 = entry file, $2 = obj key
+cache_manifest_write_build() {
     [ -n "${CACHE_DEPS:-}" ] || return 0
     local d="$CACHE_DIR/obj/manifests"
     mkdir -p "$d" 2>/dev/null || return 0
@@ -198,7 +167,7 @@ cache_manifest_write_build() {  # $1 = entry file, $2 = obj key
     } > "$mf" 2>/dev/null || true
 }
 
-cache_store() {  # $1 = key, $2 = dir with prog.c and prog
+cache_store() {
     local staging
     staging="$CACHE_DIR/obj/.staging.$$"
     rm -rf "$staging"
@@ -235,11 +204,11 @@ cache_prune() {
     fi
 }
 
-cache_deps_for() {  # $1 = entry file; prints module paths, empty on failure
+cache_deps_for() {
     "$NB" deps "$1" 2>/dev/null || true
 }
 
-cache_deps_edges() {  # $1 = entry file; prints "parent dep" edges
+cache_deps_edges() {
     "$NB" deps "$1" --edges 2>/dev/null || true
 }
 
@@ -262,7 +231,7 @@ cache_prune_check() {
     fi
 }
 
-wrapper_split_cc() {  # $1 = dir with prog.c + rt.h + rt.c + m_*.c; builds $1/prog
+wrapper_split_cc() {
     local d="$1" njobs crc=0 nsz p cf
     njobs="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
     case "${MANDELA_JOBS:-}" in
@@ -294,7 +263,7 @@ wrapper_split_cc() {  # $1 = dir with prog.c + rt.h + rt.c + m_*.c; builds $1/pr
     "$CC_BIN" -O2 -o "$d/prog" "$d/prog.c" -lm $LINKARGS 1>&2 || return 1
 }
 
-wrapper_check_manifest() {  # $1 = entry file; 0 = full hit without the compiler
+wrapper_check_manifest() {
     local d="$CACHE_DIR/check/manifests"
     local mf="$d/$(printf '%s' "$1" | sha256sum 2>/dev/null | awk '{print $1}')"
     [ -n "$mf" ] && [ -f "$mf" ] || return 1
@@ -347,7 +316,7 @@ wrapper_check_manifest() {  # $1 = entry file; 0 = full hit without the compiler
     return 0
 }
 
-cache_manifest_write() {  # $1 = entry file; snapshot after a passing check
+cache_manifest_write() {
     local d="$CACHE_DIR/check/manifests"
     mkdir -p "$d" 2>/dev/null || return 0
     local mf="$d/$(printf '%s' "$1" | sha256sum 2>/dev/null | awk '{print $1}')"
@@ -374,7 +343,7 @@ cache_manifest_write() {  # $1 = entry file; snapshot after a passing check
     } > "$mf" 2>/dev/null || true
 }
 
-cache_check_mark() {  # $1 = module path, $2 = status, $3 = warnings body
+cache_check_mark() {
     local i
     for i in "${!paths[@]}"; do
         if [ "${paths[$i]}" = "$1" ] && [ "$2" = "ok" ] && [ "${skipped[$i]}" = "0" ]; then
@@ -383,7 +352,7 @@ cache_check_mark() {  # $1 = module path, $2 = status, $3 = warnings body
     done
 }
 
-wrapper_check() {  # $1 = entry file; edge-exact skips + warning replay
+wrapper_check() {
     local f="$1" rc=0 skipn=0
     local -a paths=() keys=() skipped=()
     local reportf=""
@@ -412,8 +381,6 @@ wrapper_check() {  # $1 = entry file; edge-exact skips + warning replay
         for m in "${!MODSEEN[@]}"; do
             mods+=("$m")
         done
-        # transitive closure to a fixpoint; edges are acyclic (the loader
-        # rejects circular imports) but the iteration cap keeps it bounded
         for m in "${mods[@]}"; do
             TC["$m"]="${DEPSOF[$m]:-}"
         done
@@ -437,7 +404,6 @@ wrapper_check() {  # $1 = entry file; edge-exact skips + warning replay
                 done
             done
         done
-        # key v2: compiler identity + module content + transitive dep contents
         for m in "${mods[@]}"; do
             local hm block=""
             hm="$(file_sha "$m")"
@@ -470,8 +436,6 @@ wrapper_check() {  # $1 = entry file; edge-exact skips + warning replay
         else
             "$NB" check "$f" --report > "$reportf" && rc=0 || rc=$?
         fi
-        # refresh markers from the per-unit report; skipped modules keep
-        # their stored warnings, dirty units get no marker
         local cur="" curst="" curbody="" rrest rline
         while IFS= read -r rline; do
             case "$rline" in
@@ -583,7 +547,6 @@ case "$cmd" in
         fi
         nb="$(native_bin)" || nb=""
         if [ -n "$nb" ]; then
-            # v1.4: unchanged sources execute the cached binary directly.
             NB="$nb"
             CACHE_ENTRY="$f"
             key=""
@@ -608,7 +571,6 @@ case "$cmd" in
                 mflag=""
             fi
             debug_line "miss key=${key:-none}"
-            # self-hosted pipeline: check, codegen, cc, store, execute.
             wrapper_check "$f"
             tmpd="$(mktemp -d "${TMPDIR:-/tmp}/.mandela_run.XXXXXX")"
             trap 'rm -rf "$tmpd"' EXIT
@@ -774,7 +736,6 @@ case "$cmd" in
             fi
             exit 0
         fi
-        # bootstrap fallback: python codegen, no cache
         python3 "$HOST" "$ENTRY" -- check "$f"
         if [ "$emit" = "c" ]; then
             python3 "$CODEGEN" "$f" --emit c -o "$base"

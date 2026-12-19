@@ -1,0 +1,4 @@
+struct M[T, N: int]:
+    data: [T; N]
+let m = M[int, 99999999999999999999]{data: [1]}
+print(m.data[0])

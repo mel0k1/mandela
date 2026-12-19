@@ -11,7 +11,6 @@ if memcmp(p, p, 64) != 0:
     fatal("memcmp against itself must be zero")
 free(p)
 
-# a failed allocation returns NULL, which reads as nil through is_null
 let q = malloc(4611686018427387904)
 if not is_null(q):
     free(q)

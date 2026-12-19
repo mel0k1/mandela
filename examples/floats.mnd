@@ -1,34 +1,28 @@
-# Числа с плавающей точкой: тип f64 (IEEE 754 double)
 
 let radius = 2.5
 let pi = 3.14159
-print(pi * radius * radius)        # 19.6349375
+print(pi * radius * radius)        
 
-# Литералы: 2.5, 1.5e-3; int и f64 не смешиваются неявно
 let half = 0.5
-print(half * 2.0)                  # 1.0
+print(half * 2.0)                  
 
-# Деление на ноль не паникует — IEEE: inf и nan
-print(1.0 / 0.0)                   # inf
-print(0.0 / 0.0)                   # nan
+print(1.0 / 0.0)                   
+print(0.0 / 0.0)                   
 
-# Явные конверсии: f64(x) и int(x) (усечение к нулю)
 let n = 7
-print(f64(n) / 2.0)                # 3.5
-print(int(3.9))                    # 3
+print(f64(n) / 2.0)                
+print(int(3.9))                    
 
-# Математика
-print(sqrt(2.0))                   # 1.4142135623730951
-print(pow(2.0, 10.0))              # 1024.0
-print(abs(-2.5))                   # 2.5
-print(floor(2.7))                  # 2.0
+print(sqrt(2.0))                   
+print(pow(2.0, 10.0))              
+print(abs(-2.5))                   
+print(floor(2.7))                  
 
 def hypot(a: f64, b: f64) -> f64:
     return sqrt(a * a + b * b)
 
-print(hypot(3.0, 4.0))             # 5.0
+print(hypot(3.0, 4.0))             
 
-# f64 в списках, словарях, структурах
 struct Point:
     x: f64
     y: f64
@@ -40,20 +34,19 @@ struct Point:
 
 let p = Point { x: 0.0, y: 0.0 }
 let q = Point { x: 3.0, y: 4.0 }
-print(sqrt(p.dist2(q)))            # 5.0
+print(sqrt(p.dist2(q)))            
 
 let mut sum = 0.0
 for v in [0.5, 1.5, 2.5]:
     sum = sum + v
-print(sum / 3.0)                   # 1.5
+print(sum / 3.0)                   
 
-# f32 (v1.32): single precision, one rounding per operation
 let af = 0.1f32
 let bf = 0.2f32
-print(af + bf)                     # 0.30000001192092896
-print(f64(af))                     # exact widening: 0.10000000149011612
-print(f32(7) / f32(2))             # 3.5
-let bare: f32 = 0.5                # a bare literal adopts the slot
+print(af + bf)                     
+print(f64(af))                     
+print(f32(7) / f32(2))             
+let bare: f32 = 0.5                
 print(bare)
 let gains: [f32; 2] = [1.5f32, 2.5f32]
-print(gains[0] + gains[1])         # 4.0
+print(gains[0] + gains[1])         

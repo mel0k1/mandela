@@ -6,13 +6,9 @@ export MANDALA_FFI_TEST=ok42
 pass=0
 fail=0
 
-# the suite uses a scratch build cache so it never pollutes the developer's
-# ~/.cache/mandela; the cache legs below reuse it
 export MANDELA_CACHE="$(mktemp -d /tmp/mandela_cache.XXXXXX)"
 trap 'rm -rf "$MANDELA_CACHE"' EXIT
 
-# v1.3: the default run path compiles through the self-hosted pipeline and
-# executes the binary; every positive test must print the expected output
 for f in "$ROOT"/tests/pos/*.mnd; do
     exp="$f.out"
     if out="$("$ROOT/bin/mandela" run "$f" 2>&1)" && [ "$out" = "$(cat "$exp")" ]; then
@@ -27,7 +23,6 @@ for f in "$ROOT"/tests/pos/*.mnd; do
     fi
 done
 
-# the bootstrap interpreter stays a second engine: same expected output
 for f in "$ROOT"/tests/pos/*.mnd; do
     exp="$f.out"
     if out="$(MANDALA_BOOTSTRAP=1 "$ROOT/bin/mandela" run "$f" 2>&1)" && [ "$out" = "$(cat "$exp")" ]; then
@@ -100,8 +95,6 @@ for d in tests/mod/*/; do
     fi
 done
 
-# native codegen for modules: every positive module test must build into a
-# native executable and print the same output as the interpreter
 if command -v "${CC:-cc}" >/dev/null 2>&1; then
     for d in tests/mod/*/; do
         [ -e "${d}main.mnd" ] && [ -e "${d}out" ] || continue
@@ -127,9 +120,6 @@ if command -v "${CC:-cc}" >/dev/null 2>&1; then
     done
 fi
 
-# v1.4: build cache — unchanged sources execute the cached binary directly,
-# and editing an imported module invalidates the key even when the entry is
-# untouched
 rm -rf /tmp/mnd_c14 && mkdir -p /tmp/mnd_c14
 printf 'def tag() -> str:\n    return "one"\n' > /tmp/mnd_c14/utils.mnd
 printf 'import utils\n\nprint(utils.tag())\n' > /tmp/mnd_c14/main.mnd
@@ -172,8 +162,6 @@ else
 fi
 rm -rf /tmp/mnd_c14 /tmp/mnd_c14_dbg
 
-# v1.24: FFI — extern declarations link against libc and libm through
-# asm-labeled aliases; the -l/-L flags take part in the build cache key
 rm -rf /tmp/mnd_f24 && mkdir -p /tmp/mnd_f24
 printf 'extern def fmod(a: f64, b: f64) -> f64\nprint(fmod(7.0, 3.0))\n' > /tmp/mnd_f24/main.mnd
 out="$(export MANDELA_DEBUG=1; "$ROOT/bin/mandela" run /tmp/mnd_f24/main.mnd -lm 2>/tmp/mnd_f24_dbg)"
@@ -201,9 +189,6 @@ else
 fi
 rm -rf /tmp/mnd_f24 /tmp/mnd_f24_dbg
 
-# v1.5: incremental checking — modules whose content and load-order
-# predecessors match the last passing check are skipped; editing only the
-# entry keeps imports cached, editing a module re-checks its dependents
 rm -rf /tmp/mnd_c15 && mkdir -p /tmp/mnd_c15
 printf 'def tag() -> str:\n    return "one"\n' > /tmp/mnd_c15/utils.mnd
 printf 'import utils\n\nprint(utils.tag())\n' > /tmp/mnd_c15/main.mnd
@@ -255,9 +240,6 @@ else
 fi
 rm -rf /tmp/mnd_c15 /tmp/mnd_c15_dbg
 
-# v1.6: exact invalidation from dependency edges (editing x leaves the
-# independent y cached), warning replay from markers, and per-status markers
-# (a clean module earns its marker even when a sibling fails)
 rm -rf /tmp/mnd_c16 && mkdir -p /tmp/mnd_c16
 printf 'def sig(s: str) -> int:\n    return len(s)\n' > /tmp/mnd_c16/x.mnd
 printf 'def plain() -> int:\n    let dead = 1\n    return 7\n' > /tmp/mnd_c16/y.mnd
@@ -317,8 +299,6 @@ else
 fi
 rm -rf /tmp/mnd_c16 /tmp/mnd_c16b /tmp/mnd_c16_dbg
 
-# v1.7: manifest index — a warm check validates from stored hashes without
-# launching the compiler; any change falls back to the regular path
 rm -rf /tmp/mnd_c17 && mkdir -p /tmp/mnd_c17
 printf 'def sig(s: str) -> int:\n    return len(s)\n' > /tmp/mnd_c17/x.mnd
 printf 'def plain() -> int:\n    let dead = 1\n    return 7\n' > /tmp/mnd_c17/y.mnd
@@ -347,8 +327,6 @@ else
 fi
 rm -rf /tmp/mnd_c17
 
-# v1.8: build-cache manifest index — run hits reuse the stored obj key
-# without launching the compiler; any change falls back to key computation
 rm -rf /tmp/mnd_c18 && mkdir -p /tmp/mnd_c18
 printf 'def twice(n: int) -> int:\n    return n + n\n' > /tmp/mnd_c18/x.mnd
 printf 'import x\n\nprint(x.twice(21))\n' > /tmp/mnd_c18/main.mnd
@@ -376,8 +354,6 @@ else
 fi
 rm -rf /tmp/mnd_c18
 
-# v1.9: parallel C emission — big programs split into per-module TUs that cc
-# compiles concurrently; the single-TU output stays byte-identical
 rm -rf /tmp/mnd_c19 && mkdir -p /tmp/mnd_c19/split
 printf 'def twice(n: int) -> int:\n    return n + n\n' > /tmp/mnd_c19/x.mnd
 printf 'import x\n\nprint(x.twice(21))\n' > /tmp/mnd_c19/main.mnd
@@ -415,8 +391,6 @@ else
 fi
 rm -rf /tmp/mnd_c19
 
-# v1.10: runtime string cache — forward and backward char access on a
-# unicode string must agree after the cache and the offset hint are set
 rm -rf /tmp/mnd_c110 && mkdir -p /tmp/mnd_c110
 cat > /tmp/mnd_c110/main.mnd <<'M110'
 let s = "абвгдеёжзийклмнопрст"
@@ -450,8 +424,6 @@ else
 fi
 rm -rf /tmp/mnd_c110
 
-# panic tests: valid programs that trap at runtime; both the interpreter and
-# the native binary must exit 101 with the same deterministic message
 for f in "$ROOT"/tests/panic/*.mnd; do
     [ -e "$f" ] || continue
     exp="$f.err"
@@ -499,8 +471,6 @@ for f in "$ROOT"/tests/panic/*.mnd; do
     fi
 done
 
-# native codegen: every positive test must produce identical output when
-# compiled to a native executable via `mandela build`
 for f in "$ROOT"/tests/pos/*.mnd; do
     case "$f" in
         *mandelbrot*) continue ;;
@@ -549,10 +519,6 @@ else
     echo "note: no C compiler found, skipping native build tests"
 fi
 
-# self-build: the self-hosted pipeline (mandela codegen) must compile the
-# compiler's own source into a native binary, that binary must produce the
-# same diagnostics as the bootstrap one on every negative test, and rebuilding
-# itself must reproduce the same C byte for byte (fixed point)
 if command -v "${CC:-cc}" >/dev/null 2>&1; then
     sbdir="$(mktemp -d /tmp/mandela_sb.XXXXXX)"
     if "$ROOT/bin/mandela" build "$ROOT/src/main.mnd" -o "$sbdir/compiler" >/dev/null 2>&1; then
@@ -586,10 +552,6 @@ if command -v "${CC:-cc}" >/dev/null 2>&1; then
     rm -rf "$sbdir"
 fi
 
-# v1.28: python-free bootstrap — the C seed (bootstrap/stage0.c) compiles
-# the compiler source and its C must match the self-built compiler's byte
-# for byte; the python reference must agree with the seed too; and the
-# wrapper must self-build a missing mandela-bin through the seed
 if command -v "${CC:-cc}" >/dev/null 2>&1; then
     s0dir="$(mktemp -d /tmp/mandela_s0.XXXXXX)"
     if "${CC:-cc}" -O2 -o "$s0dir/stage0" "$ROOT/bootstrap/stage0.c" -lm 2>/dev/null; then
@@ -614,15 +576,13 @@ if command -v "${CC:-cc}" >/dev/null 2>&1; then
         echo "FAIL stage0: the C seed does not compile"
     fi
     rm -rf "$s0dir"
-    # wrapper self-build: hide the binary, one command must rebuild it
-    # through the seed with cc only
     saved_bin=""
     if [ -x "$ROOT/build/mandela-bin" ]; then
         saved_bin="$ROOT/build/mandela-bin"
         mv "$saved_bin" "$ROOT/build/mandela-bin.saved"
     fi
     if out="$("$ROOT/bin/mandela" version 2>&1)" && \
-            printf '%s' "$out" | grep -qE "Mandela v1\.34" && \
+            printf '%s' "$out" | grep -qE "Mandela v1\.35" && \
             [ -x "$ROOT/build/mandela-bin" ]; then
         pass=$((pass + 1))
     else
@@ -632,8 +592,6 @@ if command -v "${CC:-cc}" >/dev/null 2>&1; then
     rm -f "$ROOT/build/mandela-bin.saved"
 fi
 
-# v1.27: fmt — canonical output is idempotent and preserves semantics over
-# every positive test
 tmpd="$(mktemp -d)"
 fmt_bad=0
 fmt_n=0
@@ -665,7 +623,6 @@ else
     echo "FAIL fmt over $fmt_n pos files ($fmt_bad broken)"
 fi
 
-# v1.27: mandela test — discovery, pass/fail accounting, exit codes
 tr_out="$("$ROOT/bin/mandela" test "$ROOT/tests/tooling" 2>&1)"
 tr_rc=$?
 if [ "$tr_rc" -eq 1 ] \
@@ -688,7 +645,6 @@ else
     printf '%s\n' "$tr_out"
 fi
 
-# v1.27: lsp — initialize, diagnostics on open and change, shutdown
 lsp_out="$(python3 "$ROOT/tests/lsp_client.py" "$ROOT/bin/mandela" 2>/dev/null)"
 if [ "$lsp_out" = "lsp ok" ]; then
     pass=$((pass + 1))
@@ -697,8 +653,7 @@ else
     echo "FAIL lsp leg: $lsp_out"
 fi
 
-# v1.27: toolchain packaging — the version command answers on both engines
-if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.34"; then
+if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v1\.35"; then
     pass=$((pass + 1))
 else
     fail=$((fail + 1))

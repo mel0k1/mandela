@@ -1,0 +1,4 @@
+const def f() -> int:
+    defer print(1)
+    return 1
+print(f())

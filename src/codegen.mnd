@@ -3,14 +3,9 @@ import parser
 import cruntime
 from ast import Node, Pair
 
-# C backend: lowers a parsed program to a single self-contained C source,
-# byte-identical to bootstrap/codegen.py output. The runtime template lives
-# in cruntime.mnd (regenerate with scripts/gen_cruntime.py after changing
-# the runtime in codegen.py).
 
 let mut cg_cur_file = ""
 
-# ---- small string helpers -------------------------------------------------
 
 def cg_join(parts: list[str], sep: str) -> str:
     let mut out = ""
@@ -91,7 +86,6 @@ def cg_replace1(s: str, a: str, b: str) -> str:
         i = i + 1
     return out
 
-# ---- C string literals ----------------------------------------------------
 
 def cg_utf8_bytes(s: str) -> list[int]:
     let mut out: list[int] = []
@@ -142,7 +136,6 @@ def cg_c_str_lit(s: str) -> str:
 def cg_c_str_len(s: str) -> int:
     return len(cg_utf8_bytes(s))
 
-# ---- errors ---------------------------------------------------------------
 
 def cg_die(msg: str):
     eprint("error: " + msg)
@@ -152,7 +145,6 @@ def cg_fail(msg: str, line: int, col: int):
     eprint("error: " + msg + "\n  --> " + cg_cur_file + ":" + str(line) + ":" + str(col))
     exit(1)
 
-# ---- units ----------------------------------------------------------------
 
 struct CGUnit:
     dotted: str
@@ -177,11 +169,6 @@ let mut u_by_path: dict[str, int] = {}
 let mut u_edges: list[str] = []
 let mut u_entry_dir = ""
 
-# Bind values are encoded strings; a leading uppercase letter marks the kind.
-#   M<unit index>  module   F<cname>|<arity>  function
-#   G<gname>       global   E<defname>|<vcsv>|<acsv>  enum
-#   S<cname>       struct   V<cexpr>   captured expression
-# plain values are generated C names (lowercase first letter).
 
 def cg_kind(v: str) -> str:
     if v == "":
@@ -209,7 +196,6 @@ def cg_register_unit(dotted: str, path: str) -> int:
 def cg_order_append(idx: int):
     push(u_order, idx)
 
-# export(name) mirrors bootstrap/codegen.py Unit.export.
 def cg_export(uidx: int, name: str) -> str:
     let u = u_units[uidx]
     if u.submods.has(name):
@@ -241,7 +227,6 @@ def cg_export(uidx: int, name: str) -> str:
         return u.binds[name]
     return ""
 
-# ---- module loader ----------------------------------------------------------
 
 def cg_bases(importer_dir: str) -> list[str]:
     let mut out: list[str] = []
@@ -254,7 +239,6 @@ def cg_bases(importer_dir: str) -> list[str]:
         push(out, sl)
     return out
 
-# Returns "top|leaf|seqcsv" (unit indices); mirrors ModLoader.load_path.
 def cg_load_path(dotted: str, importer_dir: str, line: int, col: int) -> str:
     let rel = cg_join(split(dotted, "."), "/")
     let parts = split(dotted, ".")
@@ -374,7 +358,6 @@ def cg_load_entry(path: str) -> int:
     u_entry_dir = cg_dirname(path)
     return cg_load("", path, 1, 1)
 
-# ---- codegen state ----------------------------------------------------------
 
 let mut cg_protos: list[str] = []
 let mut cg_tables: list[str] = []
@@ -383,9 +366,6 @@ let mut cg_gdecls: list[str] = []
 let mut cg_main: list[str] = []
 let mut cg_tmpn = 0
 let mut cg_lit_n = 0
-# deferred expressions of the function being generated: they are emitted
-# at every exit point (each return, the end of the body, the `?` early
-# return), evaluating then, so they see the final values of the locals
 let mut cg_fn_defers: list[Node] = []
 let mut cg_lit_decls: list[str] = []
 let mut cg_ext_protos: list[str] = []
@@ -463,7 +443,6 @@ def cg_str_find(s: str, c: str) -> int:
         i = i + 1
     return -1
 
-# ---- collection ---------------------------------------------------------------
 
 def cg_collect(uidx: int):
     let mut u = u_units[uidx]
@@ -558,11 +537,10 @@ def cg_collect(uidx: int):
                 push(cg_ext_names, it.s1)
                 push(cg_ext_recs, "X" + it.s1 + "|" + cg_join(ts, ",") + "|" + it.s2)
                 push(cg_ext_protos, "extern " + cg_c_ffi_ret(it.s2) + " mnd_ext_" + it.s1 + "(" + cg_join(cg_ext_c_params(it.ps), ", ") + ") __asm__(\"" + it.s1 + "\");")
-        elif tag == "let" and not cg_lcontains(u.lets, it.s1):
+        elif (tag == "let" or tag == "const") and not cg_lcontains(u.lets, it.s1):
             push(u.lets, it.s1)
             push(cg_gdecls, "static MndValue g_" + u.prefix + it.s1 + ";")
 
-# ---- binds ------------------------------------------------------------------
 
 def cg_resolve_binds(uidx: int):
     let mut u = u_units[uidx]
@@ -595,7 +573,6 @@ def cg_resolve_binds(uidx: int):
             cg_enummap[bname] = cg_after_kind(b)
     u.namemap = nm
 
-# ---- generic instantiations ----------------------------------------------------
 
 def cg_scan_instantiations():
     for uidx in u_order:
@@ -606,13 +583,13 @@ def cg_scan_instantiations():
             elif it.tag == "struct":
                 for m in it.xs:
                     cg_scan_stmts(uidx, m.xs)
-            elif it.tag == "let":
+            elif it.tag == "let" or it.tag == "const":
                 cg_scan_expr(uidx, it.x)
 
 def cg_scan_stmts(uidx: int, stmts: list[Node]):
     for s in stmts:
         let t = s.tag
-        if t == "let":
+        if t == "let" or t == "const":
             cg_scan_expr(uidx, s.x)
         elif t == "assign":
             cg_scan_expr(uidx, s.y)
@@ -693,14 +670,13 @@ def cg_add_instantiation(uidx: int, nm: str):
 
 let mut cg_temps_out: list[str] = []
 
-# ---- statements ---------------------------------------------------------------
 
 def cg_stmt_top(node: Node):
     cg_fn_defers = []
     cg_stmt(node, cg_main)
 
 def cg_emit_defers(out: list[str]):
-    # LIFO: the last registered expression runs first
+    
     let mut i = len(cg_fn_defers) - 1
     while i >= 0:
         push(out, "(void)(" + cg_expr(cg_fn_defers[i]) + ");")
@@ -708,7 +684,7 @@ def cg_emit_defers(out: list[str]):
 
 def cg_stmt(node: Node, out: list[str]):
     let tag = node.tag
-    if tag == "let":
+    if tag == "let" or tag == "const":
         let val = cg_expr(node.x)
         if len(cg_scopes) == 1 and cg_globals.has(node.s1):
             push(out, cg_global_name(cg_globals[node.s1]) + " = " + val + ";")
@@ -723,9 +699,9 @@ def cg_stmt(node: Node, out: list[str]):
         push(cg_fn_defers, node.x)
     elif tag == "return":
         if node.x != nil:
-            # the return value is computed into a temp BEFORE the defers
-            # run: a deferred free() must not invalidate what the function
-            # is still handing back
+            
+            
+            
             let rv = cg_newtmp()
             push(out, "MndValue " + rv + " = " + cg_expr(node.x) + ";")
             cg_emit_defers(out)
@@ -871,7 +847,6 @@ def cg_gen_for(node: Node, out: list[str]):
     push(out, "}")
     push(out, "}")
 
-# ---- match -------------------------------------------------------------------
 
 def cg_pat_cond(pat: Node, acc: str) -> str:
     let kind = pat.s1
@@ -936,7 +911,6 @@ def cg_gen_match(node: Node, out: list[str]):
     push(out, "        mnd_panic(\"match: no arm matched the value\");")
     push(out, "    } });")
 
-# ---- expressions ---------------------------------------------------------------
 
 def cg_temps(exprs: list[str]) -> str:
     cg_temps_out = []
@@ -1055,9 +1029,6 @@ let cg_builtins: dict[str, str] = {
     "u32": "mnd_cv_u32", "u64": "mnd_cv_u64",
 }
 
-# every arithmetic result of a width below 64 bits is normalized back into
-# its range right after the op; u64 wraps bitwise on its own, int and i64
-# wrap inside the mnd_arith helpers
 def cg_wrap_ty(ty: str, e: str) -> str:
     if ty == "i8":
         return "mnd_w8v(" + e + ")"
@@ -1075,12 +1046,6 @@ def cg_wrap_ty(ty: str, e: str) -> str:
         return "mnd_f32v(" + e + ")"
     return e
 
-# ---- memory layout (v1.34) ----------------------------------------------------
-# the C-model layout, computed from the same facts the checker uses: a
-# scalar keeps its width, `bool` is one byte, and every value that is not
-# a struct or a union is an eight-byte handle; structs and unions lay out
-# by value with natural alignment, `@packed` removes the padding and
-# `@align(N)` raises the alignment of the whole to at least N
 
 def cg_lay_num(n: str) -> int:
     let mut v = 0
@@ -1294,8 +1259,6 @@ def cg_lay_field_offset(t: str, fname: str, seen: list[str]) -> int:
     pop(seen)
     return res
 
-# an array type `[T;N]`: one top-level `;` between the element and the
-# length, counted on the same bracket walk the checker uses
 def cg_arr_parts(ty: str) -> list[str]:
     let mut depth = 0
     let mut semi = -1
@@ -1341,8 +1304,8 @@ def cg_expr(node: Node) -> str:
         return "mnd_int_v(" + str(n) + "LL)"
     if tag == "fnum":
         if node.s2 == "f32":
-            # the digits ride on the node: C rounds the same decimal the
-            # reference interpreter rounds, no double rounding through f64
+            
+            
             let mut digits = str(node.f1)
             if node.s1 != "":
                 digits = node.s1
@@ -1386,8 +1349,8 @@ def cg_expr(node: Node) -> str:
         let mut es: list[str] = []
         for x in node.xs:
             push(es, cg_expr(x))
-        # the checker retypes a list literal into `[T;N]` when it fills a
-        # typed array slot, so the tag decides between the two constructors
+        
+        
         if cg_is_arr(node.ty):
             return cg_call_arr("mnd_arr_lit", es)
         return cg_call_arr("mnd_list_lit", es)
@@ -1469,8 +1432,8 @@ def cg_expr(node: Node) -> str:
         let pre = cg_temps([base, key])
         let ns = cg_temps_out
         if node.b1:
-            # the checker marked a pointer access inside unsafe: no bounds
-            # branch, the slot is addressed directly
+            
+            
             return "({ " + pre + " mnd_index_get_raw(" + ns[0] + ", " + ns[1] + "); })"
         return "({ " + pre + " mnd_index_get(" + ns[0] + ", " + ns[1] + "); })"
     if tag == "bin":
@@ -1602,9 +1565,9 @@ def cg_gen_call(node: Node) -> str:
     if name == "abs":
         return cg_wrap_ty(node.ty, cg_calln("mnd_bi_abs", es))
     if name == "stack_alloc":
-        # the buffer lives on the caller's C stack: alloca the slots in
-        # this frame, build the pointer view around them; the checker
-        # rejects every path that would let the view escape
+        
+        
+        
         if len(es) == 2:
             return "({ int64_t sn = mnd_require_index(" + es[0] + "); if (sn < 0) mnd_panic(\"stack buffer length must not be negative\"); MndValue *ss = (MndValue *)alloca(sizeof(MndValue) * (size_t)(sn > 0 ? sn : 1)); for (int64_t si = 0; si < sn; si++) { ss[si] = " + es[1] + "; } MndPtr *sp = (MndPtr *)mnd_alloc(sizeof(MndPtr)); sp->slots = ss; sp->len = sn; sp->off = 0; sp->owner = NULL; sp->gen = 0; mnd_ptr_v(MND_PTR, sp); })"
     if cg_builtins.has(name):
@@ -1711,7 +1674,6 @@ def cg_lookup_scope(name: str) -> str:
         i = i - 1
     return ""
 
-# ---- functions as values -----------------------------------------------------
 
 def cg_setcopy(bound: dict[str, bool]) -> dict[str, bool]:
     let mut out: dict[str, bool] = {}
@@ -1725,7 +1687,7 @@ def cg_need_stmts(stmts: list[Node], bound: dict[str, bool], out: dict[str, bool
 
 def cg_need_stmt(s: Node, bound: dict[str, bool], out: dict[str, bool]):
     let t = s.tag
-    if t == "let":
+    if t == "let" or t == "const":
         cg_need_expr(s.x, bound, out)
         out[s.s1] = true
     elif t == "assign":
@@ -1854,7 +1816,6 @@ def cg_gen_fnexpr(node: Node) -> str:
     push(parts, " mnd_fn_val(" + cname + ", cl_e, " + str(len(caps)) + "); })")
     return cg_join(parts, "")
 
-# ---- functions -----------------------------------------------------------------
 
 def cg_gen_fn(uidx: int, f: Node, sname: str):
     let name = f.s1
@@ -1923,7 +1884,6 @@ def cg_gen_trampoline(uidx: int, f: Node):
         push(cg_bodies, "    return " + cname + "(" + cg_join(args, ", ") + ");")
     push(cg_bodies, "}")
 
-# ---- top level -----------------------------------------------------------------
 
 def cg_gen_init(uidx: int):
     let u = u_units[uidx]

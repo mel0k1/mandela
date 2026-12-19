@@ -1,0 +1,1 @@
+only `const` functions can be called in a `const` function

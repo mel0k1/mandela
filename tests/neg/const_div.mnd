@@ -1,0 +1,2 @@
+const B = 1 / 0
+print(B)

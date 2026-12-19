@@ -4,7 +4,7 @@ from err import die_parse
 let LX_KW_BY_LEN: dict[int, list[str]] = {2: ["if", "in", "as", "or"],
                                           3: ["def", "for", "let", "mut", "nil", "and", "not"],
                                           4: ["elif", "else", "true", "from", "case", "enum"],
-                                          5: ["while", "false", "break", "match", "defer", "union"],
+                                          5: ["while", "false", "break", "match", "defer", "union", "const"],
                                           6: ["return", "struct", "unsafe", "import"],
                                           8: ["continue"]}
 
@@ -26,8 +26,8 @@ def lx_is_ident_char(c: str) -> bool:
     return lx_is_ident_start(c) or lx_is_digit(c)
 
 def lx_num_suffix(s: str, k: int, n: int) -> str:
-    # a width suffix must end the token: `42i8` is one literal, `42i8x`
-    # stays a number followed by the identifier `i8x`
+    
+    
     if k >= n:
         return ""
     let c = s[k]
@@ -44,8 +44,8 @@ def lx_num_suffix(s: str, k: int, n: int) -> str:
     return ""
 
 def lx_f32_suffix(s: str, k: int, n: int) -> int:
-    # the float width suffix must end the token: `2.5f32` is one literal,
-    # `2.5f32x` stays a float followed by the identifier `f32x`
+    
+    
     if k + 3 > n or substr(s, k, 3) != "f32":
         return 0
     if k + 3 < n and lx_is_ident_char(s[k + 3]):
@@ -106,9 +106,9 @@ def lx_decode(raw: str, line: int, col: int) -> str:
         k = q + 2
         seg = k
     push(parts, substr(raw, seg, n - seg))
-    # Balanced pairwise concat: rebuilding one accumulator per segment
-    # copied the whole output for every escape, quadratic in the size of
-    # megabyte literals; pairwise merging copies O(n log n) in total.
+    
+    
+    
     while len(parts) > 1:
         let mut merged: list[str] = []
         let mut i = 0

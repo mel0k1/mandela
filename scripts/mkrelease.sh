@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build the v1.2 source release: full toolchain tree + prebuilt native
-# compiler for the host architecture. usage: mkrelease.sh [VERSION]
 
 VERSION="${1:-1.2.0}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

@@ -1,4 +1,3 @@
-# ASCII Mandelbrot over f64: -2.1..0.9 x -1.2..1.2
 def mandel(cr: f64, ci: f64) -> int:
     let mut zr = 0.0
     let mut zi = 0.0

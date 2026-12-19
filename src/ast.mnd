@@ -51,6 +51,8 @@ struct FnSig:
     ptypes: list[str]
     ret: str
     tps: list[str]
+    b1: bool
+    d: Node
 
 struct MethSig:
     name: str
@@ -74,10 +76,12 @@ struct Binding:
     lam: int
     line: int
     col: int
+    cv: str
 
 struct LetSig:
     name: str
     ty: str
+    cv: str
 
 struct SubRef:
     name: str
@@ -316,8 +320,10 @@ def mk_un(op: str, e: Node, line: int, col: int) -> Node:
     n.x = e
     return n
 
-def mk_fnsig(name: str, ptypes: list[str], ret: str, tps: list[str]) -> FnSig:
-    return FnSig{name: name, ptypes: ptypes, ret: ret, tps: tps}
+def mk_fnsig(name: str, ptypes: list[str], ret: str, tps: list[str],
+             d: Node) -> FnSig:
+    return FnSig{name: name, ptypes: ptypes, ret: ret, tps: tps, b1: false,
+                 d: d}
 
 def mk_structdef(name: str, tps: list[str]) -> StructDef:
     return StructDef{name: name, tps: tps, fields: [], methods: []}
@@ -331,9 +337,9 @@ def mk_methsig(name: str, ptypes: list[str], ret: str, self_mut: bool,
                    d: d}
 
 def mk_binding(name: str, ty: str, rw: bool, kind: str, lam: int,
-               line: int, col: int) -> Binding:
+               line: int, col: int, cv: str) -> Binding:
     return Binding{name: name, ty: ty, rw: rw, uses: 0, kind: kind, lam: lam,
-                   line: line, col: col}
+                   line: line, col: col, cv: cv}
 
 def mk_fnexpr(params: list[Pair], ret: str, body: list[Node],
               line: int, col: int) -> Node:
@@ -412,8 +418,8 @@ def mk_pat_wild(line: int, col: int) -> Node:
     n.s1 = "wild"
     return n
 
-def mk_letsig(name: str, ty: str) -> LetSig:
-    return LetSig{name: name, ty: ty}
+def mk_letsig(name: str, ty: str, cv: str) -> LetSig:
+    return LetSig{name: name, ty: ty, cv: cv}
 
 def mk_subref(name: str, dotted: str) -> SubRef:
     return SubRef{name: name, dotted: dotted}

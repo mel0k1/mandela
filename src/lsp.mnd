@@ -345,7 +345,7 @@ def lsp_diagnose(uri: str, text: str):
         push(diags, lsp_diag(0, 0, "the document has a syntax error (details on the server stderr)", "parse"))
     else:
         let lns = split(out, "\n")
-        # the child prints the error count first; the rest are TSV records
+        
         let mut k = 1
         while k < len(lns):
             let ln = lns[k]

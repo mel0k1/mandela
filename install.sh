@@ -1,12 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Mandela installer. Default installation path: self-build the compiler
-# from source; a prebuilt binary shipped in the release package is used
-# only when it matches this machine's architecture. Since v1.28 the
-# self-build needs nothing but a C compiler: the C seed
-# (bootstrap/stage0.c) compiles the compiler source python-free.
-# usage: install.sh [PREFIX]   (default: ~/.local)
 
 PREFIX="${1:-$HOME/.local}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

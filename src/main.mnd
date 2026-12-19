@@ -8,7 +8,7 @@ import lsp
 import testrun
 from ast import Node, Token, Pair
 
-let VERSION: str = "1.34.0"
+let VERSION: str = "1.35.0"
 
 def dbg_pad(s: str, w: int) -> str:
     let mut out = s
@@ -62,8 +62,8 @@ def dbg_sexpr(n: Node) -> str:
         for m in n.xs:
             s = s + " " + dbg_sexpr(m)
         return s + ")"
-    if tag == "let":
-        let mut s = "(let " + n.s1
+    if tag == "let" or tag == "const":
+        let mut s = "(" + tag + " " + n.s1
         if n.b1:
             s = s + " mut"
         if n.s2 != "":
@@ -167,9 +167,9 @@ def main_cli():
                 bi = bi + 1
         if sdir != "":
             codegen.set_split_dir(sdir)
-        # the generator reads the static types the checker writes onto the
-        # AST nodes, so a build always types the program first; the parse
-        # cache below hands both subsystems the very same AST objects
+        
+        
+        
         checker.set_quiet()
         let text = read_file(a[1])
         err.err_set_source(a[1], split(text, "\n"))
