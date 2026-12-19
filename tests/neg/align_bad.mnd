@@ -1,0 +1,7 @@
+@align(3)
+struct Pad:
+    a: u8
+
+def main():
+    print(sizeof(Pad))
+main()

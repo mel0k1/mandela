@@ -9,8 +9,8 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.33%20ownership-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-423%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v1.34%20layout-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-451%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -281,7 +281,7 @@ binary, the wrapper builds one through the seed on first use.
 ./bin/mandela ast file.mnd              # AST dump as s-expressions (debug)
 ```
 
-## v1.33 features
+## v1.34 features
 
 - Modules and packages: `import`, `import ... as`, `from ... import ...`;
   a module is a `.mnd` file, a package is a directory with or without
@@ -599,6 +599,9 @@ binary, the wrapper builds one through the seed on first use.
 - Stack buffers (v1.33): `stack_alloc(n, fill)` allocates the slots on the C frame's stack and returns `ptr[T]`; the checker keeps the buffer inside the function - returning, spawning, storing into a list or struct and closure capture are rejected (`E0628`), an alias within the function is fine; combined with unchecked access this is the road to C speed on hot paths
 - Unchecked indexing inside `unsafe` (v1.33): `p[i]` inside an `unsafe` block no longer checks bounds - an access past the buffer is undefined behaviour on native builds; null and freed arenas still trap deterministically; the "no UB" contract held through v1.32, from v1.33 `unsafe` means manual memory management in the full sense
 - `defer` (v1.33): `defer free(o)` records an expression that evaluates when the function exits - at every `return`, at the end of the body and at the early exit through `?`; the expression evaluates at exit time and sees the final values of the locals, several defers run in reverse order, a panic skips defers; a deferred expression may only reference function-scope variables (`E0627`), outside a function defer is rejected (`E0626`)
+- User allocators (v1.34): `alloc_new(a)` binds an allocator to an arena, `alloc_alloc(al, n, fill)` carves a `ptr[T]` out of that arena - functions take an allocator parameter and allocate into whatever storage the caller chose; `alloc_total(al)` reports the arena's bytes, `alloc_reset(al)` (unsafe) frees its chunks and returns the released byte count while the arena stays usable, and a pointer born before the reset traps deterministically (`use of a pointer from a reset arena`); `alloc_free(al)` (unsafe) closes the arena like `arena_free`; an allocator never crosses a spawn boundary
+- Union types (v1.34): `union Cell { as_int: int, as_f64: f64 }` - a value holds exactly one member at a time; the literal sets exactly one field (`E0630`), writing a member switches the active one, reading an inactive member panics (`reading inactive field ...`), `union_active(c)` names the active member; `==` holds only when the active member and the value match, printing shows the active field (`Cell { as_f64: 3.5 }`), spawn passes a union by reference
+- Memory layout (v1.34): `sizeof(T)`, `alignof(T)` and `offset_of(T, "field")` compute the C-model layout at compile time; scalars keep their width, `bool` is one byte, everything that is not a struct or a union is an eight-byte handle, slices included; structs and unions lay out by value with natural alignment, the `@packed` attribute removes the padding and `@align(N)` raises the alignment of the whole type to a power of two; offset_of reports the byte shift C would give, so binary formats and wire protocols are written without guesswork
 - Shared collections and ptr through FFI (v1.29): spawn/join pass
   lists, dicts and structs by reference — both threads see the same
   object, mutations are visible on both sides of the boundary, and
@@ -713,8 +716,9 @@ wrap-around arithmetic, f32 follows with the arrays.
 Ownership, stack buffers, unchecked accesses and defer shipped in
 v1.33: `own[T]` with deterministic release and use-after-free traps,
 alloca buffers that never leave the function, honestly dangerous
-`unsafe`, and deferred expressions on every exit path. Memory layout
-(struct attributes, unions) follows.
+`unsafe`, and deferred expressions on every exit path. Allocators over
+arenas, union types and the C-model layout (`sizeof`, `alignof`,
+`offset_of`, `@packed`, `@align`) shipped in v1.34.
 
 The v1.29 limitation cleanup shipped: lists, dicts and structs cross
 the spawn boundary by reference — both threads see the same object,
@@ -733,8 +737,8 @@ all the way to a full systems language. The first circle is types and
 memory: fixed-width integers with literal suffixes (v1.30), arrays and
 slices with stack buffers (v1.31), `&T`/`&mut T` references with borrow
 checking in the checker (v1.32), ownership on top of `ptr[T]` with
-`defer` and custom allocators (v1.33), struct layout and union types
-(v1.34).
+`defer` (v1.33), user allocators over arenas, union types and memory
+layout with alignment (v1.34).
 
 Next comes metaprogramming and self-hosting: const evaluation in the
 checker (v1.35), hygienic AST macros and declaration attributes
@@ -754,7 +758,7 @@ compatibility guarantees.
 ## Development
 
 ```bash
-make test        # 423 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel code emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, string and literal interning, find_from method, equality fast path, lexer dispatch, byte-level ASCII fast path, char count at creation, balanced escape decoding, FFI and extern declarations, FFI pointers ptr[T], threads over OS threads with shared collections, system library and bytes, fixed-width integers, arrays, slices and references, f32, ownership and defer, stack buffers, formatter, test runner and a minimal LSP, toolchain version, native-build parity, compiler self-build with fixed point and the native bootstrap (seed byte parity, reference agreement, wrapper self-build)
+make test        # 423 tests: positive (pipeline and interpreter), negative, panic, modules, generics, first-class functions, enums and match, Result and `?`, unicode and collections, build cache (hits, dependency invalidation, run/build manifest hits without the compiler), incremental checking (skips, exact graph invalidation, warning replay, manifest hits without the compiler), parallel code emission (split TUs, cc pool, byte parity), runtime string cache (unicode, forward and backward access), string object arena, unified VM arena, bulk lexer tokenization, string and literal interning, find_from method, equality fast path, lexer dispatch, byte-level ASCII fast path, char count at creation, balanced escape decoding, FFI and extern declarations, FFI pointers ptr[T], threads over OS threads with shared collections, system library and bytes, fixed-width integers, arrays, slices and references, f32, ownership and defer, stack buffers, allocators, unions, memory layout, formatter, test runner and a minimal LSP, toolchain version, native-build parity, compiler self-build with fixed point and the native bootstrap (seed byte parity, reference agreement, wrapper self-build)
 make reference   # the reference interpreter must emit the same code as the seed
 ```
 

@@ -1,0 +1,3 @@
+def main():
+    print(union_active(5))
+main()

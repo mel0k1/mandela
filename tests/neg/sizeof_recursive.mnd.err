@@ -1,0 +1,1 @@
+error[E0631]: recursive type `Loop` has no finite size

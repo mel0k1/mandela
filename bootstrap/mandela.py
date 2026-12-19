@@ -66,6 +66,26 @@ class StructDef:
         self.methods = methods
 
 
+class XStructDef(StructDef):
+    """a plain struct carrying its layout facts: type parameters (empty
+    for a concrete struct), packed flag, forced alignment"""
+    __slots__ = ("tps", "packed", "align")
+
+    def __init__(self, name, fields, methods, tps=(), packed=0, align=0):
+        StructDef.__init__(self, name, fields, methods)
+        self.tps = list(tps)
+        self.packed = packed
+        self.align = align
+
+
+class UStructDef(StructDef):
+    __slots__ = ("is_union",)
+
+    def __init__(self, name, fields):
+        StructDef.__init__(self, name, fields, {})
+        self.is_union = True
+
+
 class EStructDef(StructDef):
     __slots__ = ("is_enum", "variants", "varieties")
 
@@ -136,24 +156,27 @@ class MndDict:
 
 
 class MndArena:
-    __slots__ = ("freed", "total")
+    __slots__ = ("freed", "total", "since", "gen")
 
     def __init__(self):
         self.freed = False
         self.total = 0
+        self.since = 0
+        self.gen = 0
 
     def __deepcopy__(self, memo):
         raise Panic("an arena value cannot cross a spawn boundary")
 
 
 class MndPtr:
-    __slots__ = ("slots", "ln", "off", "owner")
+    __slots__ = ("slots", "ln", "off", "owner", "gen")
 
     def __init__(self, slots, ln, off, owner):
         self.slots = slots
         self.ln = ln
         self.off = off
         self.owner = owner
+        self.gen = owner.gen if owner is not None else 0
 
     def __deepcopy__(self, memo):
         return MndPtr([copy.deepcopy(s, memo) for s in self.slots],
@@ -169,6 +192,28 @@ class MStruct:
 
     def __deepcopy__(self, memo):
         return MStruct(self.sd, copy.deepcopy(self.vals, memo))
+
+
+class MUnion:
+    __slots__ = ("sd", "active", "val")
+
+    def __init__(self, sd, active, val):
+        self.sd = sd
+        self.active = active
+        self.val = val
+
+    def __deepcopy__(self, memo):
+        return MUnion(self.sd, self.active, copy.deepcopy(self.val, memo))
+
+
+class MndAlloc:
+    __slots__ = ("ar",)
+
+    def __init__(self, ar):
+        self.ar = ar
+
+    def __deepcopy__(self, memo):
+        raise Panic("an allocator cannot cross a spawn boundary")
 
 
 class PyMutex:
@@ -427,6 +472,10 @@ def _spawn_share_check(v, _depth=0):
             _spawn_share_check(v.w[i], _depth + 1)
     elif isinstance(v, Own):
         raise Panic("an owned buffer cannot cross a spawn boundary")
+    elif isinstance(v, MUnion):
+        _spawn_share_check(v.val, _depth + 1)
+    elif isinstance(v, MndAlloc):
+        raise Panic("an allocator cannot cross a spawn boundary")
 
 
 def bi_spawn(args, ip):
@@ -540,12 +589,12 @@ class MModule:
 KEYWORDS = {
     "def", "return", "if", "elif", "else", "while", "for", "in", "let",
     "mut", "true", "false", "nil", "and", "or", "not", "break", "continue",
-    "struct", "unsafe", "import", "from", "as",
+    "struct", "unsafe", "import", "from", "as", "union",
     "match", "case", "enum", "defer",
 }
 
 OPS2 = ("->", "==", "!=", "<=", ">=", "..")
-OPS1 = set("+-*/%=<>()[],:.{}?;&")
+OPS1 = set("+-*/%=<>()[],:.{}?;&@")
 
 
 def strip_indent(raw):
@@ -775,6 +824,10 @@ class Parser:
                 items.append(self.parse_def())
             elif self.at("kw", "struct"):
                 items.append(self.parse_struct())
+            elif self.at("kw", "union"):
+                items.append(self.parse_union())
+            elif self.at("op", "@"):
+                items.append(self.parse_struct())
             elif self.at("kw", "enum"):
                 items.append(self.parse_enum())
             elif self.at("kw", "import"):
@@ -818,8 +871,37 @@ class Parser:
                 break
         return ["from", dotted, names, t[2], t[3]]
 
+    def parse_attrs(self):
+        packed = 0
+        align = 0
+        while self.at("op", "@"):
+            self.next()
+            an = self.expect("id", None, "an attribute name")
+            if an[1] == "packed":
+                if self.at("op", "("):
+                    tok = self.peek()
+                    raise CompileError("attribute `@packed` takes no arguments",
+                                       tok[2], tok[3])
+                packed = 1
+            elif an[1] == "align":
+                self.expect("op", "(", "`(` after `@align`")
+                nt = self.expect("int", None, "an alignment value")
+                self.expect("op", ")", "`)`")
+                align = int(nt[1])
+            else:
+                raise CompileError("unknown attribute `@%s`" % an[1], an[2], an[3])
+            while self.at("nl"):
+                self.next()
+        return packed, align
+
     def parse_struct(self):
-        t = self.next()
+        packed = 0
+        align = 0
+        if self.at("op", "@"):
+            packed, align = self.parse_attrs()
+            while self.at("nl"):
+                self.next()
+        t = self.expect("kw", "struct", "`struct`")
         name = self.expect("id", None, "struct name")
         tps = self.parse_tparams()
         self.expect("op", ":", "`:`")
@@ -852,7 +934,37 @@ class Parser:
             raise CompileError("unexpected end of file: unclosed struct body",
                                tok[2], tok[3])
         self.next()
-        return ["struct", name[1], fields, methods, t[2], t[3], tps]
+        return ["struct", name[1], fields, methods, t[2], t[3], tps, packed, align]
+
+    def parse_union(self):
+        t = self.expect("kw", "union", "`union`")
+        name = self.expect("id", None, "union name")
+        self.expect("op", ":", "`:`")
+        if not self.eat("nl") or not self.at("indent"):
+            tok = self.peek()
+            raise CompileError("expected an indented union body, found %s"
+                               % describe(tok), tok[2], tok[3])
+        self.next()
+        fields = []
+        while not self.at("dedent") and not self.at("eof"):
+            while self.at("nl"):
+                self.next()
+            if self.at("dedent") or self.at("eof"):
+                break
+            fn = self.expect("id", None, "a field name")
+            self.expect("op", ":", "`:`")
+            ft = self.parse_type()
+            fields.append([fn[1], ft, fn[2], fn[3]])
+            if not (self.at("nl") or self.at("dedent") or self.at("eof")):
+                tok = self.peek()
+                raise CompileError("expected end of line, found %s"
+                                   % describe(tok), tok[2], tok[3])
+        if not self.at("dedent"):
+            tok = self.peek()
+            raise CompileError("unexpected end of file: unclosed union body",
+                               tok[2], tok[3])
+        self.next()
+        return ["union", name[1], fields, t[2], t[3]]
 
     def parse_tparams(self):
         tps = []
@@ -1182,6 +1294,10 @@ class Parser:
             t = self.peek()
             raise CompileError("`enum` is only allowed at the top level of a module",
                                t[2], t[3])
+        elif self.at("kw", "union"):
+            t = self.peek()
+            raise CompileError("`union` is only allowed at the top level of a module",
+                               t[2], t[3])
         else:
             if self.at("kw", "import") or self.at("kw", "from"):
                 t = self.peek()
@@ -1452,6 +1568,26 @@ class Parser:
             return ["str", t[1], t[2], t[3]]
         if t[0] == "id":
             nxt = self.toks[self.i + 1]
+            if t[1] == "sizeof" and nxt[0] == "op" and nxt[1] == "(":
+                self.next()
+                self.expect("op", "(", "`(`")
+                ty = self.parse_type()
+                self.expect("op", ")", "`)`")
+                return ["sizeof", ty, t[2], t[3]]
+            if t[1] == "alignof" and nxt[0] == "op" and nxt[1] == "(":
+                self.next()
+                self.expect("op", "(", "`(`")
+                ty = self.parse_type()
+                self.expect("op", ")", "`)`")
+                return ["alignof", ty, t[2], t[3]]
+            if t[1] == "offset_of" and nxt[0] == "op" and nxt[1] == "(":
+                self.next()
+                self.expect("op", "(", "`(`")
+                ty = self.parse_type()
+                self.expect("op", ",", "`,`")
+                ft = self.expect("str", None, "a field name string")
+                self.expect("op", ")", "`)`")
+                return ["offsetof", ty, ft[1], t[2], t[3]]
             if nxt[0] == "op" and nxt[1] == "{":
                 return self.parse_slit()
             if nxt[0] == "op" and nxt[1] == "[" and self.scan_targs(1, "{"):
@@ -1966,6 +2102,12 @@ def ml_eq(a, b):
         if not (isinstance(a, list) and isinstance(b, list)):
             return False
         return len(a) == len(b) and all(ml_eq(x, y) for x, y in zip(a, b))
+    if isinstance(a, MUnion) or isinstance(b, MUnion):
+        if not (isinstance(a, MUnion) and isinstance(b, MUnion)):
+            return False
+        if a.sd.name != b.sd.name or a.active != b.active:
+            return False
+        return ml_eq(a.val, b.val)
     if isinstance(a, MStruct) or isinstance(b, MStruct):
         if not (isinstance(a, MStruct) and isinstance(b, MStruct)):
             return False
@@ -1999,6 +2141,8 @@ def panic_index(n, i):
 def ptr_alive(p):
     if p.owner is not None and p.owner.freed:
         raise Panic("use after arena_free")
+    if p.owner is not None and p.gen != p.owner.gen:
+        raise Panic("use of a pointer from a reset arena")
 
 
 def require_list(v):
@@ -2049,6 +2193,11 @@ def format_value(v, nested=False):
             return "%s.%s" % (v.sd.name, vn)
         return "%s.%s(%s)" % (v.sd.name, vn, ", ".join(
             format_value(v.vals["p%d" % i], True) for i in range(ar)))
+    if isinstance(v, MUnion):
+        return "%s { %s: %s }" % (v.sd.name, v.sd.fields[v.active][0],
+                                  format_value(v.val, True))
+    if isinstance(v, MndAlloc):
+        return "<allocator>"
     if isinstance(v, MStruct):
         parts = ["%s: %s" % (f[0], format_value(v.vals[f[0]], True))
                  for f in v.sd.fields]
@@ -2489,7 +2638,9 @@ def bi_arena_alloc(args, ip):
     if n < 0:
         raise Panic("ptr length must not be negative")
     a.total += n * 16
-    return MndPtr([fill] * n, n, 0, a)
+    p = MndPtr([fill] * n, n, 0, a)
+    p.gen = a.gen
+    return p
 
 
 def bi_arena_free(args, ip):
@@ -2500,6 +2651,73 @@ def bi_arena_free(args, ip):
         raise Panic("double free of an arena")
     a.freed = True
     return a.total
+
+
+def bi_alloc_new(args, ip):
+    if len(args) != 1:
+        raise Panic("alloc_new() takes exactly 1 argument but %d were given" % len(args))
+    a = args[0]
+    if not isinstance(a, MndArena):
+        raise Panic("alloc_new() expects an `Arena`, found `%s`" % type_name(a))
+    if a.freed:
+        raise Panic("use of a freed arena")
+    return MndAlloc(a)
+
+
+def _alloc_arg(v, who):
+    if not isinstance(v, MndAlloc):
+        raise Panic("%s expects an `Allocator`, found `%s`" % (who, type_name(v)))
+    return v.ar
+
+
+def bi_alloc_alloc(args, ip):
+    if len(args) != 3:
+        raise Panic("alloc_alloc() takes exactly 3 arguments but %d were given" % len(args))
+    ar = _alloc_arg(args[0], "alloc_alloc()")
+    n, fill = args[1], args[2]
+    if not is_int(n):
+        raise Panic("alloc_alloc() expects an `int` length, found `%s`" % type_name(n))
+    if ar.freed:
+        raise Panic("use of a freed arena")
+    if n < 0:
+        raise Panic("ptr length must not be negative")
+    ar.total += n * 16
+    p = MndPtr([fill] * n, n, 0, ar)
+    p.gen = ar.gen
+    return p
+
+
+def bi_alloc_reset(args, ip):
+    al = one_arg(args, "alloc_reset()")
+    ar = _alloc_arg(al, "alloc_reset()")
+    if ar.freed:
+        raise Panic("use of a freed arena")
+    released = ar.total - ar.since
+    ar.since = ar.total
+    ar.gen += 1
+    return released
+
+
+def bi_alloc_free(args, ip):
+    al = one_arg(args, "alloc_free()")
+    ar = _alloc_arg(al, "alloc_free()")
+    if ar.freed:
+        raise Panic("double free of an arena")
+    ar.freed = True
+    return ar.total
+
+
+def bi_alloc_total(args, ip):
+    al = one_arg(args, "alloc_total()")
+    ar = _alloc_arg(al, "alloc_total()")
+    return ar.total
+
+
+def bi_union_active(args, ip):
+    v = one_arg(args, "union_active()")
+    if not isinstance(v, MUnion):
+        raise Panic("union_active() expects a union, found `%s`" % type_name(v))
+    return v.sd.fields[v.active][0]
 
 
 def bi_ptr_len(args, ip):
@@ -2749,6 +2967,9 @@ BUILTINS = {
     "fatal": bi_fatal, "exit": bi_exit, "range": bi_range,
     "alloc": bi_alloc, "arena_new": bi_arena_new, "arena_alloc": bi_arena_alloc,
     "arena_free": bi_arena_free, "ptr_len": bi_ptr_len, "is_null": bi_is_null,
+    "alloc_new": bi_alloc_new, "alloc_alloc": bi_alloc_alloc,
+    "alloc_reset": bi_alloc_reset, "alloc_free": bi_alloc_free,
+    "alloc_total": bi_alloc_total, "union_active": bi_union_active,
     "abs": bi_abs, "sqrt": bi_sqrt, "floor": bi_floor, "ceil": bi_ceil,
     "round": bi_round, "pow": bi_pow,
     "map": bi_map, "filter": bi_filter, "sort": bi_sort,
@@ -2869,6 +3090,8 @@ class Interp:
             for item in ast[1]:
                 if item[0] == "struct":
                     self.decl_struct(item, menv)
+                if item[0] == "union":
+                    self.decl_union(item, menv)
             for item in ast[1]:
                 if item[0] == "enum":
                     self.decl_enum(item, menv, mod)
@@ -2884,7 +3107,7 @@ class Interp:
                 if item[0] in ("import", "from"):
                     self.exec_stmt(item, menv)
             for item in ast[1]:
-                if item[0] not in ("def", "extern", "struct", "enum", "import", "from"):
+                if item[0] not in ("def", "extern", "struct", "union", "enum", "import", "from"):
                     self.exec_stmt(item, menv)
             for k, v in menv.vars.items():
                 if k not in mod.members:
@@ -2899,7 +3122,14 @@ class Interp:
         methods = {}
         for m in item[3]:
             methods[m[1]] = (m[2], m[3], m[4], menv)
-        self.structs[item[1]] = StructDef(item[1], item[2], methods)
+        packed = item[7] if len(item) > 7 else 0
+        align = item[8] if len(item) > 8 else 0
+        self.structs[item[1]] = XStructDef(item[1], item[2], methods,
+                                           tps=item[6], packed=packed,
+                                           align=align)
+
+    def decl_union(self, item, menv):
+        self.structs[item[1]] = UStructDef(item[1], item[2])
 
     def decl_enum(self, item, menv, mod=None):
         name = item[1]
@@ -3081,6 +3311,19 @@ class Interp:
         if target[0] == "field":
             base = self.eval(target[1], env)
             val = self.eval(node[2], env)
+            if isinstance(base, MUnion):
+                idx = -1
+                fty = None
+                for k, f in enumerate(base.sd.fields):
+                    if f[0] == target[2]:
+                        idx = k
+                        fty = f[1]
+                if idx < 0:
+                    raise Panic("no field `%s` on union `%s`"
+                                % (target[2], base.sd.name))
+                base.active = idx
+                base.val = coerce(fty, val)
+                return
             if not isinstance(base, MStruct):
                 raise Panic("no field `%s` on type `%s`"
                             % (target[2], type_name(base)))
@@ -3186,6 +3429,21 @@ class Interp:
             for p in node[1]:
                 d.d[self.eval(p[0], env)] = self.eval(p[1], env)
             return d
+        if tag == "sizeof" or tag == "alignof":
+            if tag == "sizeof":
+                v = self.lay_size(node[1], [])
+            else:
+                v = self.lay_align(node[1], [])
+            if v < 0:
+                raise Panic("type `%s` has no compile-time layout" % node[1])
+            return v
+        if tag == "offsetof":
+            v = self.lay_field_offset(node[1], node[2], [])
+            if v == -3:
+                raise Panic("no field `%s` on type `%s`" % (node[2], node[1]))
+            if v < 0:
+                raise Panic("type `%s` has no compile-time layout" % node[1])
+            return v
         if tag == "slit":
             return self.eval_slit(node, env)
         if tag == "field":
@@ -3259,6 +3517,192 @@ class Interp:
             return not truthy(v)
         raise Panic("interpreter error: unknown expression '%s'" % tag)
 
+    def _lay_handle(self, t):
+        if t in ("str", "nil", "bytes", "Arena", "Allocator", "Mutex", "Atomic"):
+            return True
+        for pre in ("ptr[", "own[", "thread["):
+            if t.startswith(pre) and t.endswith("]"):
+                return True
+        if t.startswith("[") and t.endswith("]"):
+            if self._lay_semi(t) < 0:
+                return True  # a slice is a fat pointer
+        if t.startswith("fn("):
+            return True
+        return False
+
+    def _lay_semi(self, s):
+        # a full `[T;N]` type: the top-level `;` sits at depth 1 inside the
+        # outermost bracket, the same walk the checker uses
+        depth = 0
+        semi = -1
+        for i, c in enumerate(s):
+            if c in "([":
+                depth += 1
+            elif c in ")]":
+                depth -= 1
+            elif c == ";" and depth == 1:
+                semi = i
+        return semi
+
+    def _lay_num(self, n):
+        v = 0
+        for c in n:
+            if not ("0" <= c <= "9"):
+                break
+            v = v * 10 + ord(c) - 48
+        return v
+
+    def _lay_align_up(self, v, a):
+        if a <= 1:
+            return v
+        r = v % a
+        return v if r == 0 else v + a - r
+
+    def _lay_enc(self, sd):
+        return (getattr(sd, "packed", 0), getattr(sd, "align", 0))
+
+    def lay_size(self, t, seen):
+        if t in ("i8", "u8", "bool"):
+            return 1
+        if t in ("i16", "u16"):
+            return 2
+        if t in ("i32", "u32", "f32"):
+            return 4
+        if t in ("int", "i64", "u64", "f64", "nil"):
+            return 8
+        if t in self.enums:
+            return 8
+        if self._lay_handle(t):
+            return 8
+        if t.startswith("[") and t.endswith("]"):
+            ci = self._lay_semi(t)
+            if ci >= 0:
+                es = self.lay_size(t[1:ci], seen)
+                if es < 0:
+                    return es
+                return es * self._lay_num(t[ci + 1:-1])
+            return 16
+        bi = t.find("[")
+        base = t[:bi] if bi >= 0 else t
+        sd = self.structs.get(base)
+        if sd is None or getattr(sd, "tps", None):
+            return -1
+        if base in seen:
+            return -2
+        seen.append(base)
+        packed, align = self._lay_enc(sd)
+        isu = getattr(sd, "is_union", False)
+        total = 0
+        mal = 1
+        bad = 0
+        for f in sd.fields:
+            fa = self.lay_align(f[1], seen)
+            if fa < 0:
+                bad = fa
+                break
+            fs = self.lay_size(f[1], seen)
+            if fs < 0:
+                bad = fs
+                break
+            if isu:
+                if fs > total:
+                    total = fs
+            elif packed:
+                total += fs
+            else:
+                total = self._lay_align_up(total, fa) + fs
+            if fa > mal:
+                mal = fa
+        seen.pop()
+        if bad:
+            return bad
+        if isu:
+            return self._lay_align_up(total, mal)
+        if packed:
+            return total
+        al = mal if mal > align else align
+        return self._lay_align_up(total, al)
+
+    def lay_align(self, t, seen):
+        if t in ("i8", "u8", "bool"):
+            return 1
+        if t in ("i16", "u16"):
+            return 2
+        if t in ("i32", "u32", "f32"):
+            return 4
+        if t in ("int", "i64", "u64", "f64", "nil"):
+            return 8
+        if t in self.enums:
+            return 8
+        if self._lay_handle(t):
+            return 8
+        if t.startswith("[") and t.endswith("]"):
+            ci = self._lay_semi(t)
+            if ci >= 0:
+                return self.lay_align(t[1:ci], seen)
+            return 8
+        bi = t.find("[")
+        base = t[:bi] if bi >= 0 else t
+        sd = self.structs.get(base)
+        if sd is None or getattr(sd, "tps", None):
+            return -1
+        if base in seen:
+            return -2
+        seen.append(base)
+        packed, align = self._lay_enc(sd)
+        mal = 1
+        bad = 0
+        for f in sd.fields:
+            fa = self.lay_align(f[1], seen)
+            if fa < 0:
+                bad = fa
+                break
+            if fa > mal:
+                mal = fa
+        seen.pop()
+        if bad:
+            return bad
+        if getattr(sd, "is_union", False):
+            return mal
+        if packed:
+            return 1
+        return align if align > mal else mal
+
+    def lay_field_offset(self, t, fname, seen):
+        bi = t.find("[")
+        base = t[:bi] if bi >= 0 else t
+        sd = self.structs.get(base)
+        if sd is None or getattr(sd, "tps", None):
+            return -1
+        if getattr(sd, "is_union", False):
+            for f in sd.fields:
+                if f[0] == fname:
+                    return 0
+            return -3
+        if base in seen:
+            return -2
+        seen.append(base)
+        packed, _align = self._lay_enc(sd)
+        off = 0
+        res = -3
+        for f in sd.fields:
+            fa = self.lay_align(f[1], seen)
+            if fa < 0:
+                res = fa
+                break
+            if not packed:
+                off = self._lay_align_up(off, fa)
+            if f[0] == fname:
+                res = off
+                break
+            fs = self.lay_size(f[1], seen)
+            if fs < 0:
+                res = fs
+                break
+            off += fs
+        seen.pop()
+        return res
+
     def eval_slit(self, node, env):
         name = node[1]
         sd = self.structs.get(name)
@@ -3266,8 +3710,22 @@ class Interp:
             base = name[:name.index("[")]
             gsd = self.structs.get(base)
             if gsd is not None:
-                sd = StructDef(name, gsd.fields, gsd.methods)
+                sd = XStructDef(name, gsd.fields, gsd.methods,
+                                tps=getattr(gsd, "tps", ()))
                 self.structs[name] = sd
+        if isinstance(sd, UStructDef):
+            if len(node[2]) != 1:
+                raise Panic("a union literal must set exactly one field")
+            fname = node[2][0][0]
+            fty = None
+            idx = -1
+            for k, f in enumerate(sd.fields):
+                if f[0] == fname:
+                    fty = f[1]
+                    idx = k
+            if fty is None:
+                raise Panic("union `%s` has no field named `%s`" % (name, fname))
+            return MUnion(sd, idx, coerce(fty, self.eval(node[2][0][1], env)))
         if sd is None:
             raise Panic("undefined struct '%s'" % name)
         vals = {}
@@ -3299,6 +3757,17 @@ class Interp:
                 raise Panic("constructor `%s.%s` takes %d argument(s)"
                             % (base.name, name, base.sd.varieties[tag]))
             return base.build(tag, [])
+        if isinstance(base, MUnion):
+            idx = -1
+            for k, f in enumerate(base.sd.fields):
+                if f[0] == name:
+                    idx = k
+            if idx < 0:
+                raise Panic("no field `%s` on union `%s`" % (name, base.sd.name))
+            if idx != base.active:
+                raise Panic("reading inactive field `%s` of union `%s`"
+                            % (name, base.sd.name))
+            return base.val
         if isinstance(base, MStruct):
             if name in base.vals:
                 return base.vals[name]

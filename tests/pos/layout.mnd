@@ -1,0 +1,89 @@
+# v1.34: the C-model layout of a type is computable in the language
+struct Offs:
+    a: u8
+    b: u32
+    c: u16
+
+@packed
+struct Tight:
+    a: u8
+    b: u32
+    c: u16
+
+struct V3:
+    x: f64
+    y: f64
+    z: f64
+
+@align(16)
+struct Over:
+    v: u8
+
+@align(4)
+struct Pad:
+    a: u8
+    b: u8
+
+struct Line:
+    a: V3
+    b: V3
+
+union Small:
+    b: u8
+    w: u16
+
+@packed
+struct Blob:
+    h: Offs
+    t: u8
+
+def main():
+    print(sizeof(i8))
+    print(sizeof(u8))
+    print(sizeof(bool))
+    print(sizeof(i16))
+    print(sizeof(u16))
+    print(sizeof(i32))
+    print(sizeof(u32))
+    print(sizeof(f32))
+    print(sizeof(int))
+    print(sizeof(i64))
+    print(sizeof(u64))
+    print(sizeof(f64))
+    print(sizeof(nil))
+    print(sizeof(str))
+    print(sizeof(ptr[int]))
+    print(sizeof(own[int]))
+    print(sizeof([int]))
+    print(sizeof([int;3]))
+    print(sizeof([i8;10]))
+    print(sizeof([[i32;4];2]))
+    print(sizeof(Arena))
+    print(sizeof(Allocator))
+    print(sizeof(Offs))
+    print(alignof(Offs))
+    print(offset_of(Offs, "a"))
+    print(offset_of(Offs, "b"))
+    print(offset_of(Offs, "c"))
+    print(sizeof(Tight))
+    print(alignof(Tight))
+    print(offset_of(Tight, "a"))
+    print(offset_of(Tight, "b"))
+    print(offset_of(Tight, "c"))
+    print(sizeof(V3))
+    print(alignof(V3))
+    print(offset_of(V3, "z"))
+    print(sizeof(Line))
+    print(offset_of(Line, "b"))
+    print(sizeof(Over))
+    print(alignof(Over))
+    print(sizeof(Pad))
+    print(alignof(Pad))
+    print(offset_of(Pad, "b"))
+    print(sizeof(Small))
+    print(alignof(Small))
+    print(offset_of(Small, "w"))
+    print(sizeof(Blob))
+    print(offset_of(Blob, "t"))
+
+main()

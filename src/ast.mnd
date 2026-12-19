@@ -277,6 +277,12 @@ def mk_slit(name: str, fields: list[Pair], line: int, col: int) -> Node:
     n.ps = fields
     return n
 
+def mk_union(name: str, fields: list[Pair], line: int, col: int) -> Node:
+    let mut n = mk_node("union", line, col)
+    n.s1 = name
+    n.ps = fields
+    return n
+
 def mk_call(callee: Node, tas: list[str], args: list[Node],
             line: int, col: int) -> Node:
     let mut n = mk_node("call", line, col)

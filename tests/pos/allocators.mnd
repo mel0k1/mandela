@@ -1,0 +1,44 @@
+# v1.34: allocators bind an arena, carve ptr buffers from it and reset it
+def main():
+    let a = arena_new()
+    let al = alloc_new(a)
+    let p = alloc_alloc(al, 3, 0)
+    unsafe:
+        p[0] = 11
+        p[1] = 22
+        p[2] = 33
+        print(ptr_len(p))
+        print(p[0] + p[1] + p[2])
+    print(alloc_total(al))
+    let q = alloc_alloc(al, 2, 0)
+    print(ptr_len(q))
+    print(alloc_total(al))
+    unsafe:
+        print(alloc_reset(al))
+    print(alloc_total(al))
+    let p2 = alloc_alloc(al, 1, 9)
+    unsafe:
+        print(p2[0])
+    unsafe:
+        print(alloc_free(al))
+    let b = arena_new()
+    let al2 = alloc_new(b)
+    let s = alloc_alloc(al2, 2, 0)
+    unsafe:
+        s[0] = 1
+        s[1] = 2
+    unsafe:
+        print(alloc_reset(al2))
+        print(alloc_reset(al2))
+    let mut total = 0
+    let mut i = 0
+    while i < 10:
+        let t = alloc_alloc(al2, 1, i)
+        unsafe:
+            t[0] = t[0] * 2
+            total = total + t[0]
+        i = i + 1
+    print(total)
+    print(alloc_total(al2))
+
+main()

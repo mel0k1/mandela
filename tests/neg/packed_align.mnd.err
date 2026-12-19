@@ -1,0 +1,1 @@
+error[E0629]: cannot combine `@packed` and `@align` on one struct

@@ -1,0 +1,7 @@
+struct V3:
+    x: f64
+    y: f64
+
+def main():
+    print(offset_of(V3, "w"))
+main()

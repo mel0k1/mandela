@@ -1,0 +1,6 @@
+struct Box[T]:
+    v: T
+
+def main():
+    print(sizeof(Box[int]))
+main()

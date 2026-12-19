@@ -8,6 +8,10 @@ let mut c_fns_map_n = -1
 let mut c_ext_names: list[str] = []
 let mut c_mod_exts: list[str] = []
 let mut c_structs: list[StructDef] = []
+let mut c_unions: list[str] = []
+let mut c_mod_unions: dict[str, str] = {}
+let mut c_lay: dict[str, str] = {}
+let mut c_mod_lay: dict[str, str] = {}
 let mut c_errs: list[str] = []
 let mut c_err_codes: list[str] = []
 let mut c_err_msgs: list[str] = []
@@ -48,7 +52,9 @@ let CK_BUILTINS = ["print", "eprint", "len", "str", "int", "f64", "chr", "ord",
                    "rename_file", "remove_file", "bytes_new", "bytes_len",
                    "bytes_get", "bytes_set", "str_to_bytes", "bytes_to_str",
                    "read_chunk", "write_stdout",
-                   "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"]
+                   "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64",
+                   "alloc_new", "alloc_alloc", "alloc_reset", "alloc_free",
+                   "alloc_total", "union_active"]
 
 let CK_WIDTHS = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"]
 
@@ -325,7 +331,7 @@ def ck_valid_type(t: str) -> bool:
         return true
     if ck_in_list(c_tps, t):
         return true
-    if t == "int" or t == "f64" or t == "f32" or t == "str" or t == "bool" or t == "nil" or t == "Arena" or t == "Mutex" or t == "Atomic" or t == "bytes" or ck_is_width(t):
+    if t == "int" or t == "f64" or t == "f32" or t == "str" or t == "bool" or t == "nil" or t == "Arena" or t == "Allocator" or t == "Mutex" or t == "Atomic" or t == "bytes" or ck_is_width(t):
         return true
     if t != "" and t[0] == "&":
         # a reference type is only valid where a parameter is validated:
@@ -772,8 +778,238 @@ def ck_struct_used(name: str):
     if ie != nil and ie.kind == "import":
         ie.uses = ie.uses + 1
 
+def ck_is_union(t: str) -> bool:
+    let bi = ck_top_bracket(t)
+    if bi >= 0:
+        t = substr(t, 0, bi)
+    return ck_in_list(c_unions, t)
+
+def ck_union_used(name: str):
+    let mut ie = ck_lookup(name)
+    if ie != nil and ie.kind == "import":
+        ie.uses = ie.uses + 1
+
 def ck_nil_into(expected: str, actual: str) -> bool:
-    return actual == "nil" and ck_is_struct_name(expected)
+    if actual != "nil":
+        return false
+    let bi = ck_top_bracket(expected)
+    let mut base = expected
+    if bi >= 0:
+        base = substr(expected, 0, bi)
+    return ck_find_struct(base) != nil and not ck_is_union(base)
+
+# ---- memory layout (v1.34) ---------------------------------------------------
+# the C-model layout of a type: a scalar keeps its width, `bool` is one
+# byte, and every value that is not a struct or a union is an eight-byte
+# handle; structs and unions lay out by value with natural alignment,
+# `@packed` removes the padding and `@align(N)` raises the alignment of
+# the whole to at least N. offset_of reports the byte position the C
+# compiler would give the same field, so native formats stay exact.
+
+def ck_lay_pow2(n: int) -> bool:
+    if n < 1 or n > 128:
+        return false
+    let mut m = n
+    while m > 1:
+        if m % 2 != 0:
+            return false
+        m = m / 2
+    return true
+
+def ck_lay_num(n: str) -> int:
+    let mut v = 0
+    let mut i = 0
+    while i < len(n) and n[i] >= "0" and n[i] <= "9":
+        v = v * 10 + ord(n[i]) - 48
+        i = i + 1
+    return v
+
+def ck_lay_align_up(v: int, a: int) -> int:
+    if a <= 1:
+        return v
+    let r = v % a
+    if r == 0:
+        return v
+    return v + a - r
+
+def ck_lay_enc_of(name: str) -> list[int]:
+    # [packed, align] recorded at collect time; "p|8" means packed with
+    # @align(8), "0|0" is the default
+    let mut out: list[int] = [0, 0]
+    if c_lay.has(name):
+        let parts = split(c_lay[name], "|")
+        if parts[0] == "p":
+            out[0] = 1
+        out[1] = ck_lay_num(parts[1])
+    return out
+
+def ck_lay_is_handle(t: str) -> bool:
+    if t == "str" or t == "nil" or t == "bytes" or t == "Arena" or t == "Allocator" or t == "Mutex" or t == "Atomic":
+        return true
+    if ck_is_ptr(t) or ck_is_own(t) or ck_is_slice(t) or ck_is_fn(t):
+        return true
+    if len(t) >= 8 and substr(t, 0, 7) == "thread[" and substr(t, len(t) - 1, 1) == "]":
+        return true
+    return false
+
+def ck_lay_size(t: str, seen: list[str]) -> int:
+    # the size in bytes; -1 when the type has no layout (a generic struct
+    # or an unknown name), -2 on a layout cycle
+    if t == "i8" or t == "u8" or t == "bool":
+        return 1
+    if t == "i16" or t == "u16":
+        return 2
+    if t == "i32" or t == "u32" or t == "f32":
+        return 4
+    if t == "int" or t == "i64" or t == "u64" or t == "f64" or t == "nil":
+        return 8
+    if ck_find_enum(t) != nil:
+        return 8
+    if ck_lay_is_handle(t):
+        return 8
+    if ck_is_arr(t):
+        let parts = ck_arr_parts(t)
+        let es = ck_lay_size(parts[0], seen)
+        if es < 0:
+            return es
+        return es * ck_lay_num(parts[1])
+    let bi = ck_top_bracket(t)
+    let mut base = t
+    if bi >= 0:
+        base = substr(t, 0, bi)
+    let sd = ck_find_struct(base)
+    if sd == nil:
+        return -1
+    if len(sd.tps) > 0:
+        return -1
+    if ck_in_list(seen, base):
+        return -2
+    push(seen, base)
+    let at = ck_lay_enc_of(base)
+    let isu = ck_is_union(base)
+    let mut total = 0
+    let mut mal = 1
+    let mut bad = 0
+    for f in sd.fields:
+        let fa = ck_lay_align(f.ty, seen)
+        if fa < 0:
+            bad = fa
+            break
+        let fs = ck_lay_size(f.ty, seen)
+        if fs < 0:
+            bad = fs
+            break
+        if isu:
+            if fs > total:
+                total = fs
+        elif at[0] == 1:
+            total = total + fs
+        else:
+            total = ck_lay_align_up(total, fa)
+            total = total + fs
+        if fa > mal:
+            mal = fa
+    pop(seen)
+    if bad != 0:
+        return bad
+    if isu:
+        return ck_lay_align_up(total, mal)
+    if at[0] == 1:
+        return total
+    let mut al = mal
+    if at[1] > al:
+        al = at[1]
+    return ck_lay_align_up(total, al)
+
+def ck_lay_align(t: str, seen: list[str]) -> int:
+    if t == "i8" or t == "u8" or t == "bool":
+        return 1
+    if t == "i16" or t == "u16":
+        return 2
+    if t == "i32" or t == "u32" or t == "f32":
+        return 4
+    if t == "int" or t == "i64" or t == "u64" or t == "f64" or t == "nil":
+        return 8
+    if ck_find_enum(t) != nil:
+        return 8
+    if ck_lay_is_handle(t):
+        return 8
+    if ck_is_arr(t):
+        return ck_lay_align(ck_arr_parts(t)[0], seen)
+    let bi = ck_top_bracket(t)
+    let mut base = t
+    if bi >= 0:
+        base = substr(t, 0, bi)
+    let sd = ck_find_struct(base)
+    if sd == nil:
+        return -1
+    if len(sd.tps) > 0:
+        return -1
+    if ck_in_list(seen, base):
+        return -2
+    push(seen, base)
+    let at = ck_lay_enc_of(base)
+    let mut mal = 1
+    let mut bad = 0
+    for f in sd.fields:
+        let fa = ck_lay_align(f.ty, seen)
+        if fa < 0:
+            bad = fa
+            break
+        if fa > mal:
+            mal = fa
+    pop(seen)
+    if bad != 0:
+        return bad
+    if ck_is_union(base):
+        return mal
+    if at[0] == 1:
+        return 1
+    if at[1] > mal:
+        return at[1]
+    return mal
+
+def ck_lay_field_offset(t: str, fname: str, seen: list[str]) -> int:
+    # the byte offset of one field: every member of a union starts at 0,
+    # a packed struct sums its fields, otherwise the C rules pad each
+    # field to its natural alignment; -1 no layout, -2 cycle, -3 no field
+    let bi = ck_top_bracket(t)
+    let mut base = t
+    if bi >= 0:
+        base = substr(t, 0, bi)
+    let sd = ck_find_struct(base)
+    if sd == nil:
+        return -1
+    if len(sd.tps) > 0:
+        return -1
+    if ck_is_union(base):
+        for f in sd.fields:
+            if f.name == fname:
+                return 0
+        return -3
+    if ck_in_list(seen, base):
+        return -2
+    push(seen, base)
+    let at = ck_lay_enc_of(base)
+    let mut off = 0
+    let mut res = -3
+    for f in sd.fields:
+        let fa = ck_lay_align(f.ty, seen)
+        if fa < 0:
+            res = fa
+            break
+        if at[0] != 1:
+            off = ck_lay_align_up(off, fa)
+        if f.name == fname:
+            res = off
+            break
+        let fs = ck_lay_size(f.ty, seen)
+        if fs < 0:
+            res = fs
+            break
+        off = off + fs
+    pop(seen)
+    return res
 
 def ck_comma_at(s: str) -> int:
     let mut depth = 0
@@ -1170,10 +1406,14 @@ def ck_load_unit(dotted: str, path: str, line: int, col: int) -> ModRec:
     let saved = mk_saved(c_funcs, c_structs, c_enums, c_scopes, c_loop, c_fn,
                          c_infor, c_unsafe, c_ret, c_retc, err_cur_path(),
                          err_cur_lines())
+    let saved_unions = c_unions
+    let saved_lay = c_lay
     err_set_source(path, lines)
     c_funcs = []
     c_fns_map_n = -1
     c_structs = []
+    c_unions = []
+    c_lay = {}
     c_enums = []
     c_scopes = [ck_new_scope()]
     c_loop = 0
@@ -1209,6 +1449,20 @@ def ck_load_unit(dotted: str, path: str, line: int, col: int) -> ModRec:
     rec.fns = c_funcs
     rec.structs = c_structs
     rec.enums = c_enums
+    let mut uenc = ""
+    let mut ui = 0
+    while ui < len(c_unions):
+        if ui > 0:
+            uenc = uenc + ","
+        uenc = uenc + c_unions[ui]
+        ui = ui + 1
+    c_mod_unions[rec.dotted] = uenc
+    let mut lenc = ""
+    for nm in c_lay.keys():
+        if lenc != "":
+            lenc = lenc + ","
+        lenc = lenc + nm + "=" + c_lay[nm]
+    c_mod_lay[rec.dotted] = lenc
     for v in c_scopes[0]:
         if v.kind == "let":
             push(rec.lets, mk_letsig(v.name, v.ty))
@@ -1217,6 +1471,8 @@ def ck_load_unit(dotted: str, path: str, line: int, col: int) -> ModRec:
     c_fns_map_n = -1
     c_structs = saved.structs
     c_enums = saved.enums
+    c_unions = saved_unions
+    c_lay = saved_lay
     c_scopes = saved.scopes
     c_loop = saved.loop
     c_fn = saved.fn
@@ -1331,6 +1587,19 @@ def ck_do_from(node: Node):
                 alias_def.fields = st.fields
                 alias_def.methods = st.methods
                 push(c_structs, alias_def)
+                let mut mun = ""
+                if c_mod_unions.has(rec.dotted):
+                    mun = c_mod_unions[rec.dotted]
+                if ck_in_list(split(mun, ","), name):
+                    push(c_unions, bind)
+                else:
+                    let mut mla = ""
+                    if c_mod_lay.has(rec.dotted):
+                        mla = c_mod_lay[rec.dotted]
+                    for mp in split(mla, ","):
+                        let kv = split(mp, "=")
+                        if len(kv) == 2 and kv[0] == name:
+                            c_lay[bind] = kv[1]
             continue
         let ed = ck_mod_enum(rec, name)
         if ed != nil:
@@ -1400,11 +1669,17 @@ def ck_collect_items(items: list[Node]):
         if it.tag == "struct":
             ck_declare_struct(it)
     for it in items:
+        if it.tag == "union":
+            ck_declare_union(it)
+    for it in items:
         if it.tag == "enum":
             ck_declare_enum(it)
     for it in items:
         if it.tag == "struct":
             ck_collect_struct(it)
+    for it in items:
+        if it.tag == "union":
+            ck_collect_union(it)
     for it in items:
         if it.tag == "enum":
             ck_collect_enum(it)
@@ -1454,6 +1729,10 @@ def check_program(ast: Node) -> int:
     c_tps = []
     c_lamdepth = 0
     c_enums = []
+    c_unions = []
+    c_lay = {}
+    c_mod_unions = {}
+    c_mod_lay = {}
     c_entry = err_cur_path()
     if ck_in_list(c_skip, c_entry):
         ck_collect_items(ast.xs)
@@ -1503,6 +1782,16 @@ def ck_collect_struct(d: Node):
     if not ck_in_list(c_declared, name):
         return
     let sd = ck_find_struct(name)
+    if d.b1 and d.i1 != 0:
+        ck_err("E0629", "cannot combine `@packed` and `@align` on one struct", d.line, d.col)
+        return
+    if d.i1 != 0 and not ck_lay_pow2(d.i1):
+        ck_err("E0629", "`@align` takes a power of two from 1 to 128, found " + str(d.i1), d.line, d.col)
+        return
+    if d.b1:
+        c_lay[name] = "p|" + str(d.i1)
+    else:
+        c_lay[name] = "0|" + str(d.i1)
     let mut seen: list[str] = []
     for tp in d.tps:
         if ck_in_list(seen, tp):
@@ -1520,6 +1809,28 @@ def ck_collect_struct(d: Node):
     for m in d.xs:
         ck_collect_method(name, sd, m)
     c_tps = []
+
+def ck_declare_union(d: Node):
+    let name = d.s1
+    if ck_find_struct(name) != nil or ck_find_fn(name) != nil or ck_is_builtin(name):
+        ck_err("E0428", "the name `" + name + "` is defined multiple times", d.line, d.col)
+        return
+    push(c_structs, mk_structdef(name, []))
+    push(c_unions, name)
+    push(c_declared, name)
+
+def ck_collect_union(d: Node):
+    let name = d.s1
+    if not ck_in_list(c_declared, name):
+        return
+    let sd = ck_find_struct(name)
+    for f in d.ps:
+        if not ck_valid_type(f.b):
+            ck_bad_type(f.b, f.line, f.col)
+        if ck_find_field(sd, f.a) != "":
+            ck_err("E0124", "field `" + f.a + "` is already declared", f.line, f.col)
+        else:
+            push(sd.fields, mk_fielddef(f.a, f.b))
 
 def ck_collect_fn(d: Node):
     let name = d.s1
@@ -2075,6 +2386,39 @@ def ck_expr(node: Node) -> str:
         return ck_result_a(t)
     elif tag == "fnexpr":
         t = ck_fnexpr(node)
+    elif tag == "sizeof" or tag == "alignof":
+        if not ck_valid_type(node.s1):
+            ck_bad_type(node.s1, node.line, node.col)
+            t = "int"
+        else:
+            let mut lseen: list[str] = []
+            let v = ck_lay_size(node.s1, lseen)
+            if v == -2:
+                ck_err("E0631", "recursive type `" + node.s1 + "` has no finite size", node.line, node.col)
+            elif v < 0:
+                ck_err("E0632", "type `" + node.s1 + "` has no compile-time layout", node.line, node.col)
+            elif tag == "alignof":
+                let mut aseen: list[str] = []
+                node.i1 = ck_lay_align(node.s1, aseen)
+            else:
+                node.i1 = v
+            t = "int"
+    elif tag == "offsetof":
+        if not ck_valid_type(node.s1):
+            ck_bad_type(node.s1, node.line, node.col)
+            t = "int"
+        else:
+            let mut oseen: list[str] = []
+            let v = ck_lay_field_offset(node.s1, node.s2, oseen)
+            if v == -3:
+                ck_err("E0609", "no field `" + node.s2 + "` on type `" + node.s1 + "`", node.line, node.col)
+            elif v == -2:
+                ck_err("E0631", "recursive type `" + node.s1 + "` has no finite size", node.line, node.col)
+            elif v < 0:
+                ck_err("E0632", "type `" + node.s1 + "` has no compile-time layout", node.line, node.col)
+            else:
+                node.i1 = v
+            t = "int"
     elif tag == "field":
         let mdotted = ck_mod_chain(node.x)
         if mdotted != "":
@@ -2292,6 +2636,27 @@ def ck_slit(node: Node) -> str:
         for f in node.ps:
             ck_expr(f.v)
         return "int"
+    if ck_is_union(base):
+        if len(tas) > 0:
+            ck_err("E0107", "union `" + base + "` takes 0 type arguments but " + str(len(tas)) + " were supplied", node.line, node.col)
+        ck_union_used(base)
+        let mut ugiven: list[str] = []
+        for f in node.ps:
+            let ftraw = ck_find_field(sd, f.a)
+            if ftraw == "":
+                ck_err("E0560", "union `" + name + "` has no field named `" + f.a + "`", f.line, f.col)
+                ck_expr(f.v)
+            elif ck_in_list(ugiven, f.a):
+                ck_err("E0062", "field `" + f.a + "` specified more than once", f.line, f.col)
+                ck_expr(f.v)
+            else:
+                push(ugiven, f.a)
+                let rt = ck_expr(f.v)
+                if rt != ftraw and rt != "list[_]" and not ck_fit(ftraw, f.v) and not ck_fit_array(ftraw, f.v) and not ck_result_wild(ftraw, rt) and not ck_nil_or_wild_ptr(ftraw, rt) and not ck_nil_into(ftraw, rt):
+                    ck_err("E0308", "mismatched types: expected `" + ftraw + "`, found `" + rt + "`", f.line, f.col)
+        if len(ugiven) != 1:
+            ck_err("E0630", "a union literal must set exactly one field, found " + str(len(ugiven)), node.line, node.col)
+        return base
     let mut tseff = tas
     if len(sd.tps) != len(tas):
         ck_err("E0107", "struct `" + base + "` takes " + arg_tword(len(sd.tps)) + " but " + str(len(tas)) + " were supplied", node.line, node.col)
@@ -2856,6 +3221,37 @@ def ck_call(node: Node) -> str:
         if c_unsafe == 0:
             ck_err("E0133", "call to `arena_free` is unsafe and requires an `unsafe` block", pos[0], pos[1])
         return "int"
+    if name == "alloc_new":
+        ck_arity(1, n, pos)
+        ck_typed_arg(args[0], "Arena")
+        return "Allocator"
+    if name == "alloc_alloc":
+        ck_arity(3, n, pos)
+        ck_typed_arg(args[0], "Allocator")
+        ck_typed_arg(args[1], "int")
+        return ck_fill_type(args[2], "alloc_alloc", pos)
+    if name == "alloc_reset":
+        ck_arity(1, n, pos)
+        ck_typed_arg(args[0], "Allocator")
+        if c_unsafe == 0:
+            ck_err("E0133", "call to `alloc_reset` is unsafe and requires an `unsafe` block", pos[0], pos[1])
+        return "int"
+    if name == "alloc_free":
+        ck_arity(1, n, pos)
+        ck_typed_arg(args[0], "Allocator")
+        if c_unsafe == 0:
+            ck_err("E0133", "call to `alloc_free` is unsafe and requires an `unsafe` block", pos[0], pos[1])
+        return "int"
+    if name == "alloc_total":
+        ck_arity(1, n, pos)
+        ck_typed_arg(args[0], "Allocator")
+        return "int"
+    if name == "union_active":
+        ck_arity(1, n, pos)
+        let ut = ck_expr(args[0])
+        if not ck_is_union(ut):
+            ck_err("E0308", "expected a union in union_active(), found `" + ut + "`", pos[0], pos[1])
+        return "str"
     if name == "ptr_len":
         ck_arity(1, n, pos)
         ck_ptr_arg(args[0], "ptr_len")

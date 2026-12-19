@@ -1,0 +1,1 @@
+error[E0629]: `@align` takes a power of two from 1 to 128, found 3
