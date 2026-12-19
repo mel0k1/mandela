@@ -1,36 +1,36 @@
-/* stage0 — the C seed of the Mandela toolchain (v1.28).
- *
- * Up to v1.27 the first stage of `make bootstrap` ran the self-hosted
- * compiler (the src/ tree) under the Python bootstrap interpreter
- * (bootstrap/mandela.py); stage0 is that interpreter rewritten in C, so a
- * fresh checkout needs only a C compiler to produce the first native
- * mandela-bin:
- *
- *     cc -O2 -o build/stage0 bootstrap/stage0.c -lm
- *     ./build/stage0 src/main.mnd -- build src/main.mnd > build/mandela.c
- *     cc -O2 -o build/mandela-bin build/mandela.c -lm
- *
- * stage0 runs the same compiler source the Python reference interpreter
- * runs, so the emitted C is byte-identical and the stage 2 fixed-point
- * check in the Makefile still holds. Python stays in the tree as the
- * reference interpreter (tests, MANDALA_BOOTSTRAP=1); stage0 is the seed
- * that removes it from the build path.
- *
- * stage0 covers the core language and its runtime: UTF-32 strings indexed
- * by code point exactly like the reference's Python `str`, insertion-ordered
- * dicts matching Python dict iteration, i64 wrap-around arithmetic, Python
- * repr float formatting (codegen emits float literals through the str()
- * builtin, so this must be exact), closures with the same free-variable
- * capture analysis, structs/enums/match/modules. What it deliberately does
- * not carry is the concurrency and FFI layer (spawn/join, Mutex/Atomic,
- * extern) and the bytes family — those need the native toolchain or the
- * Python reference and get a clear stage0 error if reached.
- *
- * Memory is reference-counted like the reference interpreter's object
- * model (every slot owns exactly one reference); errors unwind through
- * setjmp: Panic/CompileError/Fatal go to the top-level handler, the `?`
- * operator unwinds to the nearest mandela call frame like ErrEx.
- */
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 #include <ctype.h>
 #include <dirent.h>
@@ -55,9 +55,9 @@
 #define I64_MIN ((int64_t)0x8000000000000000ULL)
 #define I64_MAX ((int64_t)0x7fffffffffffffffLL)
 
-/* ------------------------------------------------------------------ */
-/* values                                                              */
-/* ------------------------------------------------------------------ */
+
+
+
 
 enum {
     T_NIL = 0, T_INT, T_FLOAT, T_BOOL, T_STR, T_LIST, T_DICT, T_STRUCT,
@@ -97,11 +97,11 @@ static Val v_float(double f) { Val v = { T_FLOAT, { 0 } }; v.u.f = f; return v; 
 static Val v_bool(int b) { Val v = { T_BOOL, { 0 } }; v.u.b = b ? 1 : 0; return v; }
 static Val v_ptr_val(void *p, int tag) { Val v = { tag, { 0 } }; v.u.p = p; return v; }
 
-struct Str {          /* immutable code-point string */
+struct Str {          
     int64_t rc;
     int64_t len;
     uint32_t *data;
-    uint64_t hash;    /* 0 = not computed */
+    uint64_t hash;    
 };
 
 struct List {
@@ -115,13 +115,13 @@ typedef struct DEnt {
     uint64_t h;
 } DEnt;
 
-struct Dict {         /* insertion-ordered, like the reference's Python dict */
+struct Dict {         
     int64_t rc;
-    int64_t len;      /* physical entries, including tombstones (k.tag == -1) */
-    int64_t nval;     /* live entries; what len() reports */
+    int64_t len;      
+    int64_t nval;     
     int64_t cap;
-    DEnt *ents;       /* order vector; tombstones keep positions until compaction */
-    int32_t *idx;     /* open addressing -> entry index + 1; 0 = empty */
+    DEnt *ents;       
+    int32_t *idx;     
     int64_t icap;
     int dirty;
 };
@@ -133,8 +133,8 @@ struct MStruct {
     int64_t nslots;
 };
 
-typedef struct SlotArr {          /* shared ptr storage, like the reference's
-                                     MndPtr.slots list object */
+typedef struct SlotArr {          
+
     int64_t rc;
     int64_t n;
     Val *v;
@@ -144,7 +144,7 @@ struct MPtr {
     int64_t rc;
     SlotArr *slots;
     int64_t len, off;
-    Arena *owner;                 /* borrowed; arenas are immortal in stage0 */
+    Arena *owner;                 
 };
 
 struct Arena {
@@ -153,13 +153,13 @@ struct Arena {
     int64_t total;
 };
 
-struct Fn {           /* (params, body, captured env) — the def node carries both */
+struct Fn {           
     int64_t rc;
     NNode *def;
     Env *env;
 };
 
-struct EDef {         /* immortal: enum declaration */
+struct EDef {         
     const char *name;
     const char **vnames;
     int *varities;
@@ -167,7 +167,7 @@ struct EDef {         /* immortal: enum declaration */
     SDef *sd;
 };
 
-struct Module {       /* immortal: one loaded unit */
+struct Module {       
     const char *name;
     char *path;
     Env *env;
@@ -185,9 +185,9 @@ struct Bytes {
     unsigned char *data;
 };
 
-/* ------------------------------------------------------------------ */
-/* name maps (env vars, struct methods, module members)                 */
-/* ------------------------------------------------------------------ */
+
+
+
 
 typedef struct NEnt {
     const char *k;
@@ -239,13 +239,13 @@ static void nm_grow(NameMap *m) {
     m->cap = ncap;
 }
 
-/* refcount core — prototype here, body after the type-specific freeers */
+
 static void v_drop(Val v);
 static void v_keep(Val v);
 
-/* writes nv into the slot, dropping the value it replaces */
+
 static void slot_set(Val *slot, Val nv) {
-    /* transfer semantics: the caller's reference moves into the slot */
+    
     v_drop(*slot);
     *slot = nv;
 }
@@ -281,7 +281,7 @@ static int nm_next(NIter *it, const char **k, Val *v) {
     return 1;
 }
 
-/* frees the entry nodes themselves (values must already be handled) */
+
 static void nm_free_entries(NameMap *m) {
     for (int i = 0; i < m->cap; i++) {
         NEnt *e = m->tab[i];
@@ -293,15 +293,15 @@ static void nm_free_entries(NameMap *m) {
     }
 }
 
-/* ------------------------------------------------------------------ */
-/* environments                                                         */
-/* ------------------------------------------------------------------ */
+
+
+
 
 struct Env {
     NameMap vars;
     Env *parent;
-    int rc;           /* closure envs are shared and counted; frame envs are
-                         owned by the C stack and freed with env_free */
+    int rc;           
+
 };
 
 static Env *env_new(Env *parent) {
@@ -314,11 +314,11 @@ static Env *env_new(Env *parent) {
 }
 
 static void env_bind(Env *e, const char *name, Val v) {
-    nm_put(&e->vars, name, v);   /* slot_set drops the previous binding */
+    nm_put(&e->vars, name, v);   
 }
 
-/* drops an environment owned by a stack frame: frees every binding it
- * holds. Parents always outlive their children, so `parent` is untouched. */
+
+
 static void env_free(Env *e) {
     NIter it = nm_iter(&e->vars);
     const char *k;
@@ -329,9 +329,9 @@ static void env_free(Env *e) {
     free(e);
 }
 
-/* ------------------------------------------------------------------ */
-/* interned names (identifiers, keywords, operators, field names)       */
-/* ------------------------------------------------------------------ */
+
+
+
 
 static struct IEnt { const char *s; struct IEnt *next; } **g_intern;
 static int g_intern_cap;
@@ -359,9 +359,9 @@ static const char *intern_n(const char *s, size_t n) {
 
 static const char *intern(const char *s) { return intern_n(s, strlen(s)); }
 
-/* ------------------------------------------------------------------ */
-/* strings                                                              */
-/* ------------------------------------------------------------------ */
+
+
+
 
 static void *xmalloc(size_t n) {
     void *p = malloc(n ? n : 1);
@@ -436,7 +436,7 @@ static int64_t utf8_encode(uint32_t cp, char *out) {
     return 4;
 }
 
-/* encodes to freshly malloc'd NUL-terminated UTF-8; caller frees */
+
 static char *str_to_utf8(const Str *s, int64_t *out_n) {
     char *b = xmalloc((size_t)s->len * 4 + 1);
     int64_t w = 0;
@@ -474,7 +474,7 @@ static int str_eq(const Str *a, const Str *b) {
     return a->len == 0 || memcmp(a->data, b->data, (size_t)a->len * sizeof(uint32_t)) == 0;
 }
 
-/* code-point order, identical to Python str comparison */
+
 static int str_cmp(const Str *a, const Str *b) {
     int64_t n = a->len < b->len ? a->len : b->len;
     for (int64_t i = 0; i < n; i++) {
@@ -495,7 +495,7 @@ static uint64_t str_hash(Str *s) {
     return s->hash;
 }
 
-/* index of the first occurrence of `sep` at or after `from`, or -1 */
+
 static int64_t str_find_from(const Str *s, const Str *sep, int64_t from) {
     if (from < 0) from = 0;
     if (sep->len == 0) return from <= s->len ? from : -1;
@@ -507,22 +507,22 @@ static int64_t str_find_from(const Str *s, const Str *sep, int64_t from) {
     return -1;
 }
 
-/* ------------------------------------------------------------------ */
-/* errors: Panic / CompileError / Fatal unwind to the top-level handler */
-/* ------------------------------------------------------------------ */
+
+
+
 
 enum { EK_NONE = 0, EK_PANIC, EK_COMPILE, EK_FATAL, EK_BREAK, EK_CONTINUE };
 
 static struct {
     int kind;
-    int code;          /* Fatal exit code */
-    char *msg;         /* Panic / Fatal message */
-    char *cmsg;        /* CompileError message */
-    char *cfile;       /* CompileError file */
+    int code;          
+    char *msg;         
+    char *cmsg;        
+    char *cfile;       
     int64_t cline, ccol;
 } g_err;
 
-static jmp_buf g_top;  /* Panic / CompileError / Fatal land here */
+static jmp_buf g_top;  
 
 static const char *g_cur_file = "<unknown>";
 
@@ -573,23 +573,23 @@ static void compile_error_at(const char *file, int64_t line, int64_t col,
     raise_kind(EK_COMPILE, NULL);
 }
 
-/* ErrEx: the `?` operator unwinds to the nearest mandela call frame */
+
 typedef struct Frame {
     jmp_buf jb;
     struct Frame *down;
 } Frame;
 static Frame *g_frames = NULL;
-static Val g_err_val;   /* the Err payload; owns one reference while unwinding */
+static Val g_err_val;   
 
-/* ------------------------------------------------------------------ */
-/* refcount core                                                        */
-/* ------------------------------------------------------------------ */
+
+
+
 
 static void env_free(Env *e);
 static void dict_free(Dict *d);
 
 static void fn_free(Fn *fn) {
-    /* the captured env is shared: release one reference */
+    
     if (--fn->env->rc == 0) env_free(fn->env);
     free(fn);
 }
@@ -635,7 +635,7 @@ static void v_drop(Val v) {
         if (--((MPtr *)v.u.p)->rc == 0) free(v.u.p);
         break;
     case T_ARENA:
-        /* arenas are immortal: ptr owners must stay valid */
+        
         break;
     case T_FN:
         if (--((Fn *)v.u.p)->rc == 0) fn_free((Fn *)v.u.p);
@@ -647,8 +647,8 @@ static void v_drop(Val v) {
         if (--((Range *)v.u.p)->rc == 0) free(v.u.p);
         break;
     default:
-        /* T_NIL, T_INT, T_FLOAT, T_BOOL: inline values, nothing to free.
-         * T_EXTERN, T_EDEF, T_MODULE: immortal declarations. */
+
+
         break;
     }
 }
@@ -670,9 +670,9 @@ static void v_keep(Val v) {
 
 static Val v_keep_r(Val v) { v_keep(v); return v; }
 
-/* ------------------------------------------------------------------ */
-/* list / dict / container constructors                                 */
-/* ------------------------------------------------------------------ */
+
+
+
 
 static List *list_new(int64_t cap) {
     List *l = xmalloc(sizeof(List));
@@ -688,10 +688,10 @@ static void list_push(List *l, Val v) {
         l->cap = l->cap * 2;
         l->items = xrealloc(l->items, (size_t)l->cap * sizeof(Val));
     }
-    l->items[l->len++] = v;   /* takes ownership of the caller's reference */
+    l->items[l->len++] = v;   
 }
 
-/* appends a kept copy; borrows the argument */
+
 static void list_push_keep(List *l, Val v) { list_push(l, v_keep_r(v)); }
 
 static Dict *dict_new(int64_t cap) {
@@ -707,8 +707,8 @@ static Dict *dict_new(int64_t cap) {
     return d;
 }
 
-/* open addressing over entry indices; tombstoned entries (k.tag == -1)
- * keep their slot in the vector but never enter the index */
+
+
 static int64_t dict_probe(Dict *d, uint64_t h, Val *k) {
     if (!d->icap) return -1;
     int64_t mask = d->icap - 1;
@@ -761,13 +761,13 @@ static uint64_t val_hash(Val v) {
     return h ? h : 1;
 }
 
-/* looks a key up; returns entry index into ents or -1 (borrows the key) */
+
 static int64_t dict_find(Dict *d, Val k) {
     if (d->dirty || !d->icap) dict_reindex(d);
     return dict_probe(d, val_hash(k), &k);
 }
 
-/* inserts or updates; takes ownership of kref/vref (drops on replace) */
+
 static void dict_put(Dict *d, Val kref, Val vref) {
     if (d->dirty || !d->icap) dict_reindex(d);
     uint64_t h = val_hash(kref);
@@ -778,7 +778,7 @@ static void dict_put(Dict *d, Val kref, Val vref) {
         return;
     }
     if (d->len == d->cap) {
-        /* compact tombstones, then grow; live order is preserved */
+        
         int64_t w = 0;
         for (int64_t r = 0; r < d->len; r++) {
             if (d->ents[r].k.tag == -1) continue;
@@ -805,7 +805,7 @@ static void dict_put(Dict *d, Val kref, Val vref) {
     }
 }
 
-/* removes the entry; returns 1 if it existed (drops key+value) */
+
 static int dict_remove(Dict *d, Val k) {
     int64_t i = dict_find(d, k);
     if (i < 0) return 0;
@@ -814,17 +814,17 @@ static int dict_remove(Dict *d, Val k) {
     d->ents[i].k.tag = -1;
     d->nval--;
     d->dirty = 1;
-    /* tombstones stay in place until the next compaction so probe
-     * chains and insertion order of the survivors both survive */
+
+
     return 1;
 }
 
-/* iteration order = insertion order: walks the ents vector, live only */
+
 static int64_t dict_live_len(Dict *d) { return d->nval; }
 
-/* ------------------------------------------------------------------ */
-/* struct / enum definitions                                            */
-/* ------------------------------------------------------------------ */
+
+
+
 
 typedef struct SField {
     const char *name;
@@ -836,8 +836,8 @@ struct SDef {
     const char *name;
     SField *fields;
     int64_t nfields;
-    NameMap methods;        /* name -> fn value (params, body, module env) */
-    /* enums only: */
+    NameMap methods;        
+    
     const char **vnames;
     int *varities;
     int64_t nvariants;
@@ -849,9 +849,9 @@ static int64_t sdef_field_index(SDef *sd, const char *name) {
     return -1;
 }
 
-/* ------------------------------------------------------------------ */
-/* runtime helpers shared with the reference semantics                  */
-/* ------------------------------------------------------------------ */
+
+
+
 
 static int64_t wrap64(uint64_t x) {
     return (int64_t)x;
@@ -901,7 +901,7 @@ static void panic_index(int64_t n, int64_t i) {
           (long long)n, (long long)i);
 }
 
-/* deep structural equality, mirroring the reference's ml_eq */
+
 static int ml_eq(Val a, Val b);
 
 static int ml_eq(Val a, Val b) {
@@ -949,13 +949,13 @@ static int ml_eq(Val a, Val b) {
         return a.tag == T_FLOAT && b.tag == T_FLOAT && a.u.f == b.u.f;
     if (a.tag == T_INT && b.tag == T_INT) return a.u.i == b.u.i;
     if (a.tag != b.tag) return 0;
-    /* function values and modules compare by identity, like the reference */
+    
     return a.u.p == b.u.p;
 }
 
-/* ------------------------------------------------------------------ */
-/* value formatting — byte-exact with the reference (Python str/repr)   */
-/* ------------------------------------------------------------------ */
+
+
+
 
 static void fmt_into(char **buf, size_t *n, size_t *cap, const char *s, size_t sn) {
     if (*n + sn + 1 > *cap) {
@@ -967,10 +967,10 @@ static void fmt_into(char **buf, size_t *n, size_t *cap, const char *s, size_t s
     (*buf)[*n] = 0;
 }
 
-/* Formats a double exactly like Python's repr(): the shortest decimal
- * string that round-trips, fixed notation for |x| in [1e-4, 1e16),
- * scientific otherwise, always with a fraction or exponent so the value
- * reads as a float. Mirrors mnd_buf_f64 in the emitted C runtime. */
+
+
+
+
 static void repr_f64(char *out, double v) {
     if (v != v) { strcpy(out, "nan"); return; }
     if (isinf(v)) { strcpy(out, v < 0 ? "-inf" : "inf"); return; }
@@ -1175,7 +1175,7 @@ static Str *format_value(Val v, int nested) {
     return s;
 }
 
-/* strict decimal grammar: [+-]?(digits[.digits]?|.digits)([eE][+-]digits)? */
+
 static double parse_f64_str(const Str *s) {
     char *u8 = str_to_utf8(s, NULL);
     const char *p = u8;
@@ -1206,9 +1206,9 @@ static double parse_f64_str(const Str *s) {
     return r;
 }
 
-/* ------------------------------------------------------------------ */
-/* AST — the same tagged-list shapes the reference parser produces      */
-/* ------------------------------------------------------------------ */
+
+
+
 
 enum {
     NT_PROGRAM = 0, NT_DEF, NT_EXTERN, NT_STRUCT, NT_ENUM, NT_EVAR,
@@ -1222,13 +1222,13 @@ enum {
 struct NNode {
     int tag;
     int64_t line, col;
-    const char *s1, *s2, *s3;   /* interned names / operators / types */
+    const char *s1, *s2, *s3;   
     int64_t i1;
     double f1;
-    int b1;                     /* bool value / mut flag / has-alias */
+    int b1;                     
     NNode *x, *y;
     NNode **xs; int64_t nx;
-    NNode **ys; int64_t nys;    /* NT_IF: the else block */
+    NNode **ys; int64_t nys;    
     NNode **ps; int64_t nps;
     char **tps; int64_t ntps;
 };
@@ -1247,9 +1247,9 @@ static void nn_push(NNode ***arr, int64_t *n, NNode *child) {
     (*arr)[(*n)++] = child;
 }
 
-/* ------------------------------------------------------------------ */
-/* tokenizer                                                            */
-/* ------------------------------------------------------------------ */
+
+
+
 
 enum {
     TK_NL = 0, TK_INDENT, TK_DEDENT, TK_EOF, TK_INT, TK_FNUM, TK_STR,
@@ -1260,8 +1260,8 @@ typedef struct Tok {
     int kind;
     int64_t i;
     double f;
-    const char *s;   /* interned text for ID / KW / OP */
-    Str *sv;         /* owned string value for TK_STR (immortal) */
+    const char *s;   
+    Str *sv;         
     int64_t line, col;
 } Tok;
 
@@ -1299,7 +1299,7 @@ static int tok_is_op1(uint32_t c) {
     return strchr("+-*/%=<>()[],:.{}?", (char)c) != NULL;
 }
 
-/* strips leading whitespace; width counts a tab as four columns */
+
 static void strip_indent(const uint32_t *raw, int64_t n,
                          int64_t *off, int64_t *wchars, int64_t *width) {
     int64_t i = 0, w = 0, wd = 0;
@@ -1322,7 +1322,7 @@ static void toks_push(Tok **arr, int64_t *n, int64_t *cap, Tok t) {
     (*arr)[(*n)++] = t;
 }
 
-/* splits `src` into tokens with the reference's indent/comment rules */
+
 static Tok *tokenize(Str *src, const char *file, int64_t *out_n) {
     Tok *toks = NULL;
     int64_t n = 0, cap = 0;
@@ -1334,10 +1334,10 @@ static Tok *tokenize(Str *src, const char *file, int64_t *out_n) {
     for (int64_t i = 0; i <= src->len; i++)
         if (i == src->len || src->data[i] == '\n') nlines++;
 
-    int64_t li = 0;   /* code-point cursor */
+    int64_t li = 0;   
     for (int64_t idx = 0; idx < nlines; idx++) {
         int64_t ln = idx + 1;
-        /* slice the line (without its newline) */
+        
         int64_t lend = li;
         while (lend < src->len && src->data[lend] != '\n') lend++;
         const uint32_t *raw = src->data + li;
@@ -1563,9 +1563,9 @@ static const char *tok_describe(Tok *t) {
     return "?";
 }
 
-/* ------------------------------------------------------------------ */
-/* parser — direct port of the reference grammar                        */
-/* ------------------------------------------------------------------ */
+
+
+
 
 typedef struct Parser {
     Tok *toks;
@@ -1598,13 +1598,13 @@ static Tok *p_expect(Parser *p, int kind, const char *val, const char *what) {
     return NULL;
 }
 
-/* builds an owned, immutable composed string like "%s[%s]" */
+
 static const char *scompose(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
     char *m = xvfmt(fmt, ap);
     va_end(ap);
-    return m;   /* intentionally immortal */
+    return m;   
 }
 
 static char *p_parse_dotted_s(Parser *p);
@@ -1660,7 +1660,7 @@ static NNode *p_parse_def(Parser *p, int in_struct);
 static NNode *p_parse_struct(Parser *p) {
     Tok *t = p_next(p);
     Tok *name = p_expect(p, TK_ID, NULL, "struct name");
-    /* type parameters */
+    
     char **tps = NULL;
     int64_t ntps = 0;
     if (p_eat(p, TK_OP, "[")) {
@@ -1760,7 +1760,7 @@ static int p_scan_targs(Parser *p, int64_t off, const char *closer) {
 
 static const char *p_parse_type(Parser *p);
 
-/* parses a comma-separated type argument list inside [...] */
+
 static char *p_parse_targs_str(Parser *p) {
     p_expect(p, TK_OP, "[", "`[`");
     char *acc = strdup(p_parse_type(p));
@@ -1774,7 +1774,7 @@ static char *p_parse_targs_str(Parser *p) {
 }
 
 static NNode *p_parse_def(Parser *p, int in_struct) {
-    p_next(p);   /* `def` */
+    p_next(p);   
     Tok *name = p_expect(p, TK_ID, NULL, "function name");
     int64_t ntps = 0;
     char **tps = p_parse_tparams(p, &ntps);
@@ -1802,7 +1802,7 @@ static NNode *p_parse_def(Parser *p, int in_struct) {
     p_expect(p, TK_OP, ")", "`)`");
     if (p_eat(p, TK_OP, "->"))
         n->s2 = p_parse_type(p);
-    /* body */
+    
     NNode **body = NULL;
     int64_t nbody = 0;
     p_expect(p, TK_OP, ":", "`:`");
@@ -1838,7 +1838,7 @@ static int p_extern_ahead(Parser *p) {
 }
 
 static NNode *p_parse_extern(Parser *p) {
-    p_next(p);   /* `extern` */
+    p_next(p);   
     p_expect(p, TK_KW, "def", "`def`");
     Tok *name = p_expect(p, TK_ID, NULL, "function name");
     p_expect(p, TK_OP, "(", "`(`");
@@ -1960,7 +1960,7 @@ static const char *p_parse_type(Parser *p) {
     return t->s;
 }
 
-/* block: either an indented suite or a single simple statement */
+
 static NNode **p_parse_block(Parser *p, int64_t *out_n) {
     NNode **body = NULL;
     *out_n = 0;
@@ -2001,7 +2001,7 @@ static NNode *p_parse_pattern(Parser *p) {
             e->f1 = t->f;
         } else {
             e = nn_new(NT_STR, t->line, t->col);
-            e->i1 = (int64_t)(intptr_t)t->sv;   /* tokens are immortal */
+            e->i1 = (int64_t)(intptr_t)t->sv;   
         }
         NNode *pat = nn_new(NT_PAT, t->line, t->col);
         pat->s1 = intern("lit");
@@ -2540,7 +2540,7 @@ static NNode *p_parse_postfix(Parser *p) {
             p_expect(p, TK_OP, ")", "`)`");
             e = n;
         } else if (p_at(p, TK_OP, "[") && p_scan_targs(p, 0, "(")) {
-            (void)p_parse_targs_str(p);   /* type args are checker-only */
+            (void)p_parse_targs_str(p);   
             Tok *op = p_expect(p, TK_OP, "(", "`(`");
             NNode *n = nn_new(NT_CALL, op->line, op->col);
             n->x = e;
@@ -2588,7 +2588,7 @@ static NNode *p_parse_slit(Parser *p) {
         nm = scompose("%s[%s]", name->s, tas);
         free(tas);
     }
-    p_next(p);   /* `{` */
+    p_next(p);   
     NNode *n = nn_new(NT_SLIT, name->line, name->col);
     n->s1 = nm;
     if (!p_at(p, TK_OP, "}")) {
@@ -2645,7 +2645,7 @@ static NNode *p_parse_atom(Parser *p) {
     if (t->kind == TK_STR) {
         p_next(p);
         NNode *n = nn_new(NT_STR, t->line, t->col);
-        n->i1 = (int64_t)(intptr_t)t->sv;   /* tokens are immortal */
+        n->i1 = (int64_t)(intptr_t)t->sv;   
         return n;
     }
     if (t->kind == TK_ID) {
@@ -2707,8 +2707,8 @@ static NNode *p_parse_atom(Parser *p) {
 }
 
 static NNode *p_parse(Parser *p) {
-    /* one statement (the reference's parse() collects top-level items;
-     * blocks call this per statement) */
+
+
     while (p_at(p, TK_NL, NULL)) p_next(p);
     if (p_at(p, TK_EOF, NULL)) return NULL;
     if (p_at(p, TK_KW, "def")) return p_parse_def(p, 0);
@@ -2720,7 +2720,7 @@ static NNode *p_parse(Parser *p) {
     return p_parse_stmt(p);
 }
 
-/* top-level: collect every item into a program node */
+
 static NNode *p_parse_program(Parser *p) {
     NNode *prog = nn_new(NT_PROGRAM, 1, 1);
     while (1) {
@@ -2732,33 +2732,33 @@ static NNode *p_parse_program(Parser *p) {
     return prog;
 }
 
-/* ------------------------------------------------------------------ */
-/* interpreter state                                                    */
-/* ------------------------------------------------------------------ */
+
+
+
 
 enum { CTL_NONE = 0, CTL_RETURN, CTL_BREAK, CTL_CONTINUE };
 
 typedef struct Ctl {
     int kind;
-    Val val;   /* RETURN payload; owns one reference */
+    Val val;   
 } Ctl;
 
-static Env *g_genv;              /* entry module env */
-static List *g_argv;             /* args() payload */
-static char *g_entry_dir;        /* dirname of the entry file */
-static char **g_cur_dir;         /* importer-dir stack */
+static Env *g_genv;              
+static List *g_argv;             
+static char *g_entry_dir;        
+static char **g_cur_dir;         
 static int64_t g_cur_dir_n, g_cur_dir_cap;
-static char **g_loading;         /* realpath stack for circular-import checks */
+static char **g_loading;         
 static int64_t g_loading_n, g_loading_cap;
-static NameMap g_modules;        /* realpath -> Module */
-static NameMap g_structs;        /* struct name -> SDef (tag T_SDEF) */
-static NameMap g_enums;          /* enum name -> EDef (tag T_EDEF) */
+static NameMap g_modules;        
+static NameMap g_structs;        
+static NameMap g_enums;          
 static EDef *g_result_edef;
 
 static Val eval(NNode *node, Env *env);
 static Ctl exec_stmt(NNode *node, Env *env);
 
-/* internal tag for immortal declarations carried through NameMaps */
+
 enum { T_SDEF = 16 };
 
 static void dirs_push(char ***st, int64_t *n, int64_t *cap, char *s) {
@@ -2801,7 +2801,7 @@ static char *abspath_of(const char *p) {
     return out;
 }
 
-/* reads a file fully; NULL + errno on failure */
+
 static char *read_file_bytes(const char *path, int64_t *out_n) {
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
@@ -2827,9 +2827,9 @@ static int is_dir(const char *p) {
     return stat(p, &st) == 0 && S_ISDIR(st.st_mode);
 }
 
-/* ------------------------------------------------------------------ */
-/* struct/enum declarations                                             */
-/* ------------------------------------------------------------------ */
+
+
+
 
 static Val make_fn(NNode *def, Env *env) {
     Fn *fn = xmalloc(sizeof(Fn));
@@ -2911,13 +2911,13 @@ static MStruct *enum_construct(EDef *ed, int64_t tag, Val *args, int64_t nargs) 
     st->slots = xmalloc((size_t)st->nslots * sizeof(Val));
     st->slots[0] = v_int(tag);
     for (int64_t i = 0; i < nargs; i++)
-        st->slots[1 + i] = v_keep_r(args[i]);   /* args stay owned by caller */
+        st->slots[1 + i] = v_keep_r(args[i]);   
     return st;
 }
 
-/* ------------------------------------------------------------------ */
-/* module loading                                                       */
-/* ------------------------------------------------------------------ */
+
+
+
 
 static Module *load_unit(const char *dotted, const char *path,
                          int64_t line, int64_t col, Env *menv);
@@ -2948,7 +2948,7 @@ static Module *load_path(const char *dotted, const char *importer_dir,
     char *rel = strdup(dotted);
     for (char *c = rel; *c; c++)
         if (*c == '.') *c = '/';
-    /* split parts */
+    
     const char *parts[64];
     int64_t nparts = 0;
     char *ctx = strdup(dotted);
@@ -2982,7 +2982,7 @@ static Module *load_path(const char *dotted, const char *importer_dir,
         int64_t nchain = 0;
         chain[nchain++] = leaf;
         for (int64_t i = nparts - 1; i >= 1; i--) {
-            /* prefix = parts[:i] joined with "." */
+            
             size_t plen = 0;
             for (int64_t q = 0; q < i; q++) plen += strlen(parts[q]) + 1;
             char *prefix = xmalloc(plen + 1);
@@ -2991,7 +2991,7 @@ static Module *load_path(const char *dotted, const char *importer_dir,
                 if (q) strcat(prefix, ".");
                 strcat(prefix, parts[q]);
             }
-            /* pdir = base/parts[:i] */
+            
             size_t dlen = strlen(bases[bi]);
             for (int64_t q = 0; q < i; q++) dlen += strlen(parts[q]) + 1;
             char *pdir = xmalloc(dlen + 2);
@@ -3035,7 +3035,7 @@ static Module *load_path(const char *dotted, const char *importer_dir,
             chain[nchain++] = pkg;
         }
         for (int64_t k = 0; k + 1 < nchain; k++) {
-            /* chain[k+1].members[parts[len-1-k]] = chain[k] */
+            
             nm_put(chain[k + 1]->members,
                    intern(parts[nparts - 1 - k]),
                    v_ptr_val(chain[k], T_MODULE));
@@ -3043,7 +3043,7 @@ static Module *load_path(const char *dotted, const char *importer_dir,
         *out_leaf = leaf;
         return chain[nchain - 1];
     }
-    /* nothing found: build the "tried" list */
+    
     char *tried = strdup("");
     for (int64_t bi = 0; bi < nb; bi++) {
         char *cand = path_join(bases[bi], rel);
@@ -3071,7 +3071,7 @@ static Module *load_unit(const char *dotted, const char *path,
         snprintf(rkey, sizeof(rkey), "%s", path);
     for (int64_t i = 0; i < g_loading_n; i++) {
         if (strcmp(g_loading[i], rkey) == 0) {
-            /* circular import: names from the cycle start */
+            
             char *names = strdup("");
             for (int64_t q = i; q < g_loading_n; q++) {
                 const char *b = strrchr(g_loading[q], '/');
@@ -3125,8 +3125,8 @@ static Module *load_unit(const char *dotted, const char *path,
             nm_put(mod->members, item->s1, v_keep_r(*nm_get(&menv->vars, item->s1)));
         }
         if (item->tag == NT_EXTERN) {
-            /* stage0 does not carry the FFI layer; the binding exists so
-             * module loading and member access work, calls raise */
+
+
             env_bind(menv, item->s1, v_ptr_val(item, T_EXTERN));
             nm_put(mod->members, item->s1, v_keep_r(*nm_get(&menv->vars, item->s1)));
         }
@@ -3143,7 +3143,7 @@ static Module *load_unit(const char *dotted, const char *path,
             item->tag != NT_IMPORT && item->tag != NT_FROM)
             exec_stmt(item, menv);
     }
-    /* mirror the reference: remaining env bindings become module members */
+    
     NIter it = nm_iter(&menv->vars);
     const char *k;
     Val v;
@@ -3157,9 +3157,9 @@ static Module *load_unit(const char *dotted, const char *path,
     return mod;
 }
 
-/* ------------------------------------------------------------------ */
-/* evaluator                                                            */
-/* ------------------------------------------------------------------ */
+
+
+
 
 static Val eval(NNode *node, Env *env);
 static Ctl exec_stmt(NNode *node, Env *env);
@@ -3180,12 +3180,12 @@ static Val *eval_args(NNode *call, Env *env, int64_t *out_n) {
     int64_t n = call->nx;
     Val *args = n ? xmalloc((size_t)n * sizeof(Val)) : NULL;
     for (int64_t i = 0; i < n; i++)
-        args[i] = eval(call->xs[i], env);   /* each +1, freed by free_args */
+        args[i] = eval(call->xs[i], env);   
     *out_n = n;
     return args;
 }
 
-/* ---- free-variable analysis for closures (port of _need_*) ---- */
+
 
 static void need_expr(NNode *e, NameMap *bound, NameMap *out);
 
@@ -3318,7 +3318,7 @@ static void need_expr(NNode *e, NameMap *bound, NameMap *out) {
     }
 }
 
-/* ---- ptr helpers ---- */
+
 
 static SlotArr *slotarr_new(int64_t n, Val fill) {
     SlotArr *sa = xmalloc(sizeof(SlotArr));
@@ -3354,7 +3354,7 @@ static MPtr *ptr_make(SlotArr *sa, int64_t len, int64_t off, Arena *owner) {
     return p;
 }
 
-/* ---- struct construction ---- */
+
 
 static MStruct *struct_new(SDef *sd, int64_t nslots) {
     MStruct *st = xmalloc(sizeof(MStruct));
@@ -3398,13 +3398,13 @@ static Val eval_slit(NNode *node, Env *env) {
     }
     if (!sd)
         panic("undefined struct '%s'", name);
-    /* evaluate the literal's pairs; duplicates panic immediately */
+    
     NameMap vals;
     nm_init(&vals);
     for (int64_t i = 0; i < node->nps; i++) {
         NNode *f = node->ps[i];
         if (nm_get(&vals, f->s1)) {
-            /* free partial state before panicking */
+            
             NIter it = nm_iter(&vals);
             const char *k;
             Val v;
@@ -3431,7 +3431,7 @@ static Val eval_slit(NNode *node, Env *env) {
         }
         st->slots[i] = v_keep_r(*vv);
     }
-    /* unknown fields, in the literal's own order */
+    
     NIter it = nm_iter(&vals);
     const char *k;
     Val v;
@@ -3690,7 +3690,7 @@ static Val eval_bin(NNode *node, Env *env) {
     return VNIL;
 }
 
-/* ---- function invocation ---- */
+
 
 static Val call_fn(Val fval, Val base, Val *args, int64_t nargs, const char *what) {
     if (fval.tag == T_EXTERN) {
@@ -3712,7 +3712,7 @@ static Val call_fn(Val fval, Val base, Val *args, int64_t nargs, const char *wha
     }
     Env *fenv = env_new(fn->env);
     if (base.tag != T_NIL)
-        env_bind(fenv, def->ps[0]->s1, v_keep_r(base));   /* base borrowed */
+        env_bind(fenv, def->ps[0]->s1, v_keep_r(base));   
     for (int64_t i = 0; i < nrest; i++)
         env_bind(fenv, def->ps[poff + i]->s1, v_keep_r(args[i]));
     Frame fr;
@@ -3882,7 +3882,7 @@ static Val eval_method(NNode *node, Env *env) {
     return r;
 }
 
-/* ---- statements ---- */
+
 
 static void exec_assign(NNode *node, Env *env) {
     NNode *target = node->x;
@@ -3892,7 +3892,7 @@ static void exec_assign(NNode *node, Env *env) {
             Val *slot = nm_get(&scope->vars, name);
             if (slot) {
                 Val nv = eval(node->y, env);
-                slot_set(slot, nv);   /* takes ownership of nv */
+                slot_set(slot, nv);   
                 return;
             }
         }
@@ -3915,7 +3915,7 @@ static void exec_assign(NNode *node, Env *env) {
         v_drop(base);
         return;
     }
-    /* index assignment */
+    
     Val base = eval(target->x, env);
     Val raw = eval(target->y, env);
     Val val = eval(node->y, env);
@@ -3925,7 +3925,7 @@ static void exec_assign(NNode *node, Env *env) {
             v_drop(base); v_drop(raw); v_drop(val);
             panic("dict key must be `str` or `int`, found `%s`", type_name(raw));
         }
-        dict_put(d, raw, val);   /* takes ownership of both */
+        dict_put(d, raw, val);   
         v_drop(base);
         return;
     }
@@ -3987,7 +3987,7 @@ static int try_match(NNode *pat, Val value, NameMap *binds, Env *env) {
         v_drop(lit);
         return eq;
     }
-    /* variant */
+    
     const char *ename = pat->s2;
     const char *vname = pat->s3;
     if (value.tag != T_STRUCT || !((MStruct *)value.u.p)->sd->is_enum)
@@ -4003,7 +4003,7 @@ static int try_match(NNode *pat, Val value, NameMap *binds, Env *env) {
     return 1;
 }
 
-/* moves all bindings from src into dst (ownership transfers) */
+
 static void nm_take_all(NameMap *src, Env *dst) {
     NIter it = nm_iter(src);
     const char *k;
@@ -4075,16 +4075,16 @@ static void exec_for(NNode *node, Env *env, Ctl *out) {
         return;
     }
     if (mode == ITER_DICT) {
-        /* snapshot of the live keys, in insertion order */
+        
         int64_t nk = 0;
         Val *keys = xmalloc((size_t)(dd->len ? dd->len : 1) * sizeof(Val));
         for (int64_t i = 0; i < dd->len; i++)
             if (dd->ents[i].k.tag != -1)
                 keys[nk++] = v_keep_r(dd->ents[i].k);
-        int64_t consumed = 0;   /* keys moved into per-iteration envs */
+        int64_t consumed = 0;   
         for (int64_t i = 0; i < nk; i++) {
             Env *benv = env_new(env);
-            env_bind(benv, node->s1, keys[i]);   /* moves the kept key */
+            env_bind(benv, node->s1, keys[i]);   
             consumed = i + 1;
             Ctl c = exec_block(node->xs, node->nx, benv);
             env_free(benv);
@@ -4096,7 +4096,7 @@ static void exec_for(NNode *node, Env *env, Ctl *out) {
         *out = none;
         return;
     }
-    /* list iteration: live, like the reference */
+    
     int64_t i = 0;
     while (i < ll->len) {
         Env *benv = env_new(env);
@@ -4120,7 +4120,7 @@ static Ctl exec_stmt(NNode *node, Env *env) {
     }
     case NT_LET: {
         Val v = eval(node->x, env);
-        env_bind(env, node->s1, v);   /* takes ownership */
+        env_bind(env, node->s1, v);   
         return none;
     }
     case NT_ASSIGN:
@@ -4274,7 +4274,7 @@ static Ctl exec_stmt(NNode *node, Env *env) {
     return none;
 }
 
-/* ---- expression dispatch ---- */
+
 
 static Val eval(NNode *node, Env *env) {
     switch (node->tag) {
@@ -4284,7 +4284,7 @@ static Val eval(NNode *node, Env *env) {
             MStruct *st = (MStruct *)v.u.p;
             if (st->sd->is_enum && strcmp(st->sd->name, "Result") == 0) {
                 if (st->slots[0].u.i == 1) {
-                    g_err_val = v;   /* owns the Err payload now */
+                    g_err_val = v;   
                     if (!g_frames)
                         fatal_code(1, "error: `?` used outside of a function call");
                     longjmp(g_frames->jb, 1);
@@ -4352,7 +4352,7 @@ static Val eval(NNode *node, Env *env) {
     case NT_LIST: {
         List *l = list_new(node->nx);
         for (int64_t i = 0; i < node->nx; i++)
-            list_push(l, eval(node->xs[i], env));   /* moves each +1 */
+            list_push(l, eval(node->xs[i], env));   
         return v_ptr_val(l, T_LIST);
     }
     case NT_DICT: {
@@ -4360,7 +4360,7 @@ static Val eval(NNode *node, Env *env) {
         for (int64_t i = 0; i < node->nps; i++) {
             Val k = eval(node->ps[i]->x, env);
             Val v = eval(node->ps[i]->y, env);
-            dict_put(d, k, v);   /* takes ownership of both */
+            dict_put(d, k, v);   
         }
         return v_ptr_val(d, T_DICT);
     }
@@ -4399,9 +4399,9 @@ static Val eval(NNode *node, Env *env) {
     return VNIL;
 }
 
-/* ------------------------------------------------------------------ */
-/* builtins                                                             */
-/* ------------------------------------------------------------------ */
+
+
+
 
 static void m_arity(Val *args, int64_t n, int64_t want, const char *name) {
     if (n != want)
@@ -4461,7 +4461,7 @@ static Val bi_int(Val *args, int64_t n) {
             panic("cannot convert `nan` to `int`");
         if (f >= 9223372036854775808.0 || f < -9223372036854775808.0)
             panic("number too large to fit in target type");
-        return v_int((int64_t)f);   /* trunc toward zero */
+        return v_int((int64_t)f);   
     }
     if (v.tag == T_STR) {
         Str *s = (Str *)v.u.p;
@@ -4576,7 +4576,7 @@ static Val bi_round(Val *args, int64_t n) {
         panic("round() takes exactly 1 argument but %d were given", (int)n);
     if (args[0].tag != T_FLOAT)
         panic("expected `f64` in round(), found `%s`", type_name(args[0]));
-    return v_float(round(args[0].u.f));   /* C round(): half away from zero */
+    return v_float(round(args[0].u.f));   
 }
 
 static Val bi_pow(Val *args, int64_t n) {
@@ -4603,7 +4603,7 @@ static Val bi_pop(Val *args, int64_t n) {
     List *l = (List *)args[0].u.p;
     if (l->len == 0)
         panic("pop from an empty list");
-    return l->items[--l->len];   /* ownership moves to the caller */
+    return l->items[--l->len];   
 }
 
 static Val bi_split(Val *args, int64_t n) {
@@ -4790,7 +4790,7 @@ static Val bi_filter(Val *args, int64_t n) {
     return v_ptr_val(out, T_LIST);
 }
 
-/* stable merge sort with the reference's key order */
+
 static int sort_cmp(Val a, Val b) {
     int af = a.tag == T_BOOL && !a.u.b;
     int at = a.tag == T_BOOL && a.u.b;
@@ -4824,7 +4824,7 @@ static void sort_rec(Val *a, Val *tmp, int64_t lo, int64_t hi) {
     sort_rec(a, tmp, mid, hi);
     int64_t i = lo, j = mid, k = lo;
     while (i < mid && j < hi) {
-        if (sort_cmp(a[j], a[i]) < 0) tmp[k++] = a[j++];   /* right smaller -> take right first (stability) */
+        if (sort_cmp(a[j], a[i]) < 0) tmp[k++] = a[j++];   
         else tmp[k++] = a[i++];
     }
     while (i < mid) tmp[k++] = a[i++];
@@ -4953,7 +4953,7 @@ static Val bi_remove_file(Val *args, int64_t n) {
     if (args[0].tag != T_STR)
         panic("remove_file expects a str path");
     char *p = str_to_utf8((Str *)args[0].u.p, NULL);
-    int r = remove(p) == 0;   /* drops files and empty directories alike */
+    int r = remove(p) == 0;   
     free(p);
     return v_bool(r);
 }
@@ -5051,8 +5051,8 @@ static Val bi_exec_capture(Val *args, int64_t n) {
     waitpid(pid, &status, 0);
     for (int64_t i = 0; i < l->len; i++) free(argv[i]);
     free(argv);
-    /* turn the captured bytes into a str up to the first NUL; invalid
-     * UTF-8 decodes with U+FFFD like the reference */
+
+
     char *nul = memchr(buf, 0, len);
     size_t use = nul ? (size_t)(nul - buf) : len;
     Str *s = str_from_utf8(buf, (int64_t)use);
@@ -5151,7 +5151,7 @@ static Val bi_bytes_to_str(Val *args, int64_t n) {
     return v_ptr_val(s, T_STR);
 }
 
-/* the concurrency and FFI layer lives in the native toolchain */
+
 static Val bi_no_threads(Val *args, int64_t n) {
     (void)args; (void)n;
     fatal_code(1, "error: threads are not available in the stage0 bootstrap "
@@ -5160,7 +5160,7 @@ static Val bi_no_threads(Val *args, int64_t n) {
     return VNIL;
 }
 
-/* ---- string / dict methods ---- */
+
 
 static Val bi_alloc(Val *args, int64_t n) {
     if (n != 2)
@@ -5409,7 +5409,7 @@ static Val dict_method_val(Dict *d, const char *name, Val *args, int64_t n) {
     return VNIL;
 }
 
-/* ---- builtin registry ---- */
+
 
 static struct { const char *name; BiFn fn; } BUILTINS[] = {
     { "print", bi_print }, { "eprint", bi_eprint }, { "len", bi_len },
@@ -5449,9 +5449,9 @@ static BiFn builtin_lookup(const char *name) {
     return NULL;
 }
 
-/* ------------------------------------------------------------------ */
-/* entry                                                                */
-/* ------------------------------------------------------------------ */
+
+
+
 
 static void init_state(void) {
     nm_init(&g_modules);
@@ -5459,7 +5459,7 @@ static void init_state(void) {
     nm_init(&g_enums);
     g_genv = env_new(NULL);
     g_argv = list_new(8);
-    /* the built-in Result enum: Ok/Err with one payload each */
+    
     SDef *rsd = xmalloc(sizeof(SDef));
     memset(rsd, 0, sizeof(SDef));
     rsd->is_enum = 1;
@@ -5564,7 +5564,7 @@ int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOFBF, 1 << 20);
     signal(SIGPIPE, SIG_IGN);
     init_state();
-    /* deep interpreter recursion mirrors the reference's 512 MB stack */
+    
     pthread_attr_t attr;
     pthread_attr_init(&attr);
     size_t stack = 256UL * 1024 * 1024;
@@ -5578,8 +5578,8 @@ int main(int argc, char **argv) {
     }
     int rc = wa.code;
     fflush(stdout);
-    if (ferror(stdout)) rc = 0;   /* a closed pipe ends quietly, like the reference */
+    if (ferror(stdout)) rc = 0;   
     return rc;
 }
 
-/* [END] */
+

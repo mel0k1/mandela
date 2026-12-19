@@ -1,0 +1,4 @@
+def f[N: int](x: int) -> int:
+    return x + N
+const K = 3
+print(f[K](1))

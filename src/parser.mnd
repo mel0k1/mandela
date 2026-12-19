@@ -1,10 +1,6 @@
 from ast import Token, Node, Pair, mk_program, mk_import, mk_from, mk_struct, mk_union, mk_def, mk_unsafe, mk_break, mk_continue, mk_let, mk_return, mk_assign, mk_expr, mk_branch, mk_block, mk_if, mk_while, mk_for, mk_num, mk_fnum, mk_strn, mk_bool, mk_nilnode, mk_var, mk_list, mk_dict, mk_slit, mk_call, mk_index, mk_field, mk_bin, mk_un, mk_pair, mk_kv, mk_pairv, mk_fnexpr, mk_enum, mk_evar_node, mk_match, mk_case, mk_pat_lit, mk_pat_variant, mk_pat_bind, mk_pat_wild, mk_node, mk_extern
 import lexer
 
-# the checker and the code generator parse the same files within one
-# compiler run; keying the parse by source text gives both subsystems the
-# very same AST objects, so the types the checker writes onto the nodes
-# are the ones the generator reads back
 let P_CACHE: dict[str, Node] = {}
 
 def parse_cached(text: str) -> Node:
@@ -79,6 +75,8 @@ def parse(toks: list[Token]) -> Node:
             break
         if p_at("kw", "def"):
             push(items, p_def())
+        elif p_at("kw", "const"):
+            push(items, p_constdef(false))
         elif p_at("kw", "struct"):
             push(items, p_struct())
         elif p_at("kw", "union"):
@@ -157,8 +155,8 @@ def p_from() -> Node:
     return mk_from(path, names, t.line, t.col)
 
 def p_attrs() -> bool:
-    # layout attributes (v1.34): `@packed` and `@align(N)` before a struct
-    # header; N is a power of two, validated by the checker
+    
+    
     p_packed = false
     p_align = 0
     while p_at("op", "@"):
@@ -253,13 +251,19 @@ def p_union() -> Node:
 def p_tparams() -> list[str]:
     let mut tps: list[str] = []
     if p_eat("op", "[") != nil:
-        let t0 = p_expect("id", "", "a type parameter name")
-        push(tps, t0.val)
+        push(tps, p_tp_entry())
         while p_eat("op", ",") != nil:
-            let tn = p_expect("id", "", "a type parameter name")
-            push(tps, tn.val)
+            push(tps, p_tp_entry())
         p_expect("op", "]", "`]`")
     return tps
+
+def p_tp_entry() -> str:
+    let t = p_expect("id", "", "a type parameter name")
+    let mut name = t.val
+    if p_eat("op", ":") != nil:
+        let ann = p_expect("id", "", "a type annotation")
+        name = name + ":" + ann.val
+    return name
 
 def p_def() -> Node:
     p_next()
@@ -298,14 +302,26 @@ def p_type() -> str:
         p_next()
         let inner = p_type()
         if p_eat("op", ";") != nil:
-            let ntok = p_expect("int", "", "an array length")
+            let ntok = p_peek()
+            let mut nval = ""
+            if ntok.kind == "int":
+                p_next()
+                nval = p_num_parts(ntok.val).a
+            elif ntok.kind == "id":
+                p_next()
+                nval = ntok.val
+            else:
+                die_parse("expected an array length, found " + p_desc(ntok), ntok.line, ntok.col)
             p_expect("op", "]", "`]`")
-            return "[" + inner + ";" + ntok.val + "]"
+            return "[" + inner + ";" + nval + "]"
         p_expect("op", "]", "`]`")
         return "[" + inner + "]"
     if p_at("kw", "nil"):
         p_next()
         return "nil"
+    if p_at("int", ""):
+        let it = p_next()
+        return p_num_parts(it.val).a
     let t = p_expect("id", "", "a type name")
     if t.val == "list":
         p_expect("op", "[", "`[` after `list`")
@@ -533,6 +549,8 @@ def p_simple() -> Node:
     let mut node = mk_nilnode(p_peek().line, p_peek().col)
     if p_at("kw", "let"):
         node = p_let()
+    elif p_at("kw", "const"):
+        node = p_constdef(true)
     elif p_at("kw", "return"):
         node = p_return()
     elif p_at("kw", "break"):
@@ -573,6 +591,26 @@ def p_let() -> Node:
     p_expect("op", "=", "`=`")
     let val = p_expr()
     return mk_let(name.val, ty, val, m, name.line, name.col)
+
+def p_constdef(in_body: bool) -> Node:
+    let t = p_next()
+    if p_at("kw", "def"):
+        if in_body:
+            die_parse("functions can only be declared at the top level of a module", t.line, t.col)
+        let mut d = p_def()
+        d.b1 = true
+        return d
+    let name = p_expect("id", "", "a constant name")
+    let mut ty = ""
+    if p_eat("op", ":") != nil:
+        ty = p_type()
+    p_expect("op", "=", "`=`")
+    let val = p_expr()
+    let mut n = mk_node("const", t.line, t.col)
+    n.s1 = name.val
+    n.s2 = ty
+    n.x = val
+    return n
 
 def p_return() -> Node:
     let t = p_next()
@@ -701,6 +739,8 @@ def p_scan_targs(off: int, closer: str) -> bool:
         return false
     let mut depth = 0
     let mut any = false
+    let mut anyid = false
+    let mut commas = 0
     let mut i = p_i + off + 1
     while i < len(p_toks):
         let t = p_toks[i]
@@ -708,11 +748,28 @@ def p_scan_targs(off: int, closer: str) -> bool:
             depth = depth + 1
         elif t.kind == "op" and t.val == "]":
             if depth == 0:
+                if not any:
+                    return false
                 let nt = p_toks[i + 1]
-                return any and nt.kind == "op" and nt.val == closer
+                if nt.kind != "op" or nt.val != closer:
+                    return false
+                if closer == "{":
+                    return true
+                
+                
+                
+                if anyid or commas > 0:
+                    return true
+                return false
             depth = depth - 1
         elif t.kind == "id":
             any = true
+            anyid = true
+        elif t.kind == "int":
+            any = true
+        elif t.kind == "op" and t.val == ",":
+            if depth == 0:
+                commas = commas + 1
         elif t.kind != "op" or t.val != ",":
             return false
         i = i + 1
@@ -831,9 +888,6 @@ def p_intval(s: str) -> int:
         i = i + 1
     return v
 
-# split an int token into its digit run and its width suffix; the digits
-# ride along on the node so the checker can range-check the literal by
-# string length even where the parsed value wrapped at the 64-bit boundary
 def p_num_parts(s: str) -> Pair:
     let n = len(s)
     let mut i = 0
@@ -849,8 +903,8 @@ def p_num_node(t: Token) -> Node:
     return e
 
 def p_fnum_parts(s: str) -> Pair:
-    # split a float literal into its numeric text and width suffix:
-    # `2.5f32` -> ("2.5", "f32"), `1.5e-10f32` -> ("1.5e-10", "f32")
+    
+    
     let n = len(s)
     let mut i = 0
     while i < n:

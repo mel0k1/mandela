@@ -132,6 +132,14 @@ class WL(list):
         self.w = None
 
 
+def _digits_of(v):
+    s = str(v)
+    i = 0
+    while i < len(s) and s[i].isdigit():
+        i += 1
+    return s[:i] if i else s
+
+
 def wl(items, w=None):
     out = WL(items)
     out.w = w
@@ -312,7 +320,6 @@ def bi_exec_capture(args, ip):
                       "exec_capture expects a non-empty list of strings")
     raw = subprocess.run(argv, check=False,
                          stdout=subprocess.PIPE).stdout
-    # the C runtime turns the captured bytes into a str up to the first NUL
     return raw.split(b"\x00")[0].decode("utf-8", "replace")
 
 
@@ -352,7 +359,6 @@ def bi_remove_file(args, ip):
     v = one_arg(args, "remove_file()")
     if not isinstance(v, str):
         raise Panic("remove_file expects a str path")
-    # remove() on the C side drops files and empty directories alike
     try:
         os.remove(v)
         return True
@@ -445,9 +451,6 @@ def bi_write_stdout(args, ip):
 
 
 def _spawn_share_check(v, _depth=0):
-    # values cross a spawn boundary by reference (v1.29): strings are
-    # immutable, lists/dicts/structs are shared, so both threads see the
-    # same objects; arenas and thread handles can never be shared
     if _depth > 100000:
         raise Panic("spawn argument nesting is too deep")
     if isinstance(v, MndArena):
@@ -491,8 +494,6 @@ def bi_spawn(args, ip):
                     "were given" % (nparams, len(args) - 1))
     for a in args[1:]:
         _spawn_share_check(a)
-    # ptr views still copy their slots, mirroring the C runtime; every
-    # other value crosses by reference
     cargs = [copy.deepcopy(a) if isinstance(a, MndPtr) else a
              for a in args[1:]]
     box = {}
@@ -525,7 +526,6 @@ def bi_join(args, ip):
         raise Panic("the thread has already been joined")
     h.t.join()
     h.joined = True
-    # the result crosses by reference (v1.29)
     return h.box.get("r")
 
 
@@ -589,7 +589,7 @@ class MModule:
 KEYWORDS = {
     "def", "return", "if", "elif", "else", "while", "for", "in", "let",
     "mut", "true", "false", "nil", "and", "or", "not", "break", "continue",
-    "struct", "unsafe", "import", "from", "as", "union",
+    "struct", "unsafe", "import", "from", "as", "union", "const",
     "match", "case", "enum", "defer",
 }
 
@@ -670,9 +670,6 @@ def tokenize(src):
                     if content[k:k + 3] == "f32" and (
                             k + 3 >= n or not (content[k + 3].isalnum()
                                                or content[k + 3] == "_")):
-                        # the digits round to f32 once, straight from the
-                        # decimal text, exactly like C strtof on the other
-                        # side
                         toks.append(("fnum", f32_from_str(content[j:k]),
                                      ln, col, "f32"))
                         j = k + 3
@@ -822,6 +819,8 @@ class Parser:
                 break
             if self.at("kw", "def"):
                 items.append(self.parse_def())
+            elif self.at("kw", "const"):
+                items.append(self.parse_constdef(False))
             elif self.at("kw", "struct"):
                 items.append(self.parse_struct())
             elif self.at("kw", "union"):
@@ -969,11 +968,19 @@ class Parser:
     def parse_tparams(self):
         tps = []
         if self.eat("op", "["):
-            tps.append(self.expect("id", None, "a type parameter name")[1])
+            tps.append(self.parse_tp_entry())
             while self.eat("op", ","):
-                tps.append(self.expect("id", None, "a type parameter name")[1])
+                tps.append(self.parse_tp_entry())
             self.expect("op", "]", "`]`")
         return tps
+
+    def parse_tp_entry(self):
+        t = self.expect("id", None, "a type parameter name")
+        name = t[1]
+        if self.eat("op", ":"):
+            ann = self.expect("id", None, "a type annotation")
+            name = "%s:%s" % (name, ann[1])
+        return name
 
     def scan_targs(self, off, closer):
         t0 = self.toks[self.i + off]
@@ -981,6 +988,8 @@ class Parser:
             return False
         depth = 0
         any = False
+        anyid = False
+        commas = 0
         i = self.i + off + 1
         while i < len(self.toks):
             t = self.toks[i]
@@ -988,12 +997,24 @@ class Parser:
                 depth = depth + 1
             elif t[0] == "op" and t[1] == "]":
                 if depth == 0:
+                    if not any:
+                        return False
                     nt = self.toks[i + 1]
-                    return any and nt[0] == "op" and nt[1] == closer
+                    if not (nt[0] == "op" and nt[1] == closer):
+                        return False
+                    if closer == "{":
+                        return True
+                    return anyid or commas > 0
                 depth = depth - 1
             elif t[0] == "id":
                 any = True
-            elif t[0] == "op" and t[1] in (",", "[", "]"):
+                anyid = True
+            elif t[0] == "int":
+                any = True
+            elif t[0] == "op" and t[1] == ",":
+                if depth == 0:
+                    commas += 1
+            elif t[0] == "op" and t[1] in ("[", "]"):
                 pass
             else:
                 return False
@@ -1071,14 +1092,26 @@ class Parser:
             self.next()
             inner = self.parse_type()
             if self.eat("op", ";"):
-                ntok = self.expect("int", None, "an array length")
+                ntok = self.peek()
+                if ntok[0] == "int":
+                    self.next()
+                    nval = _digits_of(ntok[1])
+                elif ntok[0] == "id":
+                    self.next()
+                    nval = ntok[1]
+                else:
+                    raise CompileError("expected an array length, found %s"
+                                       % describe(ntok), ntok[2], ntok[3])
                 self.expect("op", "]", "`]`")
-                return "[%s;%s]" % (inner, ntok[1])
+                return "[%s;%s]" % (inner, nval)
             self.expect("op", "]", "`]`")
             return "[%s]" % inner
         if self.at("kw", "nil"):
             self.next()
             return "nil"
+        if self.at("int", None):
+            it = self.next()
+            return _digits_of(it[1])
         t = self.expect("id", None, "a type name")
         if t[1] == "list":
             self.expect("op", "[", "`[` after `list`")
@@ -1315,6 +1348,8 @@ class Parser:
     def parse_simple(self):
         if self.at("kw", "let"):
             node = self.parse_let()
+        elif self.at("kw", "const"):
+            node = self.parse_constdef(True)
         elif self.at("kw", "return"):
             node = self.parse_return()
         elif self.at("kw", "break"):
@@ -1353,6 +1388,21 @@ class Parser:
         self.expect("op", "=", "`=`")
         val = self.parse_expr()
         return ["let", name[1], ty, val, mut, name[2], name[3]]
+
+    def parse_constdef(self, in_body):
+        t = self.next()
+        if self.at("kw", "def"):
+            if in_body:
+                raise CompileError("functions can only be declared at the top "
+                                   "level of a module", t[2], t[3])
+            return self.parse_def()
+        name = self.expect("id", None, "a constant name")
+        ty = ""
+        if self.eat("op", ":"):
+            ty = self.parse_type()
+        self.expect("op", "=", "`=`")
+        val = self.parse_expr()
+        return ["const", name[1], ty, val, False, name[2], name[3]]
 
     def parse_return(self):
         t = self.next()
@@ -1672,7 +1722,7 @@ class Env:
         self.vars = {}
         self.wmap = {}
         self.parent = parent
-        self.defers = None  # only a function frame records defers
+        self.defers = None
 
 
 def type_name(v):
@@ -1970,6 +2020,14 @@ def _arr_split(ty):
     return ty[1:semi], ty[semi + 1:-1]
 
 
+def _decl_len(s, fallback):
+    s = s.strip()
+    try:
+        return int(s)
+    except ValueError:
+        return fallback
+
+
 def sd_field_ty(sd, name):
     for f in sd.fields:
         if f[0] == name:
@@ -1999,19 +2057,15 @@ def coerce(ty, v):
     parts = _arr_split(ty)
     if parts is not None:
         if isinstance(v, WA):
-            v.n = int(parts[1])
+            v.n = _decl_len(parts[1], len(v))
             v.w = parts[0]
         elif isinstance(v, WL):
-            # a list literal filling an array slot: flip the class on the
-            # same object so every alias sees the array
             v.__class__ = WA
-            v.n = int(parts[1])
+            v.n = _decl_len(parts[1], len(v))
             v.w = parts[0]
         elif isinstance(v, list):
-            # a fresh plain list (split results and friends): wrap it;
-            # nothing else aliases a fresh list
             nv = WA(v)
-            nv.n = int(parts[1])
+            nv.n = _decl_len(parts[1], len(v))
             nv.w = parts[0]
             return nv
         if isinstance(v, WA):
@@ -2894,7 +2948,7 @@ def _need_stmts(stmts, bound, out):
 
 def _need_stmt(s, bound, out):
     t = s[0]
-    if t == "let":
+    if t == "let" or t == "const":
         _need_expr(s[3], bound, out)
         bound.add(s[1])
     elif t == "assign":
@@ -3156,7 +3210,7 @@ class Interp:
         tag = node[0]
         if tag == "expr":
             self.eval(node[1], env)
-        elif tag == "let":
+        elif tag == "let" or tag == "const":
             env.vars[node[1]] = coerce(node[2], self.eval(node[3], env))
             env.wmap[node[1]] = node[2]
         elif tag == "assign":
@@ -3343,7 +3397,6 @@ class Interp:
         idx = require_index(raw)
         if isinstance(base, MndPtr):
             if self.unsafe_depth > 0:
-                # unchecked (v1.33): see the read path
                 ptr_alive(base)
                 base.slots[base.off + idx] = val
                 return
@@ -3467,9 +3520,6 @@ class Interp:
             idx = require_index(raw)
             if isinstance(base, MndPtr):
                 if self.unsafe_depth > 0:
-                    # unchecked (v1.33): the bounds branch is gone; the null
-                    # and freed-arena traps stay, out-of-bounds is undefined
-                    # behaviour on native builds
                     ptr_alive(base)
                     return base.slots[base.off + idx]
                 ptr_alive(base)
@@ -3525,14 +3575,12 @@ class Interp:
                 return True
         if t.startswith("[") and t.endswith("]"):
             if self._lay_semi(t) < 0:
-                return True  # a slice is a fat pointer
+                return True
         if t.startswith("fn("):
             return True
         return False
 
     def _lay_semi(self, s):
-        # a full `[T;N]` type: the top-level `;` sits at depth 1 inside the
-        # outermost bracket, the same walk the checker uses
         depth = 0
         semi = -1
         for i, c in enumerate(s):
@@ -3830,8 +3878,6 @@ class Interp:
         return None
 
     def run_defers(self, fenv):
-        # deferred expressions evaluate at exit: late binding, they see the
-        # final values of the locals; panics skip them entirely
         for d in reversed(fenv.defers):
             self.eval(d, fenv)
 
@@ -3852,8 +3898,6 @@ class Interp:
                 if not isinstance(v, PyBytes):
                     raise Panic("FFI: argument %d of `%s` must be bytes"
                                 % (i + 1, name))
-                # a writable char* buffer: the C side may fill it, so the
-                # content is copied back into the caller's bytes afterwards
                 cb = ctypes.create_string_buffer(bytes(v.buf))
                 cargs.append(cb)
                 bytes_args.append((v, cb))
@@ -3889,9 +3933,6 @@ class Interp:
         r = fn(*cargs)
         for v, cb in bytes_args:
             v.buf[:] = cb.raw[:len(v.buf)]
-        # C-side stdio is buffered independently of Python's sys.stdout; a
-        # libc function that writes (puts, printf) would otherwise interleave
-        # out of order with the interpreter's own print output.
         self._ext_lib.fflush(None)
         if ret == "str":
             if r is None:

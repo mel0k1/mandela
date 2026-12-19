@@ -1,0 +1,43 @@
+const SIZE = 10
+const GREETING = "hello, " + "const"
+const FLAG = 2 < 3 and not false
+const NEG = -5
+const SIX = fact(3)
+
+const def fib(n: int) -> int:
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+const def fact(n: int) -> int:
+    let mut r = 1
+    let mut i = 2
+    while i <= n:
+        r = r * i
+        i = i + 1
+    return r
+
+def total[N: int](xs: [int; N]) -> int:
+    let mut s = 0
+    for x in xs:
+        s = s + x
+    return s
+
+print(fib(10))
+print(fact(5))
+print(SIZE)
+print(GREETING)
+print(FLAG)
+print(NEG)
+print(SIX)
+let a: i8 = 60 + 60
+print(a)
+let buf: [int; SIZE] = [2, 4, 6, 8, 12, 14, 16, 18, 22, 24]
+print(len(buf))
+print(total[SIZE](buf))
+const THREE = 3
+let tri: [int; THREE] = [1, 2, 3]
+print(total[THREE](tri))
+const NAME = "n" + str(7)
+print(NAME)
+print(str(true))

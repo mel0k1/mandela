@@ -214,6 +214,26 @@ Every variable must be declared with `let` before assignment. Re-declaring a
 name with a new `let` shadows it. Assignment to a name declared without `mut`
 is an error (`E0384`). Loop variables and parameters are immutable.
 
+### 3.1 `const` bindings
+
+```text
+const SIZE = 10                 # immutable compile-time constant
+const NAME: str = "n" + str(7)  # annotation checked against the folded value
+const W = 2 < 3 and not false   # arithmetic, comparisons, logic all fold
+```
+
+- A `const` initializer must fold to an `int`, `bool` or `str` value at
+  compile time (`E0633` otherwise). The fold runs a small interpreter over
+  the initializer: literals, arithmetic (`+`, `-`, `*`, `/`, `%` with
+  truncating division), comparisons, `and`/`or`/`not`, string
+  concatenation, and the pure built-ins `len`, `ord`, `chr`, `abs`, `str`.
+- Division or remainder by zero in a constant expression is `E0636`; an
+  evaluation that exceeds the step or recursion budget is `E0637`.
+- A constant is usable wherever the name is visible: in expressions, in
+  array lengths (`let buf: [int; SIZE]`) and as a const type argument.
+  Imported constants carry their folded value across `from` imports.
+- Assignment to a constant is `E0384` (it is never mutable).
+
 ## 4. Functions
 
 ```text
@@ -292,6 +312,34 @@ let adder = fn(x: int) -> int: return x + 10
 - A function value that is called with the wrong number of arguments panics
   at run time (the compiler rejects it first in checked programs).
 
+### 4.6 `const` functions
+
+```text
+const def fact(n: int) -> int:
+    let mut r = 1
+    let mut i = 2
+    while i <= n:
+        r = r * i
+        i = i + 1
+    return r
+```
+
+- A `const def` is a normal function that can also run at compile time: a
+  call whose arguments all fold is evaluated by the checker and the folded
+  value participates in constant contexts (const initializers, array
+  lengths, const type arguments, width slots).
+- The body is restricted to `let`/`let mut`, `if`/`elif`/`else`, `while`,
+  `break`, `continue`, assignments to plain local names, `return` with a
+  value, and plain expressions (`E0640` names the offending statement).
+  Only calls to other `const` functions and the pure built-ins are allowed
+  (`E0641`).
+- Parameters may be `int`, `bool`, `str` or a fixed-width integer, the
+  result the same (`E0642`); a `const` function cannot be generic.
+- Constant overflow in a width slot is a compile error: `let a: i8 =
+  120 + 120` reports `E0635` (`constant value `240` does not fit in
+  `i8``) instead of wrapping at runtime. Runtime arithmetic keeps its
+  wrapping semantics; only expressions the checker can fold are checked.
+
 ## 5. Structs
 
 A struct is a nominal record type with named fields and methods:
@@ -316,6 +364,23 @@ struct Point:
   `E0062`, wrong value type is `E0308`.
 - Struct types compose with lists and dicts: `list[Point]`,
   `dict[str, Point]`.
+- Type parameters may include const parameters: `struct Mat[T, N: int]`.
+  A const parameter is declared `name: int` (`E0638` for any other
+  annotation) and stands for a compile-time integer. Instantiation passes
+  it positionally: `Mat[int, 3]{...}`, `Mat[int, SIZE]`, and a call to a
+  generic function as `dot[FOUR](a, b)` (`E0107` on arity, `E0639` when
+  the argument is not an `int` constant, `E0635` when it does not fit in
+  `int`).
+- The substituted value rewrites every use inside the declaration: a field
+  `data: [T; N]` in `Mat[int, 3]` is `[int; 3]`. Inside the body of a
+  generic declaration the parameter stays symbolic and may size array
+  annotations and type arguments. A const parameter is a type-level name:
+  using it as a runtime value is `E0643` — read the length with `len()`.
+- A lone integer literal before `(` stays an index into a container of
+  function values (`fns[0](10)` calls through the index); const arguments
+  therefore need a name or a second argument (`dot[4, 4]`), or the array
+  literal form on structs (`Mat[3]{...}` is fine because no indexing can
+  precede a literal).
 - `==` / `!=` compare two values of the same struct field-by-field.
 - Field access is `value.field` (`E0609` if there is no such field).
 - Field assignment `value.field = e` requires the binding to be `let mut`,

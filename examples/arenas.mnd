@@ -1,11 +1,3 @@
-# A dynamic int vector built directly on raw pointer slots + an arena.
-#
-#   mandela run examples/arenas.mnd
-#   mandela build examples/arenas.mnd && ./arenas
-#
-# The vector owns a pointer into an arena and grows by doubling. When the
-# arena is freed, every buffer the vector ever allocated dies with it —
-# no per-object frees, no leaks escaping the region.
 
 struct Vec:
     data: ptr[int]
@@ -49,12 +41,12 @@ def main():
     let mut v = make_vec()
     for i in range(1, 21):
         v.push(a, i * i)
-    print(v.len_of())          # 20
-    print(v.cap)               # 32: 4 -> 8 -> 16 -> 32 doublings
-    print(v.get(0))            # 1
-    print(v.get(19))           # 400
-    print(v.sum())             # 2870
+    print(v.len_of())          
+    print(v.cap)               
+    print(v.get(0))            
+    print(v.get(19))           
+    print(v.sum())             
     unsafe:
-        print(arena_free(a))   # bytes the vector consumed
+        print(arena_free(a))   
 
 main()

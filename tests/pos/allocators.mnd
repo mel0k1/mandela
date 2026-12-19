@@ -1,4 +1,3 @@
-# v1.34: allocators bind an arena, carve ptr buffers from it and reset it
 def main():
     let a = arena_new()
     let al = alloc_new(a)

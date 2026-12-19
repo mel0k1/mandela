@@ -1,4 +1,3 @@
-# arenas: explicit regions, bulk free, byte accounting
 def fill_squares(p: ptr[int], n: int):
     unsafe:
         for i in range(0, n):

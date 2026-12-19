@@ -1,4 +1,3 @@
-# pointers: allocation, fill, indexing, views, equality, printing
 struct Node:
     val: int
     next: ptr[Node]

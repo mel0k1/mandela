@@ -1,0 +1,32 @@
+struct Mat[T, N: int]:
+    data: [T; N]
+
+    def first(self) -> T:
+        return self.data[0]
+
+    def count(self) -> int:
+        return len(self.data)
+
+def dot[N: int](a: [int; N], b: [int; N]) -> int:
+    let mut s = 0
+    for x in a:
+        s = s + x
+    for x in b:
+        s = s + x
+    return s
+
+let m = Mat[int, 3]{data: [7, 8, 9]}
+print(m.first())
+print(m.count())
+let m2 = Mat[str, 2]{data: ["a", "b"]}
+print(m2.first())
+print(m2.data[1])
+let v: [int; 4] = [1, 2, 3, 4]
+let w: [int; 4] = [10, 20, 30, 40]
+const FOUR = 4
+print(dot[FOUR](v, w))
+print(len(v))
+let mut acc = 0
+for x in m.data:
+    acc = acc + x
+print(acc)

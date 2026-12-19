@@ -3308,21 +3308,21 @@ def _cg_arr_split(ty):
 
 class CodeGen:
     def __init__(self):
-        self.head = []      # runtime C
-        self.protos = []    # prototypes for user functions and methods
-        self.tables = []    # struct definition tables
-        self.bodies = []    # function and method bodies
-        self.gdecls = []    # global variable declarations
-        self.main = []      # top-level statements (main body)
+        self.head = []
+        self.protos = []
+        self.tables = []
+        self.bodies = []
+        self.gdecls = []
+        self.main = []
         self.tmpn = 0
         self.scopes = [{}]
-        self.tys = [{}]      # declared type per name, parallel to scopes
-        self.global_ty = {}  # annotation of every global let
-        self.fn_sig = {}     # name -> (ptypes, ret) of user functions
-        self.struct_fty = {} # struct name -> [(fname, fty)]
-        self.struct_tps = {} # def symbol -> type parameters ("" when concrete)
-        self._fty_by_sym = {} # plain struct name -> def symbol
-        self.struct_lay = {} # def symbol -> "packed|align" recorded at collect
+        self.tys = [{}]
+        self.global_ty = {}
+        self.fn_sig = {}
+        self.struct_fty = {}
+        self.struct_tps = {}
+        self._fty_by_sym = {}
+        self.struct_lay = {}
         self.union_syms = set()
         self.cur_ret = [None]
         self.unsafe_depth = 0
@@ -3343,10 +3343,9 @@ class CodeGen:
         self.struct_fields = {}
         self.struct_methods = {}
         self.struct_display = {}
-        self.fns = []       # (unit, def node)
-        self.methods = []   # (unit, prefixed struct name, def node)
+        self.fns = []
+        self.methods = []
 
-    # -- naming ------------------------------------------------------
 
     def newtmp(self):
         self.tmpn += 1
@@ -3371,8 +3370,6 @@ class CodeGen:
         return self.global_ty.get(name)
 
     def ty_of(self, node):
-        # a lean type resolver: just enough to hand array-typed slots the
-        # expected element type for literal emission
         tag = node[0]
         if tag == "num":
             return "int"
@@ -3456,7 +3453,6 @@ class CodeGen:
             return self.globals[name]
         return None
 
-    # -- helpers -------------------------------------------------------
 
     def temps(self, exprs):
         pre = []
@@ -3482,7 +3478,6 @@ class CodeGen:
         return "({ %s %s(%d, (const MndValue[]){%s}); })" % (
             pre, fn, len(exprs), ", ".join(ns))
 
-    # -- collection ------------------------------------------------------
 
     def collect(self, unit):
         for it in unit.items:
@@ -3542,11 +3537,10 @@ class CodeGen:
                     self.ext_protos.append(
                         "extern %s mnd_ext_%s(%s) __asm__(\"%s\");"
                         % (self.c_ffi_ret(it[3]), it[1], ctys, it[1]))
-            elif it[0] == "let" and it[1] not in unit.lets:
+            elif it[0] in ("let", "const") and it[1] not in unit.lets:
                 unit.lets.append(it[1])
                 self.gdecls.append("static MndValue g_%s;" % (unit.prefix + it[1]))
 
-    # -- statements --------------------------------------------------------
 
     def emit_main(self, s):
         self.main.append(s)
@@ -3557,7 +3551,7 @@ class CodeGen:
         if tag == "defer":
             self.fndefers[-1].append(node[1])
             return
-        if tag == "let":
+        if tag == "let" or tag == "const":
             val = self.expr(node[3], want=node[2] or None)
             if len(self.scopes) == 1 and node[1] in self.globals:
                 self.global_ty[node[1]] = node[2] or None
@@ -3656,8 +3650,6 @@ class CodeGen:
                 out.append("%s mnd_index_set(%s, %s, %s);" % (pre, ns[0], ns[1], ns[2]))
 
     def emit_defers(self, out):
-        # LIFO: the last registered expression runs first; the expression
-        # evaluates at exit, seeing the final values of the locals
         for d in reversed(self.fndefers[-1]):
             out.append("(void)(%s);" % self.expr(d))
 
@@ -3727,7 +3719,6 @@ class CodeGen:
         out.append("}")
         out.append("}")
 
-    # -- expressions -------------------------------------------------------
 
     def module_ref(self, node):
         if node[0] == "var":
@@ -3763,16 +3754,8 @@ class CodeGen:
                  "`%s{...}`" % (m.dotted, node[2], node[2]))
         fail("error: cannot use module `%s` as a value" % m.dotted)
 
-    # -- memory layout (v1.34) --------------------------------------------------
-    # the C-model layout from the same facts the checker collects: a scalar
-    # keeps its width, `bool` is one byte, every value that is not a struct
-    # or a union is an eight-byte handle; structs and unions lay out by
-    # value with natural alignment, @packed removes the padding and
-    # @align(N) raises the alignment of the whole to at least N
 
     def _lay_semi(self, s):
-        # a full `[T;N]` type: the top-level `;` sits at depth 1 inside the
-        # outermost bracket, the same walk the checker uses
         depth = 0
         semi = -1
         for i, c in enumerate(s):
@@ -3884,8 +3867,6 @@ class CodeGen:
         return self._lay_align_up(total, al)
 
     def struct_ftys_raw(self, sym):
-        # field types of the def symbol, comma-joined; registered at collect
-        # under the plain name, so resolve through structmap
         plain = None
         for k, v in self._fty_by_sym.items():
             if v == sym:
@@ -4324,7 +4305,6 @@ class CodeGen:
             return self.calln(b, es)
         return self.calln("mnd_fn_" + name, es)
 
-    # -- functions ------------------------------------------------------------
 
     def gen_fn(self, unit, f, sname=None):
         self.cur_ret.append(f[3] or None)
@@ -4368,7 +4348,6 @@ class CodeGen:
         self.pop_scope()
         self.cur_ret.pop()
 
-    # -- generics ---------------------------------------------------------------
 
     def scan_instantiations(self, prog):
         for u in prog.order:
@@ -4378,13 +4357,13 @@ class CodeGen:
                 elif it[0] == "struct":
                     for m in it[3]:
                         self.scan_stmts(u, m[4])
-                elif it[0] == "let":
+                elif it[0] in ("let", "const"):
                     self.scan_expr(u, it[3])
 
     def scan_stmts(self, u, stmts):
         for s in stmts:
             t = s[0]
-            if t == "let":
+            if t == "let" or t == "const":
                 self.scan_expr(u, s[3])
             elif t == "assign":
                 self.scan_expr(u, s[2])
@@ -4459,7 +4438,6 @@ class CodeGen:
             self.struct_lay[sym] = self.struct_lay[bsym]
         u.structmap[nm] = sym
 
-    # -- match -------------------------------------------------------------------
 
     def pat_cond(self, pat, acc):
         kind = pat[1]
@@ -4512,7 +4490,6 @@ class CodeGen:
         out.append('        mnd_panic("match: no arm matched the value");')
         out.append("    } });")
 
-    # -- functions as values ----------------------------------------------------
 
     def need_stmts(self, stmts, bound, out):
         for s in stmts:
@@ -4520,7 +4497,7 @@ class CodeGen:
 
     def need_stmt(self, s, bound, out):
         t = s[0]
-        if t == "let":
+        if t == "let" or t == "const":
             self.need_expr(s[3], bound, out)
             bound.add(s[1])
         elif t == "assign":
@@ -4650,7 +4627,6 @@ class CodeGen:
                 cname, ", ".join("args[%d]" % i for i in range(k))))
         self.bodies.append("}")
 
-    # -- top level --------------------------------------------------------------
 
     def generate(self, prog):
         for u in prog.order:
