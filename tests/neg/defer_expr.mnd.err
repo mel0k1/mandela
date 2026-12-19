@@ -1,0 +1,1 @@
+error[E0308]: defer expects a call expression, found `num`

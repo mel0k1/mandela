@@ -1,0 +1,4 @@
+def main():
+    let o = own_new(-1, 0)
+
+main()

@@ -1,0 +1,8 @@
+let log = [0]
+
+defer push(log, 1)
+
+def main():
+    print(log[0])
+
+main()

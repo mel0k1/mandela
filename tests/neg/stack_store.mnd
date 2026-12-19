@@ -1,0 +1,6 @@
+def main():
+    let buf = stack_alloc(4, 0)
+    let keep: list[ptr[int]] = [buf]
+    print(len(keep))
+
+main()

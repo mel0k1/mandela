@@ -1,0 +1,52 @@
+def consume(n: int) -> int:
+    let o = own_new(n, 7)
+    defer own_free(o)
+    o[0] = 5
+    if n > 3:
+        return o[0]
+    return len(o)
+
+def stats(src: [int]) -> int:
+    let acc = own_new(len(src), 0)
+    defer own_free(acc)
+    let mut i = 0
+    while i < len(src):
+        acc[i] = src[i] * 2
+        i = i + 1
+    let mut t = 0
+    for v in acc:
+        t = t + v
+    return t
+
+def hotsum(n: int) -> int:
+    let buf = stack_alloc(n, 0)
+    let mut i = 0
+    while i < n:
+        unsafe:
+            buf[i] = i + 1
+        i = i + 1
+    let mut s = 0
+    let mut j = 0
+    unsafe:
+        while j < n:
+            s = s + buf[j]
+            j = j + 1
+    return s
+
+def main():
+    print(consume(5))
+    print(consume(2))
+    let xs: [int;3] = [1, 2, 3]
+    print(stats(xs))
+    print(hotsum(4))
+    let a = own_new(3, 1)
+    a[2] = 9
+    print(a)
+    print(len(a))
+    print(a == own_new(3, 1))
+    let p: ptr[int] = alloc(2, 0)
+    unsafe:
+        p[1] = 41
+        print(p[1] + 1)
+
+main()

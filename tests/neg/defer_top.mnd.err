@@ -1,0 +1,1 @@
+error[E0626]: `defer` is only allowed inside a function

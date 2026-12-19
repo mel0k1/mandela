@@ -470,6 +470,11 @@ def p_simple() -> Node:
     elif p_at("kw", "continue"):
         let t = p_next()
         node = mk_continue(t.line, t.col)
+    elif p_at("kw", "defer"):
+        let t = p_next()
+        let mut n = mk_node("defer", t.line, t.col)
+        n.x = p_expr()
+        node = n
     else:
         node = p_assign_or_expr()
     if p_at("nl", ""):

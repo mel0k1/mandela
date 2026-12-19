@@ -67,6 +67,7 @@ import  from  as
 | `[T; N]` | Fixed-length array of `N` elements of `T`; see §2.1. |
 | `[T]` | Slice: a length-carrying view over an array or another slice; see §2.2. |
 | `&T` / `&mut T` | Borrowed reference to a struct, array, slice, list or dict, read-only or mutable; see §2.3. |
+| `own[T]` | Owned heap buffer with deterministic release through `own_free`; see §9.4. |
 | `f32` | IEEE 754 binary32 float; every operation rounds once at single precision; see §12. |
 | `dict[K, V]` | Insertion-ordered map from `K` keys to `V` values; see §7. |
 | `ptr[T]` | Raw pointer to `T` slots; see §9. `nil` is the null pointer. |
@@ -587,10 +588,14 @@ print(sort(ns))                                        # [3, 5, 8]
 
 ## 9. Pointers, arenas and `unsafe`
 
-Mandela has no garbage collector. Bulk memory is managed explicitly with
-region-based allocation: pointers are carved out of arenas and released
-together with the arena they came from. All pointer operations are checked at
-runtime — there is no undefined behaviour in v0.5.
+Mandela has no garbage collector. Bulk memory is managed explicitly:
+region-based arenas own most allocations, `own[T]` (§9.4) releases single
+buffers deterministically, and `stack_alloc` (§9.5) carves buffers out of
+the C stack. Through v1.32 every access was checked and the language had
+no undefined behaviour; from v1.33 `unsafe` means unchecked bounds (§9.3),
+so an out-of-bounds access inside an `unsafe` block is undefined
+behaviour on native builds. Null and freed-arena traps stay
+deterministic.
 
 ### 9.1 Allocation
 
@@ -600,6 +605,9 @@ runtime — there is no undefined behaviour in v0.5.
 | `arena_new()` | -> Arena | Creates a fresh arena. |
 | `arena_alloc(a, n, fill)` | Arena, int, T -> ptr[T] | Like `alloc`, but the slots live in `a`. |
 | `arena_free(a)` | Arena -> int | [unsafe] Releases every allocation made in `a` and returns the number of slot bytes it had accounted (`16` per slot). |
+| `own_new(n, fill)` | int, T -> own[T] | `n` malloc-backed slots, each a copy of `fill`; released only by `own_free`; see §9.4. |
+| `own_free(o)` | own[T] -> nil | Releases the slots immediately; a later use or a second release traps; see §9.4. |
+| `stack_alloc(n, fill)` | int, T -> ptr[T] | `n` slots carved from the C stack of the current frame; must not escape the function; see §9.5. |
 | `ptr_len(p)` | ptr[T] -> int | Number of slots of the underlying allocation. |
 | `is_null(p)` | ptr[T] -> bool | `true` for the null pointer. |
 
@@ -645,19 +653,71 @@ write) and calling `arena_free` require `unsafe`. Creating pointers, pointer
 arithmetic, `ptr_len` and `is_null` are safe. `unsafe` is a normal block: it
 introduces a scope and may nest.
 
-`unsafe` means manual memory management, not unchecked memory: even inside an
-`unsafe` block every access is bounds-checked, null-checked and checked
-against its arena. Mandela has no undefined behaviour — a broken program
-panics deterministically instead:
+`unsafe` means manual memory management (v1.33): inside an `unsafe` block
+a pointer index `p[i]` runs without the bounds branch — the generator
+emits the raw form and an access past the allocation is undefined
+behaviour on native builds. The reference interpreter keeps a diagnostic
+trap in its place instead of reading garbage, so the two engines agree
+on every program that stays in bounds. Null and freed-arena traps are
+not part of the removed checks: they stay deterministic everywhere,
+because they guard the allocation machinery itself, not the user's index
+math.
 
 | Panic | Cause |
 | --- | --- |
 | `panic: null pointer access` | Indexing or measuring `nil`. |
-| `panic: index out of bounds: the len is L but the index is I` | Slot access outside the allocation. |
+| `panic: index out of bounds: the len is L but the index is I` | Checked slot access outside the allocation; `ptr` only reaches the checked form outside `unsafe`, which is `E0133`, so lists, arrays, slices and owned buffers are the checked cases. |
 | `panic: use after arena_free` | Access through a pointer whose arena was freed. |
 | `panic: double free of an arena` | `arena_free` on the same arena twice. |
 | `panic: use of a freed arena` | `arena_alloc` after `arena_free`. |
 | `panic: ptr length must not be negative` | Negative `alloc`/`arena_alloc` length. |
+
+### 9.4 Owned buffers
+
+An owned buffer is a heap allocation with a single, explicit release
+point:
+
+```text
+let o = own_new(3, 0)      # three slots, each a copy of the fill value
+defer own_free(o)          # released on every exit path (§10)
+o[0] = 5                   # checked access, no unsafe block needed
+print(len(o))              # 3
+for v in o:                # iterates the slots
+    print(v)
+```
+
+- `o[i]` bounds-checks against the buffer length and reports
+  `index out of bounds: the len is N but the index is I`; `==` compares
+  two `own[T]` element by element; `print` formats it like a list.
+- `own_free(o)` releases the slots at once. Every later access through
+  any name panics with `use after free of an owned buffer`, and a second
+  `own_free` panics with `double free of an owned buffer`. Assignment
+  copies the handle, so the freed state is visible through every alias.
+- An owned buffer cannot cross a spawn boundary: the checker rejects a
+  spawn of a function with an `own[T]` parameter (`E0625`), and the
+  runtime backstop panics if one is smuggled through a container.
+- `own_free` on anything but an owned buffer is `E0308`; `own_new` with a
+  negative length panics.
+
+### 9.5 Stack buffers
+
+`stack_alloc(n, fill)` allocates `n` slots on the C stack of the current
+frame and returns a `ptr[T]` view over them:
+
+```text
+let buf = stack_alloc(n, 0)
+unsafe:
+    buf[i] = x * x         # unchecked inside unsafe, no bounds branch
+```
+
+- The buffer lives as long as the function: the checker rejects every
+  path that would let the view escape — returning it, spawning with it,
+  storing it into a list, dict, struct field or another container, and
+  capturing it in a closure are all `E0628`. An alias inside the same
+  function is fine: the new binding carries the stack kind too.
+- A negative length panics (`stack buffer length must not be negative`).
+- Combined with unchecked indexing (§9.3) a stack buffer gives C-speed
+  access on hot paths without touching the heap.
 
 ## 10. Statements
 
@@ -683,6 +743,15 @@ for k in dict_value:     # keys in insertion order
   iterable (`E0308` elsewhere). A zero `step` panics at runtime.
 - `break` / `continue` are valid only inside loops (`E0268` / `E0267`).
 - `return` at top level is `E0572`.
+- `defer expr` records a call expression (`E0308` otherwise) and runs it
+  when the function exits: at every `return`, at the end of the body and
+  at the early exit through `?`. The expression evaluates at exit time —
+  it sees the final values of the locals — and the recorded calls run in
+  reverse order. A panic skips defers entirely. `defer` outside a
+  function is `E0626`; a deferred expression referencing a block-scoped
+  variable is `E0627`, because only function-scope names are alive at
+  the exit points. Typical use: `defer own_free(buf)` next to the
+  allocation (§9.4).
 - Single-line suites are allowed: `if x == 1: print("one")`.
 
 ## 11. Expressions
@@ -805,11 +874,14 @@ Fixed notation holds for magnitudes below `1e16`, scientific notation from
 | --- | --- | --- |
 | `print(x)` | any -> nil | One argument, newline-terminated, to stdout. |
 | `eprint(x)` | any -> nil | One argument, newline-terminated, to stderr. |
-| `len(x)` | str/list[T]/dict[K, V]/[T; N]/[T] -> int | |
+| `len(x)` | str/list[T]/dict[K, V]/[T; N]/[T]/own[T] -> int | |
 | `str(x)` | any -> str | Debug formatting. |
 | `int(x)` | str/int/f64 -> int | Strict parse; panics on invalid digits. `f64` truncates toward zero. |
 | `f64(x)` | str/int/f64/f32 -> f64 | Conversion or strict parse; see §12. |
 | `f32(x)` | int/f64/f32 -> f32 | Conversion; rounds to nearest single-precision value; see §12. |
+| `own_new(n, fill)` | int, T -> own[T] | Owned buffer; see §9.4. |
+| `own_free(o)` | own[T] -> nil | Deterministic release; see §9.4. |
+| `stack_alloc(n, fill)` | int, T -> ptr[T] | Stack buffer, must not escape; see §9.5. |
 | `chr(i)` | int -> str | Panics outside Unicode scalar range. |
 | `ord(s)` | str -> int | Requires a one-character string. |
 | `push(l, v)` | list[T], T -> list[T] | Appends in place. |

@@ -383,6 +383,10 @@ let mut cg_gdecls: list[str] = []
 let mut cg_main: list[str] = []
 let mut cg_tmpn = 0
 let mut cg_lit_n = 0
+# deferred expressions of the function being generated: they are emitted
+# at every exit point (each return, the end of the body, the `?` early
+# return), evaluating then, so they see the final values of the locals
+let mut cg_fn_defers: list[Node] = []
 let mut cg_lit_decls: list[str] = []
 let mut cg_ext_protos: list[str] = []
 let mut cg_ext_names: list[str] = []
@@ -659,7 +663,15 @@ let mut cg_temps_out: list[str] = []
 # ---- statements ---------------------------------------------------------------
 
 def cg_stmt_top(node: Node):
+    cg_fn_defers = []
     cg_stmt(node, cg_main)
+
+def cg_emit_defers(out: list[str]):
+    # LIFO: the last registered expression runs first
+    let mut i = len(cg_fn_defers) - 1
+    while i >= 0:
+        push(out, "(void)(" + cg_expr(cg_fn_defers[i]) + ");")
+        i = i - 1
 
 def cg_stmt(node: Node, out: list[str]):
     let tag = node.tag
@@ -674,11 +686,20 @@ def cg_stmt(node: Node, out: list[str]):
         cg_assign(node, out)
     elif tag == "expr":
         push(out, "(void)(" + cg_expr(node.x) + ");")
+    elif tag == "defer":
+        push(cg_fn_defers, node.x)
     elif tag == "return":
-        let mut v = "mnd_nil_v()"
         if node.x != nil:
-            v = cg_expr(node.x)
-        push(out, "return " + v + ";")
+            # the return value is computed into a temp BEFORE the defers
+            # run: a deferred free() must not invalidate what the function
+            # is still handing back
+            let rv = cg_newtmp()
+            push(out, "MndValue " + rv + " = " + cg_expr(node.x) + ";")
+            cg_emit_defers(out)
+            push(out, "return " + rv + ";")
+        else:
+            cg_emit_defers(out)
+            push(out, "return mnd_nil_v();")
     elif tag == "if":
         cg_gen_if(node, out)
     elif tag == "match":
@@ -735,7 +756,10 @@ def cg_assign(node: Node, out: list[str]):
         let val = cg_expr(node.y)
         let pre = cg_temps([base, key, val])
         let ns = cg_temps_out
-        push(out, pre + " mnd_index_set(" + ns[0] + ", " + ns[1] + ", " + ns[2] + ");")
+        if node.x.b1:
+            push(out, pre + " mnd_index_set_raw(" + ns[0] + ", " + ns[1] + ", " + ns[2] + ");")
+        else:
+            push(out, pre + " mnd_index_set(" + ns[0] + ", " + ns[1] + ", " + ns[2] + ");")
 
 def cg_val_of(v: str) -> str:
     if cg_kind(v) == "N":
@@ -983,7 +1007,8 @@ let cg_builtins: dict[str, str] = {
     "dir_exists": "mnd_bi_dir_exists",
     "args": "mnd_bi_args", "fatal": "mnd_bi_fatal", "exit": "mnd_bi_exit",
     "range": "mnd_range_err",
-    "alloc": "mnd_bi_alloc", "arena_new": "mnd_bi_arena_new",
+    "alloc": "mnd_bi_alloc", "own_new": "mnd_bi_own_new", "own_free": "mnd_bi_free",
+    "arena_new": "mnd_bi_arena_new",
     "arena_alloc": "mnd_bi_arena_alloc", "arena_free": "mnd_bi_arena_free",
     "ptr_len": "mnd_bi_ptr_len", "is_null": "mnd_bi_is_null",
     "map": "mnd_bi_map", "filter": "mnd_bi_filter", "sort": "mnd_bi_sort",
@@ -1121,7 +1146,12 @@ def cg_expr(node: Node) -> str:
         return "({ " + pre + " mnd_struct_lit(&mnd_def_" + sym + ", " + str(len(es)) + ", " + narr + ", " + arr + "); })"
     if tag == "question":
         let tmp = cg_newtmp()
-        return "({ MndValue " + tmp + " = " + cg_expr(node.x) + "; if (" + tmp + ".u.st->fields[0].u.i == 1) { return " + tmp + "; } " + tmp + ".u.st->fields[1]; })"
+        let mut dfr: list[str] = []
+        cg_emit_defers(dfr)
+        let mut dtext = ""
+        for d in dfr:
+            dtext = dtext + d
+        return "({ MndValue " + tmp + " = " + cg_expr(node.x) + "; if (" + tmp + ".u.st->fields[0].u.i == 1) { " + dtext + " return " + tmp + "; } " + tmp + ".u.st->fields[1]; })"
     if tag == "fnexpr":
         return cg_gen_fnexpr(node)
     if tag == "field":
@@ -1152,6 +1182,10 @@ def cg_expr(node: Node) -> str:
         let key = cg_expr(node.y)
         let pre = cg_temps([base, key])
         let ns = cg_temps_out
+        if node.b1:
+            # the checker marked a pointer access inside unsafe: no bounds
+            # branch, the slot is addressed directly
+            return "({ " + pre + " mnd_index_get_raw(" + ns[0] + ", " + ns[1] + "); })"
         return "({ " + pre + " mnd_index_get(" + ns[0] + ", " + ns[1] + "); })"
     if tag == "bin":
         return cg_gen_bin(node)
@@ -1281,6 +1315,12 @@ def cg_gen_call(node: Node) -> str:
         return "({ " + pre + " mnd_bi_spawn(" + str(len(es)) + ", (const MndValue[]){" + cg_join(na, ", ") + "}); })"
     if name == "abs":
         return cg_wrap_ty(node.ty, cg_calln("mnd_bi_abs", es))
+    if name == "stack_alloc":
+        # the buffer lives on the caller's C stack: alloca the slots in
+        # this frame, build the pointer view around them; the checker
+        # rejects every path that would let the view escape
+        if len(es) == 2:
+            return "({ int64_t sn = mnd_require_index(" + es[0] + "); if (sn < 0) mnd_panic(\"stack buffer length must not be negative\"); MndValue *ss = (MndValue *)alloca(sizeof(MndValue) * (size_t)(sn > 0 ? sn : 1)); for (int64_t si = 0; si < sn; si++) { ss[si] = " + es[1] + "; } MndPtr *sp = (MndPtr *)mnd_alloc(sizeof(MndPtr)); sp->slots = ss; sp->len = sn; sp->off = 0; sp->owner = NULL; mnd_ptr_v(MND_PTR, sp); })"
     if cg_builtins.has(name):
         return cg_calln(cg_builtins[name], es)
     if cg_ext_find(name) != "":
@@ -1507,10 +1547,14 @@ def cg_gen_fnexpr(node: Node) -> str:
         push(lam_body, "    (void)mnd_cl;")
     for d in decls:
         push(lam_body, "    " + d)
+    let saved_defers = cg_fn_defers
+    cg_fn_defers = []
     for s in body:
         cg_stmt(s, lam_body)
+    cg_emit_defers(lam_body)
     push(lam_body, "    return mnd_nil_v();")
     push(lam_body, "}")
+    cg_fn_defers = saved_defers
     cg_pop_scope()
     let k = len(params)
     if len(caps) == 0:
@@ -1561,10 +1605,14 @@ def cg_gen_fn(uidx: int, f: Node, sname: str):
         push(cg_bodies, "    " + arith)
     for d in decls:
         push(cg_bodies, "    " + d)
+    let saved_defers = cg_fn_defers
+    cg_fn_defers = []
     for s in body:
         cg_stmt(s, cg_bodies)
+    cg_emit_defers(cg_bodies)
     push(cg_bodies, "    return mnd_nil_v();")
     push(cg_bodies, "}")
+    cg_fn_defers = saved_defers
     cg_pop_scope()
 
 def cg_gen_trampoline(uidx: int, f: Node):

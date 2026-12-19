@@ -1,0 +1,5 @@
+def main():
+    defer 42
+    print(1)
+
+main()

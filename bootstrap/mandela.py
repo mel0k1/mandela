@@ -425,6 +425,8 @@ def _spawn_share_check(v, _depth=0):
     elif isinstance(v, SL):
         for i in range(v.lo, v.hi):
             _spawn_share_check(v.w[i], _depth + 1)
+    elif isinstance(v, Own):
+        raise Panic("an owned buffer cannot cross a spawn boundary")
 
 
 def bi_spawn(args, ip):
@@ -539,7 +541,7 @@ KEYWORDS = {
     "def", "return", "if", "elif", "else", "while", "for", "in", "let",
     "mut", "true", "false", "nil", "and", "or", "not", "break", "continue",
     "struct", "unsafe", "import", "from", "as",
-    "match", "case", "enum",
+    "match", "case", "enum", "defer",
 }
 
 OPS2 = ("->", "==", "!=", "<=", ">=", "..")
@@ -1205,6 +1207,9 @@ class Parser:
         elif self.at("kw", "continue"):
             t = self.next()
             node = ["continue", t[2], t[3]]
+        elif self.at("kw", "defer"):
+            t = self.next()
+            node = ["defer", self.parse_expr(), t[2], t[3]]
         else:
             node = self.parse_assign_or_expr()
         if self.at("nl"):
@@ -1525,12 +1530,13 @@ class Parser:
 
 
 class Env:
-    __slots__ = ("vars", "wmap", "parent")
+    __slots__ = ("vars", "wmap", "parent", "defers")
 
     def __init__(self, parent=None):
         self.vars = {}
         self.wmap = {}
         self.parent = parent
+        self.defers = None  # only a function frame records defers
 
 
 def type_name(v):
@@ -1548,6 +1554,8 @@ def type_name(v):
         return "str"
     if isinstance(v, F32):
         return "f32"
+    if isinstance(v, Own):
+        return "own"
     if isinstance(v, SL):
         return "slice"
     if isinstance(v, WA):
@@ -1668,6 +1676,17 @@ def fi_of(v):
 class F32(float):
     """single-precision float value: the exact f32 riding as an f64"""
     __slots__ = ()
+
+
+class Own:
+    """an owned buffer: malloc-backed slots released deterministically
+    by free(); the freed flag traps every later use and every double
+    free"""
+    __slots__ = ("slots", "freed")
+
+    def __init__(self, slots):
+        self.slots = slots
+        self.freed = False
 
 
 class SL:
@@ -1928,6 +1947,14 @@ def ml_eq(a, b):
         return a is None and b is None
     if isinstance(a, str) or isinstance(b, str):
         return isinstance(a, str) and isinstance(b, str) and a == b
+    if isinstance(a, Own) or isinstance(b, Own):
+        if not (isinstance(a, Own) and isinstance(b, Own)):
+            return False
+        if a.freed or b.freed:
+            raise Panic("use after free of an owned buffer")
+        if len(a.slots) != len(b.slots):
+            return False
+        return all(ml_eq(x, y) for x, y in zip(a.slots, b.slots))
     if isinstance(a, SL) or isinstance(b, SL):
         if not (isinstance(a, SL) and isinstance(b, SL)):
             return False
@@ -2000,6 +2027,10 @@ def format_value(v, nested=False):
                   .replace("\n", "\\n").replace("\t", "\\t"))
             return '"%s"' % s
         return v
+    if isinstance(v, Own):
+        if v.freed:
+            raise Panic("use after free of an owned buffer")
+        return "[" + ", ".join(format_value(x, True) for x in v.slots) + "]"
     if isinstance(v, SL):
         return "[" + ", ".join(
             format_value(v.w[i], True) for i in range(v.lo, v.hi)) + "]"
@@ -2051,6 +2082,10 @@ def bi_eprint(args, ip):
 
 def bi_len(args, ip):
     v = one_arg(args, "len()")
+    if isinstance(v, Own):
+        if v.freed:
+            raise Panic("use after free of an owned buffer")
+        return len(v.slots)
     if isinstance(v, SL):
         return v.hi - v.lo
     if isinstance(v, str) or isinstance(v, list):
@@ -2123,6 +2158,40 @@ def bi_f64(args, ip):
     if isinstance(v, str):
         return parse_f64_str(v)
     raise Panic("expected `str`, `int` or `f64` in f64(), found `%s`" % type_name(v))
+
+
+def bi_stack_alloc(args, ip):
+    if len(args) != 2:
+        raise Panic("stack_alloc() takes exactly 2 arguments but %d were given" % len(args))
+    n, fill = args
+    if not is_int(n):
+        raise Panic("stack buffer length must be `int`")
+    if n < 0:
+        raise Panic("stack buffer length must not be negative")
+    slots = [copy.deepcopy(fill) for _ in range(n)]
+    return MndPtr(slots, n, 0, None)
+
+
+def bi_own_new(args, ip):
+    if len(args) != 2:
+        raise Panic("own_new() takes exactly 2 arguments but %d were given" % len(args))
+    n, fill = args
+    if not is_int(n):
+        raise Panic("owned buffer length must be `int`")
+    if n < 0:
+        raise Panic("owned buffer length must not be negative")
+    return Own([copy.deepcopy(fill) for _ in range(n)])
+
+
+def bi_free(args, ip):
+    v = one_arg(args, "own_free()")
+    if not isinstance(v, Own):
+        raise Panic("expected an owned buffer in own_free(), found `%s`" % type_name(v))
+    if v.freed:
+        raise Panic("double free of an owned buffer")
+    v.slots = None
+    v.freed = True
+    return None
 
 
 def bi_f32(args, ip):
@@ -2700,6 +2769,9 @@ BUILTINS = {
 }
 
 BUILTINS["f32"] = bi_f32
+BUILTINS["own_new"] = bi_own_new
+BUILTINS["own_free"] = bi_free
+BUILTINS["stack_alloc"] = bi_stack_alloc
 
 for _w in ("i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"):
     BUILTINS[_w] = make_bi_width(_w)
@@ -2707,6 +2779,7 @@ for _w in ("i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"):
 
 class Interp:
     def __init__(self, argv):
+        self.unsafe_depth = 0
         self.genv = Env(None)
         self.argv = argv
         self.structs = {}
@@ -2858,6 +2931,12 @@ class Interp:
             env.wmap[node[1]] = node[2]
         elif tag == "assign":
             self.exec_assign(node, env)
+        elif tag == "defer":
+            scope = env
+            while scope is not None and scope.defers is None:
+                scope = scope.parent
+            if scope is not None:
+                scope.defers.append(node[1])
         elif tag == "return":
             v = self.eval(node[1], env) if node[1] is not None else None
             raise ReturnEx(v)
@@ -2879,7 +2958,11 @@ class Interp:
         elif tag == "for":
             self.exec_for(node, env)
         elif tag == "unsafe":
-            self.exec_block(node[1], Env(env))
+            self.unsafe_depth += 1
+            try:
+                self.exec_block(node[1], Env(env))
+            finally:
+                self.unsafe_depth -= 1
         elif tag == "import":
             top, leaf = self.load_path(node[1], self.cur_dir[-1], node[3], node[4])
             if node[2]:
@@ -2962,6 +3045,10 @@ class Interp:
             seq = list(it)
         elif isinstance(it, MndDict):
             seq = list(it.d.keys())
+        elif isinstance(it, Own):
+            if it.freed:
+                raise Panic("use after free of an owned buffer")
+            seq = list(it.slots)
         elif isinstance(it, SL):
             seq = [it.w[i] for i in range(it.lo, it.hi)]
         else:
@@ -3012,6 +3099,11 @@ class Interp:
             return
         idx = require_index(raw)
         if isinstance(base, MndPtr):
+            if self.unsafe_depth > 0:
+                # unchecked (v1.33): see the read path
+                ptr_alive(base)
+                base.slots[base.off + idx] = val
+                return
             ptr_alive(base)
             pos = base.off + idx
             if pos < 0 or pos >= base.ln:
@@ -3022,6 +3114,14 @@ class Interp:
             raise Panic("null pointer access")
         if isinstance(base, str):
             raise Panic("strings are immutable: cannot assign to a string index")
+        if isinstance(base, Own):
+            if base.freed:
+                raise Panic("use after free of an owned buffer")
+            n = len(base.slots)
+            if idx < 0 or idx >= n:
+                panic_index(n, idx)
+            base.slots[idx] = val
+            return
         if isinstance(base, SL):
             n = base.hi - base.lo
             if idx < 0 or idx >= n:
@@ -3108,6 +3208,12 @@ class Interp:
                 return base.d[raw]
             idx = require_index(raw)
             if isinstance(base, MndPtr):
+                if self.unsafe_depth > 0:
+                    # unchecked (v1.33): the bounds branch is gone; the null
+                    # and freed-arena traps stay, out-of-bounds is undefined
+                    # behaviour on native builds
+                    ptr_alive(base)
+                    return base.slots[base.off + idx]
                 ptr_alive(base)
                 pos = base.off + idx
                 if pos < 0 or pos >= base.ln:
@@ -3119,6 +3225,13 @@ class Interp:
                 if idx < 0 or idx >= len(base):
                     panic_index(len(base), idx)
                 return base[idx]
+            if isinstance(base, Own):
+                if base.freed:
+                    raise Panic("use after free of an owned buffer")
+                n = len(base.slots)
+                if idx < 0 or idx >= n:
+                    panic_index(n, idx)
+                return base.slots[idx]
             if isinstance(base, SL):
                 n = base.hi - base.lo
                 if idx < 0 or idx >= n:
@@ -3233,15 +3346,25 @@ class Interp:
             raise Panic("function '%s' takes %d argument(s) but %d were given"
                         % (name, len(params), len(args)))
         fenv = Env(menv)
+        fenv.defers = []
         for p, a in zip(params, args):
             fenv.vars[p[0]] = coerce(p[1], a)
         try:
             self.exec_block(body, fenv)
+            self.run_defers(fenv)
         except ReturnEx as r:
+            self.run_defers(fenv)
             return coerce(ret, r.value)
         except ErrEx as e:
+            self.run_defers(fenv)
             return coerce(ret, e.value)
         return None
+
+    def run_defers(self, fenv):
+        # deferred expressions evaluate at exit: late binding, they see the
+        # final values of the locals; panics skip them entirely
+        for d in reversed(fenv.defers):
+            self.eval(d, fenv)
 
     def ext_call(self, name, pts, ret, args):
         if not hasattr(self, "_ext_lib"):
@@ -3329,15 +3452,19 @@ class Interp:
             raise Panic("%s `%s` takes %d argument(s) but %d were given"
                         % (kind, what, len(rest), len(args)))
         fenv = Env(menv)
+        fenv.defers = []
         if base is not None:
             fenv.vars[params[0][0]] = base
         for p, a in zip(rest, args):
             fenv.vars[p[0]] = coerce(p[1], a)
         try:
             self.exec_block(body, fenv)
+            self.run_defers(fenv)
         except ReturnEx as r:
+            self.run_defers(fenv)
             return coerce(ret, r.value)
         except ErrEx as e:
+            self.run_defers(fenv)
             return coerce(ret, e.value)
         return None
 
