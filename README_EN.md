@@ -9,8 +9,8 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.40%20abi-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-522%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v1.41%20debug-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-526%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -390,6 +390,11 @@ Toolchain:
   (int, f64, bool and UTF-8 strings), `--emit lib` builds a shared
   library with a load-time constructor - Mandela code loads from C,
   python and anything else via `dlopen`
+- Debugging (v1.41): panics print a Mandela call stack with names and
+  lines (interpreter and C path agree), the native binary carries a
+  function map with code addresses in the `.mndmap` ELF section
+  (`scripts/elfmap.py`), and `--debug` builds with `-O0 -g` keeping
+  the generated C next to the binary for gdb
 - A direct machine-code backend x86-64/ARM64 (`bootstrap/native.py`),
   `--emit c|asm|bin`
 - Tooling: `mandela fmt`, `mandela test` with the assert module, an LSP
@@ -448,7 +453,7 @@ Toolchain:
 | v1.38 | Optimizer: SSA-style definition versions, inlining pure calls with constant arguments, removal of unreachable code, dead stores and unused locals |
 | v1.39 | Targets and portability: cross-builds by target triple, static runtime linking, minimal binary size, a freestanding mode |
 | v1.40 | Exportable ABI: `export def` with C signatures for int, f64, bool and str, shared library builds via `--emit lib` with a load-time constructor |
-| v1.41 | Debug information: source maps in binaries, stack traces with Mandela names and positions, debugger integration |
+| v1.41 | Debug information: Mandela stack traces on panics in the interpreter and the C path, a function map with code addresses in the native backend's `.mndmap` ELF section, `--debug` keeping the generated C for gdb |
 | v1.42 | Packages: project manifest, lockfile, semantic dependency versions, a local package cache |
 | v1.43 | System library round two: sockets, signals, shared memory, evented IO |
 | v1.44 | Documentation: doc comments on declarations, a reference generator over the sources |

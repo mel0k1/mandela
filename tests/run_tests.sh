@@ -471,6 +471,84 @@ for f in "$ROOT"/tests/panic/*.mnd; do
     fi
 done
 
+trdir="$(mktemp -d /tmp/mandela_trace.XXXXXX)"
+cat > "$trdir/deep.mnd" <<'MND_EOF'
+def low(n: int) -> int:
+    let xs = [1, 2, 3]
+    return xs[n]
+
+def mid(n: int) -> int:
+    return low(n + 1)
+
+def main():
+    print(mid(2))
+
+main()
+MND_EOF
+tr_exp="panic: index out of bounds: the len is 3 but the index is 3
+stack (most recent first):
+  at low ($trdir/deep.mnd:3)
+  at mid ($trdir/deep.mnd:6)
+  at main ($trdir/deep.mnd:9)"
+
+tr_out="$(MANDALA_BOOTSTRAP=1 "$ROOT/bin/mandela" run "$trdir/deep.mnd" 2>&1)"
+if [ "$?" -eq 101 ] && [ "$tr_out" = "$tr_exp" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL trace (interpreter):"
+    printf '%s\n' "$tr_out"
+fi
+
+tr_out="$("$ROOT/bin/mandela" run "$trdir/deep.mnd" 2>&1)"
+if [ "$?" -eq 101 ] && [ "$tr_out" = "$tr_exp" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL trace (C executable):"
+    printf '%s\n' "$tr_out"
+fi
+
+if "$ROOT/bin/mandela" build "$trdir/deep.mnd" --debug -o "$trdir/deepdbg" >/dev/null 2>&1 && \
+        [ -f "$trdir/deepdbg.c" ]; then
+    tr_out="$("$trdir/deepdbg" 2>&1)"
+    if [ "$?" -eq 101 ] && [ "$tr_out" = "$tr_exp" ]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+        echo "FAIL trace (debug build):"
+        printf '%s\n' "$tr_out"
+    fi
+else
+    fail=$((fail + 1))
+    echo "FAIL debug build: no binary or no kept C source"
+fi
+
+cat > "$trdir/div.mnd" <<'MND_EOF'
+def low(n: int) -> int:
+    return n / n
+
+def main():
+    print(low(0))
+
+main()
+MND_EOF
+if "$ROOT/bin/mandela" build "$trdir/div.mnd" --backend native -o "$trdir/divnat" >/dev/null 2>&1; then
+    emap="$(python3 "$ROOT/scripts/elfmap.py" "$trdir/divnat" 2>&1)"
+    if printf '%s' "$emap" | grep -qE "^low $trdir/div\.mnd:1 \[0x[0-9a-f]+-0x[0-9a-f]+\]" && \
+            printf '%s' "$emap" | grep -q "^<main>"; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+        echo "FAIL source map: unexpected elfmap output:"
+        printf '%s\n' "$emap"
+    fi
+else
+    fail=$((fail + 1))
+    echo "FAIL source map: native build failed"
+fi
+rm -rf "$trdir"
+
 for f in "$ROOT"/tests/pos/*.mnd; do
     case "$f" in
         *mandelbrot*) continue ;;

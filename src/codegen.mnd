@@ -374,6 +374,8 @@ let mut cg_ext_names: list[str] = []
 let mut cg_ext_recs: list[str] = []
 let mut cg_exports: list[list[str]] = []
 let mut cg_lib_mode = false
+let mut cg_trace = false
+let mut cg_entry_path = ""
 let mut cg_body_ranges: list[str] = []
 let mut cg_lam_ranges: list[str] = []
 let mut cg_gdecl_ranges: list[str] = []
@@ -691,6 +693,8 @@ def cg_emit_defers(out: list[str]):
         i = i - 1
 
 def cg_stmt(node: Node, out: list[str]):
+    if cg_trace:
+        push(out, "mnd_trace_line(" + str(node.line) + ");")
     let tag = node.tag
     if tag == "let" or tag == "const":
         let val = cg_expr(node.x)
@@ -707,15 +711,19 @@ def cg_stmt(node: Node, out: list[str]):
         push(cg_fn_defers, node.x)
     elif tag == "return":
         if node.x != nil:
-            
-            
-            
+
+
+
             let rv = cg_newtmp()
             push(out, "MndValue " + rv + " = " + cg_expr(node.x) + ";")
             cg_emit_defers(out)
+            if cg_trace:
+                push(out, "mnd_trace_exit();")
             push(out, "return " + rv + ";")
         else:
             cg_emit_defers(out)
+            if cg_trace:
+                push(out, "mnd_trace_exit();")
             push(out, "return mnd_nil_v();")
     elif tag == "if":
         cg_gen_if(node, out)
@@ -1809,11 +1817,14 @@ def cg_gen_fnexpr(node: Node) -> str:
         push(lam_body, "    " + d)
     let saved_defers = cg_fn_defers
     cg_fn_defers = []
+    let saved_trace = cg_trace
+    cg_trace = false
     for s in body:
         cg_stmt(s, lam_body)
     cg_emit_defers(lam_body)
     push(lam_body, "    return mnd_nil_v();")
     push(lam_body, "}")
+    cg_trace = saved_trace
     cg_fn_defers = saved_defers
     cg_pop_scope()
     let k = len(params)
@@ -1880,6 +1891,14 @@ def cg_gen_fn(uidx: int, f: Node, sname: str):
             joined = "void"
         sig = cg_fn_head(f) + "MndValue mnd_fn_" + u_units[uidx].prefix + name + "(" + joined + ")"
     push(cg_bodies, sig + " {")
+    let mut tname = name
+    if sname != "":
+        tname = sname + "." + name
+    let mut tfile = u_units[uidx].path
+    if tfile == "":
+        tfile = cg_entry_path
+    cg_trace = true
+    push(cg_bodies, "mnd_trace_enter(\"" + tname + "\", \"" + tfile + "\", " + str(f.line) + ");")
     if arith != "":
         push(cg_bodies, "    " + arith)
     for d in decls:
@@ -1889,10 +1908,13 @@ def cg_gen_fn(uidx: int, f: Node, sname: str):
     for s in body:
         cg_stmt(s, cg_bodies)
     cg_emit_defers(cg_bodies)
+    if cg_trace:
+        push(cg_bodies, "mnd_trace_exit();")
     push(cg_bodies, "    return mnd_nil_v();")
     push(cg_bodies, "}")
     cg_fn_defers = saved_defers
     cg_pop_scope()
+    cg_trace = false
     if f.ab:
         push(cg_exports, cg_export_wrapper(f, "mnd_fn_" + u_units[uidx].prefix + name))
 
@@ -2382,6 +2404,7 @@ def cg_emit_split(dir: str):
             write_file(dir + "/" + name + ".c", cg_join_big(lines) + "\n")
 
 def emit_entry(path: str):
+    cg_entry_path = path
     cg_load_entry(path)
     let oitems: list[list[Node]] = []
     let onames: list[str] = []

@@ -1276,6 +1276,7 @@ def main():
 
     while len(a.buf) % 8:
         a.byte(0)
+    code_end = len(a.buf)
     for lbl in sorted(ro):
         while len(a.buf) % 4:
             a.byte(0)
@@ -1294,7 +1295,32 @@ def main():
     a.bss_abs = bss_abs
     a.text_base = text_base
     code = resolve_with_bss(a, arch)
-    elf = mc_elf.build_elf(code, bss_size, a.labels["_start"], machine)
+
+    # v1.41: the source map rides along as a .mndmap section - one record
+    # per Mandela function with its code range and definition position.
+    fns = []
+    for it in ast[1]:
+        if it[0] == "def":
+            lbl = "fn_" + it[1]
+            if lbl in a.labels:
+                fns.append((a.labels[lbl], it[1], src, it[5]))
+    if "mandela_main" in a.labels:
+        fns.append((a.labels["mandela_main"], "<main>", src, 1))
+    fns.sort()
+    mndmap = bytearray(b"MNDMAP1\x00")
+    mndmap += len(fns).to_bytes(4, "little")
+    for i, (start, name, fname, line) in enumerate(fns):
+        end = fns[i + 1][0] if i + 1 < len(fns) else code_end
+        nb = name.encode("utf-8")
+        fb = fname.encode("utf-8")
+        mndmap += len(nb).to_bytes(4, "little") + nb
+        mndmap += len(fb).to_bytes(4, "little") + fb
+        mndmap += line.to_bytes(8, "little")
+        mndmap += start.to_bytes(8, "little")
+        mndmap += end.to_bytes(8, "little")
+
+    elf = mc_elf.build_elf(code, bss_size, a.labels["_start"], machine,
+                           mndmap=bytes(mndmap))
     with open(out, "wb") as fh:
         fh.write(elf)
     os.chmod(out, 0o755)

@@ -449,7 +449,7 @@ def bi_spawn(args, ip):
             box["r"] = e.value
         except Panic as p:
             sys.stderr.write("panic: %s\n" % p)
-            sys.stderr.flush()
+            print_trace(ip.calls)
             os._exit(101)
 
     th = threading.Thread(target=run)
@@ -1845,13 +1845,14 @@ def _expand_node(e, macs, depth):
             _expand_node(x, macs, depth + 1)
 
 class Env:
-    __slots__ = ("vars", "wmap", "parent", "defers")
+    __slots__ = ("vars", "wmap", "parent", "defers", "file")
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, file=None):
         self.vars = {}
         self.wmap = {}
         self.parent = parent
         self.defers = None
+        self.file = file
 
 def type_name(v):
     if v is None:
@@ -2263,6 +2264,40 @@ def ml_eq(a, b):
 
 def panic_index(n, i):
     raise Panic("index out of bounds: the len is %d but the index is %d" % (n, i))
+
+
+def stmt_line(node):
+    """Source line of a statement node. Most statements end with
+    [line, col]; an `expr` statement wraps an expression whose tail is
+    [line, col] or [line, col, extra], so the line sits one slot deeper."""
+    if not isinstance(node, list) or len(node) < 3:
+        return 0
+    if node[0] == "expr":
+        e = node[1]
+        if (isinstance(e, list) and len(e) >= 4
+                and isinstance(e[-1], list)
+                and isinstance(e[-2], int) and isinstance(e[-3], int)):
+            return e[-3]
+        if (isinstance(e, list) and len(e) >= 3
+                and isinstance(e[-1], int) and isinstance(e[-2], int)):
+            return e[-2]
+        return 0
+    if isinstance(node[-1], int) and isinstance(node[-2], int):
+        return node[-2]
+    return 0
+
+
+def print_trace(calls):
+    if not calls:
+        return
+    sys.stderr.write("stack (most recent first):\n")
+    shown = calls[-256:]
+    if len(calls) > 256:
+        sys.stderr.write("  ... (%d earlier frames)\n" % (len(calls) - 256))
+    for name, file, line in reversed(shown):
+        sys.stderr.write("  at %s (%s:%d)\n" % (name, file, line))
+    sys.stderr.flush()
+
 
 def ptr_alive(p):
     if p.owner is not None and p.owner.freed:
@@ -3058,6 +3093,7 @@ class Interp:
         self.loading = []
         self.entry_dir = os.getcwd()
         self.cur_dir = []
+        self.calls = []
 
     def search_bases(self, importer_dir):
         bases = []
@@ -3125,6 +3161,7 @@ class Interp:
         self.modules[key] = mod
         if menv is None:
             menv = Env(None)
+        menv.file = os.path.abspath(path)
         mod.env = menv
         self.loading.append(key)
         self.cur_dir.append(os.path.dirname(os.path.abspath(path)))
@@ -3198,6 +3235,8 @@ class Interp:
             self.exec_stmt(s, env)
 
     def exec_stmt(self, node, env):
+        if self.calls:
+            self.calls[-1][2] = stmt_line(node)
         tag = node[0]
         if tag == "expr":
             self.eval(node[1], env)
@@ -3864,15 +3903,19 @@ class Interp:
         fenv.defers = []
         for p, a in zip(params, args):
             fenv.vars[p[0]] = coerce(p[1], a)
+        self.calls.append([name, menv.file or CUR_FILE, 0])
         try:
             self.exec_block(body, fenv)
             self.run_defers(fenv)
         except ReturnEx as r:
             self.run_defers(fenv)
+            self.calls.pop()
             return coerce(ret, r.value)
         except ErrEx as e:
             self.run_defers(fenv)
+            self.calls.pop()
             return coerce(ret, e.value)
+        self.calls.pop()
         return None
 
     def run_defers(self, fenv):
@@ -3965,15 +4008,19 @@ class Interp:
             fenv.vars[params[0][0]] = base
         for p, a in zip(rest, args):
             fenv.vars[p[0]] = coerce(p[1], a)
+        self.calls.append([what, menv.file or CUR_FILE, 0])
         try:
             self.exec_block(body, fenv)
             self.run_defers(fenv)
         except ReturnEx as r:
             self.run_defers(fenv)
+            self.calls.pop()
             return coerce(ret, r.value)
         except ErrEx as e:
             self.run_defers(fenv)
+            self.calls.pop()
             return coerce(ret, e.value)
+        self.calls.pop()
         return None
 
     def eval_method(self, node, env):
@@ -4100,15 +4147,17 @@ class Interp:
         raise Panic("interpreter error: unknown operator '%s'" % op)
 
 CUR_FILE = "<unknown>"
+CUR_IP = None
 
 def run_files(files, argv):
-    global CUR_FILE
+    global CUR_FILE, CUR_IP
     if len(files) != 1:
         raise Fatal("error: expected a single entry file; other modules are "
                     "pulled in with `import`", 1)
     ip = Interp(argv)
     ip.entry_dir = os.path.dirname(os.path.abspath(files[0]))
     ip.cur_dir = [ip.entry_dir]
+    CUR_IP = ip
     ip.load_unit("", files[0], 1, 1, menv=ip.genv)
     CUR_FILE = files[0]
 
@@ -4131,12 +4180,16 @@ def main_work(argv):
         return e.code
     except Panic as e:
         sys.stderr.write("panic: %s\n" % e.msg)
+        if CUR_IP is not None:
+            print_trace(CUR_IP.calls)
         return 101
     except CompileError as e:
         sys.stderr.write("error: %s\n  --> %s:%d:%d\n" % (e.msg, e.file, e.line, e.col))
         return 1
     except RecursionError:
         sys.stderr.write("panic: stack overflow\n")
+        if CUR_IP is not None:
+            print_trace(CUR_IP.calls)
         return 101
     except BrokenPipeError:
         try:

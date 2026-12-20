@@ -182,6 +182,10 @@ def c_str(s):
             out.append("\\%03o" % byte)
     return '"%s"' % "".join(out), len(raw)
 
+
+def c_str_text(s):
+    return c_str(s)[0][1:-1]
+
 RUNTIME_C = r'''/* ---- Mandela runtime (v0.5) ---------------------------------- */
 #include <stdio.h>
 #include <alloca.h>
@@ -301,11 +305,59 @@ struct MndDict {
     MndEntry *entries;
 };
 
+/* v1.41: Mandela call trace. Generated functions push a frame on entry,
+ * refresh the current line before each statement and pop on every return;
+ * mnd_panic prints the stack so runtime failures point at Mandela code.
+ * The state is thread-local like the arena chain. */
+typedef struct { const char *fn; const char *file; long long line; } MndTraceFrame;
+static void mnd_trace_enter(const char *fn, const char *file, long long line);
+static void mnd_trace_exit(void);
+static void mnd_trace_line(long long line);
+static void mnd_trace_print(void);
+
 static MndValue mnd_g_args;
 
 static void mnd_panic(const char *msg) {
     fprintf(stderr, "panic: %s\n", msg);
+    mnd_trace_print();
     exit(101);
+}
+
+static __thread MndTraceFrame mnd_trace_frames[256];
+static __thread int mnd_trace_depth = 0;
+
+static void mnd_trace_enter(const char *fn, const char *file, long long line) {
+    if (mnd_trace_depth < 256) {
+        mnd_trace_frames[mnd_trace_depth].fn = fn;
+        mnd_trace_frames[mnd_trace_depth].file = file;
+        mnd_trace_frames[mnd_trace_depth].line = line;
+    }
+    mnd_trace_depth++;
+}
+
+static void mnd_trace_exit(void) {
+    if (mnd_trace_depth > 0) mnd_trace_depth--;
+}
+
+static void mnd_trace_line(long long line) {
+    if (mnd_trace_depth > 0 && mnd_trace_depth <= 256)
+        mnd_trace_frames[mnd_trace_depth - 1].line = line;
+}
+
+static void mnd_trace_print(void) {
+    int i;
+    int top = mnd_trace_depth < 256 ? mnd_trace_depth : 256;
+    if (top <= 0) {
+        return;
+    }
+    fprintf(stderr, "stack (most recent first):\n");
+    if (mnd_trace_depth > 256) {
+        fprintf(stderr, "  ... (%d earlier frames)\n", mnd_trace_depth - 256);
+    }
+    for (i = top - 1; i >= 0; i--) {
+        fprintf(stderr, "  at %s (%s:%lld)\n", mnd_trace_frames[i].fn,
+                mnd_trace_frames[i].file, mnd_trace_frames[i].line);
+    }
 }
 
 /* v1.12: one bump arena for every VM allocation: strings, lists, dicts,
@@ -3353,6 +3405,8 @@ class CodeGen:
         self.ext_protos = []
         self.exports = []
         self.lib_mode = False
+        self.trace = False
+        self.entry_path = ""
         self.fn_arity = {}
         self.enums = []
         self.enummap = {}
@@ -3560,6 +3614,8 @@ class CodeGen:
 
     def stmt(self, node, out=None):
         out = self.main if out is None else out
+        if self.trace:
+            out.append("mnd_trace_line(%d);" % mandela.stmt_line(node))
         tag = node[0]
         if tag == "defer":
             self.fndefers[-1].append(node[1])
@@ -3583,9 +3639,13 @@ class CodeGen:
                 out.append("MndValue %s = %s;" % (
                     rv, self.expr(node[1], want=self.cur_ret[-1])))
                 self.emit_defers(out)
+                if self.trace:
+                    out.append("mnd_trace_exit();")
                 out.append("return %s;" % rv)
             else:
                 self.emit_defers(out)
+                if self.trace:
+                    out.append("mnd_trace_exit();")
                 out.append("return mnd_nil_v();")
         elif tag == "if":
             self.gen_if(node, out)
@@ -4357,6 +4417,11 @@ class CodeGen:
                 self.fn_head(f), unit.prefix, name,
                 ", ".join(psigs) or "void")
         self.bodies.append(sig + " {")
+        tname = name if sname is None else sname + "." + name
+        tfile = unit.path or self.entry_path
+        self.trace = True
+        self.bodies.append('mnd_trace_enter("%s", "%s", %d);' % (
+            c_str_text(tname), c_str_text(tfile), f[5]))
         if arith:
             self.bodies.append("    " + arith)
         for d in decls:
@@ -4365,8 +4430,10 @@ class CodeGen:
         for s in body:
             self.stmt(s, self.bodies)
         self.emit_defers(self.bodies)
+        self.bodies.append("mnd_trace_exit();")
         self.bodies.append("    return mnd_nil_v();")
         self.bodies.append("}")
+        self.trace = False
         self.fndefers.pop()
         self.pop_scope()
         self.cur_ret.pop()
@@ -4631,11 +4698,14 @@ class CodeGen:
         for d in decls:
             lam_body.append("    " + d)
         self.fndefers.append([])
+        saved_trace = self.trace
+        self.trace = False
         for s in body:
             self.stmt(s, lam_body)
         self.emit_defers(lam_body)
         lam_body.append("    return mnd_nil_v();")
         lam_body.append("}")
+        self.trace = saved_trace
         self.fndefers.pop()
         self.pop_scope()
         self.cur_ret.pop()
@@ -4666,6 +4736,7 @@ class CodeGen:
         self.bodies.append("}")
 
     def generate(self, prog):
+        self.entry_path = prog.entry.path
         for u in prog.order:
             self.collect(u)
         for u in prog.order:

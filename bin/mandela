@@ -52,7 +52,7 @@ native_bin() {
 usage() {
     echo "Mandela v1.40"
     echo "usage: mandela <run|check|build|deps|lex|ast|version> <file.mnd> [args...]"
-    echo "       mandela build <file.mnd> [-o out] [--emit c|asm|bin|lib] [--static] [--minsize]"
+    echo "       mandela build <file.mnd> [-o out] [--emit c|asm|bin|lib] [--static] [--minsize] [--debug]"
     echo "       mandela build --backend native <file.mnd> [-o out] [--target x86_64-linux|aarch64-linux]"
     echo "       mandela build --freestanding <file.mnd> [-o out] [--target x86_64-linux|aarch64-linux]"
     echo "       mandela version"
@@ -597,7 +597,7 @@ case "$cmd" in
         exec python3 "$HOST" "$f" -- "$@"
         ;;
     build)
-        f=""; out=""; emit="bin"; tgt=""; freestanding=0
+        f=""; out=""; emit="bin"; tgt=""; freestanding=0; debug=0
         args=("$@")
         i=0
         while [ $i -lt ${#args[@]} ]; do
@@ -612,6 +612,7 @@ case "$cmd" in
                 --static) LINKARGS="$LINKARGS -static"; i=$((i+1));;
                 --minsize) BFLAGS="-Os -ffunction-sections -fdata-sections"; LSTRIP="-s -Wl,--gc-sections"; i=$((i+1));;
                 --freestanding) freestanding=1; i=$((i+1));;
+                --debug) debug=1; i=$((i+1));;
                 -l) LINKARGS="$LINKARGS -l${args[$((i+1))]:-}"; i=$((i+2));;
                 -L) LINKARGS="$LINKARGS -L${args[$((i+1))]:-}"; i=$((i+2));;
                 -l*|-L*) LINKARGS="$LINKARGS $a"; i=$((i+1));;
@@ -633,6 +634,10 @@ case "$cmd" in
                     echo "error: the native backend builds freestanding executables; shared libraries use the C backend" >&2
                     exit 1
                 fi
+                if [ "$debug" = "1" ]; then
+                    echo "error: debug builds keep C debug info and need the C backend; the native backend produces freestanding ELF" >&2
+                    exit 1
+                fi
                 nargs=()
                 prev=""
                 seen_f=0
@@ -650,6 +655,29 @@ case "$cmd" in
         esac
         base="$out"
         if [ -z "$base" ]; then base="${f%.mnd}"; fi
+        if [ "$debug" = "1" ]; then
+            if [ "$emit" != "bin" ]; then
+                echo "error: --debug applies to executable builds" >&2
+                exit 1
+            fi
+            nb="$(native_bin)" || nb=""
+            [ -n "$nb" ] || {
+                echo "error: the self-hosted compiler is not built yet; run make bootstrap" >&2
+                exit 1
+            }
+            NB="$nb"
+            command -v "$CC_BIN" >/dev/null 2>&1 || {
+                echo "error: cannot find a C compiler (\`$CC_BIN\`); set \$CC" >&2
+                exit 1
+            }
+            wrapper_check "$f"
+            "$nb" build "$f" > "$base.c"
+            "$CC_BIN" -O0 -g -fno-omit-frame-pointer -o "$base" "$base.c" -lm $LINKARGS 1>&2 || {
+                echo "error: C compiler failed while building '$base'" >&2
+                exit 1
+            }
+            exit 0
+        fi
         nb="$(native_bin)" || nb=""
         if [ -n "$nb" ]; then
             NB="$nb"
