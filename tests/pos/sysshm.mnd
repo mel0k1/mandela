@@ -1,0 +1,21 @@
+def main():
+    shm_unlink("mnd_sysshm_probe")
+    let fd = shm_create("mnd_sysshm_probe", 64)
+    let addr = shm_map(fd, 64, true)
+    shm_set_i64(addr, 0, 1234)
+    shm_set_i64(addr, 1, -7)
+    let same = shm_map(fd, 64, true)
+    print(shm_get_i64(same, 1))
+    shm_unmap(same)
+    shm_unmap(addr)
+    let fd2 = shm_create("mnd_sysshm_probe", 64)
+    let ro = shm_map(fd2, 64, false)
+    print(shm_get_i64(ro, 0))
+    print(shm_get_i64(ro, 1))
+    shm_unmap(ro)
+    shm_unlink("mnd_sysshm_probe")
+    fd_close(fd)
+    fd_close(fd2)
+    return
+
+main()

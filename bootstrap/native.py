@@ -314,7 +314,15 @@ class Lowering:
                         "list_dir", "file_size", "rename_file",
                         "remove_file", "bytes_new", "bytes_len",
                         "bytes_get", "bytes_set", "str_to_bytes",
-                        "bytes_to_str", "read_chunk", "write_stdout"):
+                        "bytes_to_str", "read_chunk", "write_stdout", "tcp_listen", "tcp_accept",
+                        "tcp_connect", "sock_port", "unix_listen",
+                        "unix_connect", "sock_send", "sock_recv",
+                        "fd_read", "fd_write", "fd_close",
+                        "sig_watch", "sig_last", "sig_default",
+                        "raise_sig", "pid_kill", "shm_create",
+                        "shm_map", "shm_unmap", "shm_unlink",
+                        "shm_get_i64", "shm_set_i64", "poll_read",
+                        "poll_write", "poll_many", "pipe_pair"):
                 raise NativeError("native backend: `%s` is not supported yet"
                                   % name, ln)
             for a in n[2]:

@@ -1,0 +1,36 @@
+def srv(lfd: int):
+    let c = tcp_accept(lfd)
+    let got = sock_recv(c, 64)
+    sock_send(c, got)
+    fd_close(c)
+    return
+
+def usrv(lfd: int):
+    let c = tcp_accept(lfd)
+    let got = sock_recv(c, 64)
+    sock_send(c, got)
+    fd_close(c)
+    return
+
+def main():
+    let lfd = tcp_listen(0)
+    let port = sock_port(lfd)
+    let h = spawn(srv, lfd)
+    let c = tcp_connect("127.0.0.1", port)
+    sock_send(c, str_to_bytes("tcp-roundtrip"))
+    print(bytes_to_str(sock_recv(c, 64)))
+    fd_close(c)
+    join(h)
+    fd_close(lfd)
+    let ul = unix_listen("/tmp/mnd_sysnet.sock")
+    let uh = spawn(usrv, ul)
+    let uc = unix_connect("/tmp/mnd_sysnet.sock")
+    sock_send(uc, str_to_bytes("unix-roundtrip"))
+    print(bytes_to_str(sock_recv(uc, 64)))
+    fd_close(uc)
+    join(uh)
+    fd_close(ul)
+    remove_file("/tmp/mnd_sysnet.sock")
+    return
+
+main()

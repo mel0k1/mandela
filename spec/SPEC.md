@@ -2033,3 +2033,49 @@ vendored package is therefore just a module tree — `import jsonkit`
 finds `vendor/jsonkit/__init__.mnd`. Git clones are cached per source
 and reference under `~/.cache/mandela/pkg` (or `MANDELA_PKG_CACHE`),
 so repeated locks and builds do not re-fetch.
+
+## 28. System library round two: sockets, signals, shared memory, poll (v1.43)
+
+Twenty-four builtins complete the systems story of v1.35-v1.40. They
+all exist in the compiled runtime and in the interpreter; the direct
+machine-code backend reports them as unsupported, like the rest of the
+syscall-backed builtins.
+
+**Sockets.** `tcp_listen(port)` binds 127.0.0.1 (SO_REUSEADDR) and
+returns a listening fd, `sock_port(fd)` reports the bound port (0 for
+a UNIX socket), `tcp_connect(host, port)` walks getaddrinfo, and
+`tcp_accept(fd)` returns a connection fd. `unix_listen(path)` and
+`unix_connect(path)` speak AF_UNIX over the same accept/send/recv
+calls. `sock_send(fd, bytes)` sends fully (MSG_NOSIGNAL, so a closed
+peer raises no SIGPIPE), `sock_recv(fd, max)` returns up to max bytes
+as bytes - empty bytes mean EOF. `fd_read`/`fd_write`/`fd_close` are
+the plain read(2)/write(2)/close(2) layer for pipes and files.
+All blocking calls retry on EINTR.
+
+**Signals.** The model is polling, not interruption: `sig_watch(sig)`
+installs a catcher for 1, 2, 10, 12, 15 (SIGHUP, SIGINT, SIGTERM,
+SIGUSR1, SIGUSR2) that stores the number in a `volatile sig_atomic_t`,
+`sig_last()` reads it, `raise_sig(sig)` and `pid_kill(pid, sig)` send,
+`sig_default(sig)` restores the disposition. No handler code runs
+inside the signal mask, so nothing in the language is async-signal
+unsafe. In the interpreter the whole program lives in a worker thread
+(for the large stack), so handler registration is dispatched to the
+python main thread through a queue - the same polling semantics.
+
+**Shared memory.** `shm_create(name, size)` opens
+`/dev/shm/name` (POSIX shm_open), truncates it and returns an fd;
+`shm_map(fd, size, writable)` maps it MAP_SHARED and returns a handle,
+`shm_get_i64`/`shm_set_i64` move aligned 64-bit words by index,
+`shm_unmap(handle)` unmaps, `shm_unlink(name)` removes the object.
+The runtime keeps a handle-to-size registry, so bounds are checked on
+every access and a read-only map refuses nothing that a write map
+refuses - the kernel enforces protection. The interpreter maps the
+same /dev/shm files, so both runtimes agree on object identity.
+
+**Evented IO.** `pipe_pair()` returns `[rfd, wfd]`,
+`poll_read(fd, timeout_ms)` and `poll_write(fd, timeout_ms)` answer
+1/0 (ready/timeout), and `poll_many(read_fds, write_fds, timeout_ms)`
+takes two lists and returns a mask per input fd in order: bit 0 read
+ready, bit 1 write ready (POLLERR and POLLHUP count as ready, so a
+closed peer never spins). A negative timeout blocks indefinitely;
+the lists may be empty.

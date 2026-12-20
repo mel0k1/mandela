@@ -203,6 +203,15 @@ RUNTIME_C = r'''/* ---- Mandela runtime (v0.5) ---------------------------------
 #include <unistd.h>
 #include <sys/wait.h>
 #include <dirent.h>
+#include <errno.h>
+#include <poll.h>
+#include <signal.h>
+#include <sys/socket.h>
+#include <sys/mman.h>
+#include <sys/un.h>
+#include <netinet/in.h>
+#include <netdb.h>
+#include <fcntl.h>
 
 typedef struct MndStr MndStr;
 typedef struct MndList MndList;
@@ -2344,6 +2353,450 @@ static MndValue mnd_bi_mono_millis(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return mnd_int_v((int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+}
+
+
+/* ---- v1.43: sockets, signals, shared memory, poll --------------- */
+
+static int64_t mnd_fd_arg(MndValue v, const char *who) {
+    if (v.tag != MND_INT)
+        mnd_panic(who);
+    return v.u.i;
+}
+
+static MndBytes *mnd_bytes_arg(MndValue v, const char *who) {
+    if (v.tag != MND_BYTES)
+        mnd_panic(who);
+    return v.u.by;
+}
+
+static MndValue mnd_bi_tcp_listen(MndValue port) {
+    int64_t p = mnd_as_i64(port);
+    if (p < 0 || p > 65535)
+        mnd_panic("tcp_listen: port must be in 0..65535");
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0)
+        mnd_panic("tcp_listen: socket failed");
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    struct sockaddr_in sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sin_family = AF_INET;
+    sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    sa.sin_port = htons((uint16_t)p);
+    if (bind(fd, (struct sockaddr *)&sa, sizeof(sa)) != 0) {
+        close(fd);
+        mnd_panic("tcp_listen: bind failed");
+    }
+    if (listen(fd, 64) != 0) {
+        close(fd);
+        mnd_panic("tcp_listen: listen failed");
+    }
+    return mnd_int_v(fd);
+}
+
+static MndValue mnd_bi_tcp_accept(MndValue fdv) {
+    int fd = (int)mnd_fd_arg(fdv, "tcp_accept expects an int fd");
+    for (;;) {
+        int c = (int)accept(fd, NULL, NULL);
+        if (c >= 0)
+            return mnd_int_v(c);
+        if (errno != EINTR)
+            mnd_panic("tcp_accept: failed");
+    }
+}
+
+static MndValue mnd_bi_tcp_connect(MndValue host, MndValue port) {
+    if (host.tag != MND_STR)
+        mnd_panic("tcp_connect expects a str host");
+    int64_t p = mnd_as_i64(port);
+    if (p <= 0 || p > 65535)
+        mnd_panic("tcp_connect: port must be in 1..65535");
+    char pstr[16];
+    snprintf(pstr, sizeof(pstr), "%d", (int)p);
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    struct addrinfo *res = NULL;
+    if (getaddrinfo(host.u.s->data, pstr, &hints, &res) != 0 || res == NULL)
+        mnd_panic("tcp_connect: cannot resolve host");
+    int fd = -1;
+    for (struct addrinfo *ai = res; ai != NULL; ai = ai->ai_next) {
+        fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        if (fd < 0)
+            continue;
+        if (connect(fd, ai->ai_addr, ai->ai_addrlen) == 0)
+            break;
+        close(fd);
+        fd = -1;
+    }
+    freeaddrinfo(res);
+    if (fd < 0)
+        mnd_panic("tcp_connect: cannot connect");
+    return mnd_int_v(fd);
+}
+
+static MndValue mnd_bi_unix_listen(MndValue pathv) {
+    if (pathv.tag != MND_STR)
+        mnd_panic("unix_listen expects a str path");
+    const char *p = pathv.u.s->data;
+    if (strlen(p) == 0 || strlen(p) >= 108)
+        mnd_panic("unix_listen: path is empty or too long");
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0)
+        mnd_panic("unix_listen: socket failed");
+    unlink(p);
+    struct sockaddr_un sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sun_family = AF_UNIX;
+    strncpy(sa.sun_path, p, sizeof(sa.sun_path) - 1);
+    if (bind(fd, (struct sockaddr *)&sa, sizeof(sa)) != 0) {
+        close(fd);
+        mnd_panic("unix_listen: bind failed");
+    }
+    if (listen(fd, 64) != 0) {
+        close(fd);
+        mnd_panic("unix_listen: listen failed");
+    }
+    return mnd_int_v(fd);
+}
+
+static MndValue mnd_bi_unix_connect(MndValue pathv) {
+    if (pathv.tag != MND_STR)
+        mnd_panic("unix_connect expects a str path");
+    const char *p = pathv.u.s->data;
+    if (strlen(p) == 0 || strlen(p) >= 108)
+        mnd_panic("unix_connect: path is empty or too long");
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0)
+        mnd_panic("unix_connect: socket failed");
+    struct sockaddr_un sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sun_family = AF_UNIX;
+    strncpy(sa.sun_path, p, sizeof(sa.sun_path) - 1);
+    if (connect(fd, (struct sockaddr *)&sa, sizeof(sa)) != 0) {
+        close(fd);
+        mnd_panic("unix_connect: cannot connect");
+    }
+    return mnd_int_v(fd);
+}
+
+static MndValue mnd_bi_sock_send(MndValue fdv, MndValue data) {
+    int fd = (int)mnd_fd_arg(fdv, "sock_send expects an int fd");
+    MndBytes *b = mnd_bytes_arg(data, "sock_send expects bytes");
+    size_t off = 0;
+    while (off < (size_t)b->len) {
+        ssize_t r = send(fd, b->data + off, (size_t)b->len - off, MSG_NOSIGNAL);
+        if (r < 0) {
+            if (errno == EINTR)
+                continue;
+            mnd_panic("sock_send: failed");
+        }
+        off += (size_t)r;
+    }
+    return mnd_int_v((int64_t)off);
+}
+
+static MndValue mnd_bi_sock_recv(MndValue fdv, MndValue maxv) {
+    int fd = (int)mnd_fd_arg(fdv, "sock_recv expects an int fd");
+    int64_t mx = mnd_as_i64(maxv);
+    if (mx <= 0)
+        mnd_panic("sock_recv: length must be positive");
+    MndBytes *b = (MndBytes *)mnd_alloc(sizeof(MndBytes));
+    b->len = 0;
+    b->data = (unsigned char *)mnd_alloc((size_t)mx);
+    for (;;) {
+        ssize_t r = recv(fd, b->data, (size_t)mx, 0);
+        if (r >= 0) {
+            b->len = (int64_t)r;
+            break;
+        }
+        if (errno != EINTR)
+            mnd_panic("sock_recv: failed");
+    }
+    return mnd_bytes_val(b);
+}
+
+static MndValue mnd_bi_sock_port(MndValue fdv) {
+    int fd = (int)mnd_fd_arg(fdv, "sock_port expects an int fd");
+    struct sockaddr_storage ss;
+    socklen_t sl = sizeof(ss);
+    if (getsockname(fd, (struct sockaddr *)&ss, &sl) != 0)
+        mnd_panic("sock_port: getsockname failed");
+    if (ss.ss_family == AF_INET)
+        return mnd_int_v(ntohs(((struct sockaddr_in *)&ss)->sin_port));
+    if (ss.ss_family == AF_INET6)
+        return mnd_int_v(ntohs(((struct sockaddr_in6 *)&ss)->sin6_port));
+    return mnd_int_v(0);
+}
+
+static MndValue mnd_bi_fd_read(MndValue fdv, MndValue maxv) {
+    int fd = (int)mnd_fd_arg(fdv, "fd_read expects an int fd");
+    int64_t mx = mnd_as_i64(maxv);
+    if (mx <= 0)
+        mnd_panic("fd_read: length must be positive");
+    MndBytes *b = (MndBytes *)mnd_alloc(sizeof(MndBytes));
+    b->len = 0;
+    b->data = (unsigned char *)mnd_alloc((size_t)mx);
+    for (;;) {
+        ssize_t r = read(fd, b->data, (size_t)mx);
+        if (r >= 0) {
+            b->len = (int64_t)r;
+            break;
+        }
+        if (errno != EINTR)
+            mnd_panic("fd_read: failed");
+    }
+    return mnd_bytes_val(b);
+}
+
+static MndValue mnd_bi_fd_write(MndValue fdv, MndValue data) {
+    int fd = (int)mnd_fd_arg(fdv, "fd_write expects an int fd");
+    MndBytes *b = mnd_bytes_arg(data, "fd_write expects bytes");
+    size_t off = 0;
+    while (off < (size_t)b->len) {
+        ssize_t r = write(fd, b->data + off, (size_t)b->len - off);
+        if (r < 0) {
+            if (errno == EINTR)
+                continue;
+            mnd_panic("fd_write: failed");
+        }
+        off += (size_t)r;
+    }
+    return mnd_int_v((int64_t)off);
+}
+
+static MndValue mnd_bi_fd_close(MndValue fdv) {
+    int fd = (int)mnd_fd_arg(fdv, "fd_close expects an int fd");
+    close(fd);
+    return mnd_nil_v();
+}
+
+static volatile sig_atomic_t mnd_sig_last = 0;
+
+static void mnd_sig_catcher(int sig) {
+    mnd_sig_last = sig;
+}
+
+static int mnd_sig_ok(int64_t s) {
+    return s == SIGHUP || s == SIGINT || s == SIGTERM ||
+           s == SIGUSR1 || s == SIGUSR2;
+}
+
+static MndValue mnd_bi_sig_watch(MndValue sig) {
+    int64_t s = mnd_as_i64(sig);
+    if (!mnd_sig_ok(s))
+        mnd_panic("sig_watch: unsupported signal (use 1, 2, 10, 12, 15)");
+    signal((int)s, mnd_sig_catcher);
+    return mnd_nil_v();
+}
+
+static MndValue mnd_bi_sig_last(void) {
+    return mnd_int_v((int64_t)mnd_sig_last);
+}
+
+static MndValue mnd_bi_sig_default(MndValue sig) {
+    int64_t s = mnd_as_i64(sig);
+    if (!mnd_sig_ok(s))
+        mnd_panic("sig_default: unsupported signal (use 1, 2, 10, 12, 15)");
+    signal((int)s, SIG_DFL);
+    return mnd_nil_v();
+}
+
+static MndValue mnd_bi_raise_sig(MndValue sig) {
+    int64_t s = mnd_as_i64(sig);
+    if (s < 1 || s > 31)
+        mnd_panic("raise_sig: signal must be in 1..31");
+    return mnd_int_v(raise((int)s));
+}
+
+static MndValue mnd_bi_pid_kill(MndValue pid, MndValue sig) {
+    int64_t p = mnd_as_i64(pid);
+    int64_t s = mnd_as_i64(sig);
+    if (s < 1 || s > 31)
+        mnd_panic("pid_kill: signal must be in 1..31");
+    return mnd_int_v(kill((pid_t)p, (int)s));
+}
+
+static void mnd_shm_name_ok(MndValue v, const char *who) {
+    if (v.tag != MND_STR)
+        mnd_panic(who);
+    const char *p = v.u.s->data;
+    if (strlen(p) == 0 || strlen(p) >= 200)
+        mnd_panic("shared memory name must be 1..199 chars");
+    if (strchr(p, '/'))
+        mnd_panic("shared memory name must not contain '/'");
+}
+
+
+#define MND_SHM_CAP 256
+static struct { int64_t addr; int64_t size; } mnd_shm_reg[MND_SHM_CAP];
+static int64_t mnd_shm_n = 0;
+
+static int64_t mnd_shm_find(int64_t a) {
+    for (int64_t i = 0; i < mnd_shm_n; i++)
+        if (mnd_shm_reg[i].addr == a)
+            return i;
+    mnd_panic("unknown shared memory handle");
+    return -1;
+}
+
+static MndValue mnd_bi_shm_create(MndValue name, MndValue size) {
+    mnd_shm_name_ok(name, "shm_create expects a str name");
+    int64_t sz = mnd_as_i64(size);
+    if (sz <= 0)
+        mnd_panic("shm_create: size must be positive");
+    int fd = shm_open(name.u.s->data, O_CREAT | O_RDWR, 0600);
+    if (fd < 0)
+        mnd_panic("shm_create: shm_open failed");
+    if (ftruncate(fd, (off_t)sz) != 0) {
+        close(fd);
+        mnd_panic("shm_create: ftruncate failed");
+    }
+    return mnd_int_v(fd);
+}
+
+static MndValue mnd_bi_shm_map(MndValue fdv, MndValue size, MndValue writable) {
+    int fd = (int)mnd_fd_arg(fdv, "shm_map expects an int fd");
+    int64_t sz = mnd_as_i64(size);
+    if (sz <= 0)
+        mnd_panic("shm_map: size must be positive");
+    if (writable.tag != MND_BOOL)
+        mnd_panic("shm_map expects a bool writable flag");
+    int prot = PROT_READ | (writable.u.b ? PROT_WRITE : 0);
+    void *map = mmap(NULL, (size_t)sz, prot, MAP_SHARED, fd, 0);
+    if (map == MAP_FAILED)
+        mnd_panic("shm_map: mmap failed");
+    if (mnd_shm_n >= MND_SHM_CAP)
+        mnd_panic("too many shared memory mappings");
+    mnd_shm_reg[mnd_shm_n].addr = (int64_t)(intptr_t)map;
+    mnd_shm_reg[mnd_shm_n].size = sz;
+    mnd_shm_n++;
+    return mnd_int_v((int64_t)(intptr_t)map);
+}
+
+static MndValue mnd_bi_shm_unmap(MndValue addr) {
+    int64_t a = mnd_fd_arg(addr, "shm_unmap expects an int handle");
+    int64_t i = mnd_shm_find(a);
+    if (munmap((void *)(intptr_t)a, (size_t)mnd_shm_reg[i].size) != 0)
+        mnd_panic("shm_unmap: munmap failed");
+    mnd_shm_reg[i] = mnd_shm_reg[mnd_shm_n - 1];
+    mnd_shm_n--;
+    return mnd_nil_v();
+}
+
+static MndValue mnd_bi_shm_get_i64(MndValue addr, MndValue idx) {
+    int64_t a = mnd_fd_arg(addr, "shm_get_i64 expects an int handle");
+    int64_t i = mnd_as_i64(idx);
+    int64_t r = mnd_shm_find(a);
+    if (i < 0 || i * 8 + 8 > mnd_shm_reg[r].size)
+        mnd_panic("shm_get_i64: index out of range");
+    int64_t out;
+    memcpy(&out, (char *)(intptr_t)a + i * 8, 8);
+    return mnd_int_v(out);
+}
+
+static MndValue mnd_bi_shm_set_i64(MndValue addr, MndValue idx, MndValue val) {
+    int64_t a = mnd_fd_arg(addr, "shm_set_i64 expects an int handle");
+    int64_t i = mnd_as_i64(idx);
+    int64_t v = mnd_as_i64(val);
+    int64_t r = mnd_shm_find(a);
+    if (i < 0 || i * 8 + 8 > mnd_shm_reg[r].size)
+        mnd_panic("shm_set_i64: index out of range");
+    memcpy((char *)(intptr_t)a + i * 8, &v, 8);
+    return mnd_nil_v();
+}
+
+static MndValue mnd_bi_shm_unlink(MndValue name) {
+    mnd_shm_name_ok(name, "shm_unlink expects a str name");
+    shm_unlink(name.u.s->data);
+    return mnd_nil_v();
+}
+
+static MndValue mnd_bi_poll_read(MndValue fdv, MndValue to) {
+    int fd = (int)mnd_fd_arg(fdv, "poll_read expects an int fd");
+    int64_t t = mnd_as_i64(to);
+    struct pollfd p;
+    p.fd = fd;
+    p.events = POLLIN;
+    p.revents = 0;
+    for (;;) {
+        int r = poll(&p, 1, t < 0 ? -1 : (int)t);
+        if (r > 0)
+            return mnd_int_v((p.revents & (POLLIN | POLLERR | POLLHUP)) ? 1 : 0);
+        if (r == 0)
+            return mnd_int_v(0);
+        if (errno != EINTR)
+            mnd_panic("poll_read: failed");
+    }
+}
+
+static MndValue mnd_bi_poll_write(MndValue fdv, MndValue to) {
+    int fd = (int)mnd_fd_arg(fdv, "poll_write expects an int fd");
+    int64_t t = mnd_as_i64(to);
+    struct pollfd p;
+    p.fd = fd;
+    p.events = POLLOUT;
+    p.revents = 0;
+    for (;;) {
+        int r = poll(&p, 1, t < 0 ? -1 : (int)t);
+        if (r > 0)
+            return mnd_int_v((p.revents & (POLLOUT | POLLERR | POLLHUP)) ? 1 : 0);
+        if (r == 0)
+            return mnd_int_v(0);
+        if (errno != EINTR)
+            mnd_panic("poll_write: failed");
+    }
+}
+
+static MndValue mnd_bi_poll_many(MndValue reads, MndValue writes, MndValue to) {
+    if (reads.tag != MND_LIST || writes.tag != MND_LIST)
+        mnd_panic("poll_many expects two lists of int fds");
+    int64_t t = mnd_as_i64(to);
+    int64_t n1 = reads.u.l->len;
+    int64_t n2 = writes.u.l->len;
+    int64_t total = n1 + n2;
+    struct pollfd *pf = (struct pollfd *)mnd_alloc(
+        sizeof(struct pollfd) * (size_t)(total > 0 ? total : 1));
+    for (int64_t i = 0; i < n1; i++) {
+        if (reads.u.l->items[i].tag != MND_INT)
+            mnd_panic("poll_many expects two lists of int fds");
+        pf[i].fd = (int)reads.u.l->items[i].u.i;
+        pf[i].events = POLLIN;
+        pf[i].revents = 0;
+    }
+    for (int64_t j = 0; j < n2; j++) {
+        if (writes.u.l->items[j].tag != MND_INT)
+            mnd_panic("poll_many expects two lists of int fds");
+        pf[n1 + j].fd = (int)writes.u.l->items[j].u.i;
+        pf[n1 + j].events = POLLOUT;
+        pf[n1 + j].revents = 0;
+    }
+    for (;;) {
+        int r = poll(pf, (nfds_t)total, t < 0 ? -1 : (int)t);
+        if (r >= 0)
+            break;
+        if (errno != EINTR)
+            mnd_panic("poll_many: failed");
+    }
+    MndValue *out = (MndValue *)mnd_alloc(
+        sizeof(MndValue) * (size_t)(total > 0 ? total : 1));
+    for (int64_t i = 0; i < n1; i++)
+        out[i] = mnd_int_v((pf[i].revents & (POLLIN | POLLERR | POLLHUP)) ? 1 : 0);
+    for (int64_t j = 0; j < n2; j++)
+        out[n1 + j] = mnd_int_v((pf[n1 + j].revents & (POLLOUT | POLLERR | POLLHUP)) ? 2 : 0);
+    return mnd_list_lit(total, out);
+}
+
+static MndValue mnd_bi_pipe_pair(void) {
+    int fds[2];
+    if (pipe(fds) != 0)
+        mnd_panic("pipe_pair: pipe failed");
+    MndValue items[2];
+    items[0] = mnd_int_v(fds[0]);
+    items[1] = mnd_int_v(fds[1]);
+    return mnd_list_lit(2, items);
 }
 
 static MndValue mnd_bi_env_get(MndValue name) {

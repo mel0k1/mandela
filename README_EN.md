@@ -9,8 +9,8 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.42%20packages-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-531%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v1.43%20system-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-547%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -398,6 +398,10 @@ Toolchain:
 - Packages (v1.42): a `Mandela.toml` manifest, semver dependencies
   from git or local paths, a lockfile with revision and sha256,
   vendoring into `vendor/` and an offline `mandela pkg verify`
+- System library round two (v1.43): TCP and UNIX sockets
+  (listen/accept/connect/send/recv), poll-style signals
+  (`sig_watch`/`sig_last`/`raise_sig`), POSIX shm with a handle
+  registry, `poll_read`/`poll_write`/`poll_many` and pipes
 - A direct machine-code backend x86-64/ARM64 (`bootstrap/native.py`),
   `--emit c|asm|bin`
 - Tooling: `mandela fmt`, `mandela test` with the assert module, an LSP
@@ -458,7 +462,7 @@ Toolchain:
 | v1.40 | Exportable ABI: `export def` with C signatures for int, f64, bool and str, shared library builds via `--emit lib` with a load-time constructor |
 | v1.41 | Debug information: Mandela stack traces on panics in the interpreter and the C path, a function map with code addresses in the native backend's `.mndmap` ELF section, `--debug` keeping the generated C for gdb |
 | v1.42 | Packages: a `Mandela.toml` manifest, a lockfile with sha256, semver dependency ranges (`^`, `~`, `>=`...), `mandela pkg init/add/lock/verify`, vendoring into `vendor/` and a local git-clone cache |
-| v1.43 | System library round two: sockets, signals, shared memory, evented IO |
+| v1.43 | System library round two: TCP/UNIX sockets, polled signals, POSIX shm, poll over descriptors - 24 builtins in both runtimes |
 | v1.44 | Documentation: doc comments on declarations, a reference generator over the sources |
 | v2.0 | Stabilization: core freeze, extension audit, cross-version compatibility guarantees |
 

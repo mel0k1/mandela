@@ -1,0 +1,20 @@
+def main():
+    let p = pipe_pair()
+    let r = p[0]
+    let w = p[1]
+    print(poll_read(r, 0))
+    fd_write(w, str_to_bytes("event"))
+    print(poll_read(r, 500))
+    print(bytes_to_str(fd_read(r, 64)))
+    print(poll_read(r, 0))
+    print(poll_write(w, 0))
+    print(poll_many([r], [w], 0))
+    fd_write(w, str_to_bytes("second"))
+    print(poll_many([r], [w], 0))
+    let empty: list[int] = []
+    print(poll_many(empty, empty, 0))
+    fd_close(r)
+    fd_close(w)
+    return
+
+main()

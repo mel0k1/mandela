@@ -1,4 +1,4 @@
-VERSION ?= 1.42.0
+VERSION ?= 1.43.0
 PREFIX ?= $(HOME)/.local
 
 .PHONY: all bootstrap reference test install uninstall release version clean

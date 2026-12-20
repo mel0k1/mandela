@@ -1,0 +1,19 @@
+def main():
+    print(sig_last())
+    sig_watch(10)
+    raise_sig(10)
+    let mut spins = 0
+    while sig_last() == 0 and spins < 500000:
+        spins = spins + 1
+    print(sig_last())
+    sig_watch(15)
+    raise_sig(15)
+    let mut spins2 = 0
+    while sig_last() == 10 and spins2 < 500000:
+        spins2 = spins2 + 1
+    print(sig_last())
+    sig_default(10)
+    sig_default(15)
+    return
+
+main()

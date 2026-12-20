@@ -5,6 +5,12 @@ import ctypes
 import math
 from fractions import Fraction
 import os
+import socket as _socket
+import select as _select
+import signal as _signal
+import mmap as _mmap
+import struct as _struct
+import queue as _queue
 import subprocess
 import sys
 import time
@@ -243,6 +249,367 @@ def bi_now_millis(args, ip):
 
 def bi_mono_millis(args, ip):
     return int(time.monotonic() * 1000)
+
+_SOCKS = {}
+_SHM = {}
+_SHM_NEXT = [0x500000000000]
+_SIG_LAST = [0]
+
+_SIGQ = _queue.Queue()
+_SIGREADY = threading.Event()
+
+def _sig_ok(sig):
+    return sig in (1, 2, 15, 10, 12)
+
+
+def _sig_catcher(signum, frame):
+    _SIG_LAST[0] = signum
+
+
+def _sock_by_fd(v, who):
+    if not is_int(v):
+        raise Panic("%s expects an int fd" % who)
+    s = _SOCKS.get(v)
+    if s is None:
+        raise Panic("%s: fd %d is not a socket from this runtime" % (who, v))
+    return s
+
+
+def bi_tcp_listen(args, ip):
+    if len(args) != 1 or not is_int(args[0]):
+        raise Panic("tcp_listen() expects a port int")
+    port = args[0]
+    if port < 0 or port > 65535:
+        raise Panic("tcp_listen: port must be in 0..65535")
+    s = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
+    s.setsockopt(_socket.SOL_SOCKET, _socket.SO_REUSEADDR, 1)
+    try:
+        s.bind(("127.0.0.1", port))
+        s.listen(64)
+    except OSError as e:
+        raise Panic("tcp_listen: %s" % (e.strerror or e))
+    fd = s.fileno()
+    _SOCKS[fd] = s
+    return fd
+
+
+def bi_tcp_accept(args, ip):
+    s = _sock_by_fd(one_arg(args, "tcp_accept()"), "tcp_accept")
+    try:
+        c, _ = s.accept()
+    except OSError as e:
+        raise Panic("tcp_accept: %s" % (e.strerror or e))
+    fd = c.fileno()
+    _SOCKS[fd] = c
+    return fd
+
+
+def bi_tcp_connect(args, ip):
+    if len(args) != 2 or not isinstance(args[0], str) or not is_int(args[1]):
+        raise Panic("tcp_connect expects a str host and an int port")
+    last = None
+    for ai in _socket.getaddrinfo(args[0], args[1], 0, _socket.SOCK_STREAM):
+        s = None
+        try:
+            s = _socket.socket(ai[0], ai[1], ai[2])
+            s.connect(ai[4])
+            fd = s.fileno()
+            _SOCKS[fd] = s
+            return fd
+        except OSError as e:
+            last = e
+            if s is not None:
+                s.close()
+    raise Panic("tcp_connect: cannot connect (%s)" % (last or "no routes"))
+
+
+def bi_unix_listen(args, ip):
+    v = one_arg(args, "unix_listen()")
+    if not isinstance(v, str):
+        raise Panic("unix_listen expects a str path")
+    try:
+        os.unlink(v)
+    except (FileNotFoundError, IsADirectoryError):
+        pass
+    s = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+    try:
+        s.bind(v)
+        s.listen(64)
+    except OSError as e:
+        raise Panic("unix_listen: %s" % (e.strerror or e))
+    fd = s.fileno()
+    _SOCKS[fd] = s
+    return fd
+
+
+def bi_unix_connect(args, ip):
+    v = one_arg(args, "unix_connect()")
+    if not isinstance(v, str):
+        raise Panic("unix_connect expects a str path")
+    s = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+    try:
+        s.connect(v)
+    except OSError as e:
+        raise Panic("unix_connect: %s" % (e.strerror or e))
+    fd = s.fileno()
+    _SOCKS[fd] = s
+    return fd
+
+
+def bi_sock_send(args, ip):
+    if len(args) != 2:
+        raise Panic("sock_send() expects an fd and bytes")
+    s = _sock_by_fd(args[0], "sock_send")
+    b = _bytes_arg(args[1], "sock_send")
+    try:
+        return s.send(b.buf, getattr(_socket, "MSG_NOSIGNAL", 0))
+    except OSError as e:
+        raise Panic("sock_send: %s" % (e.strerror or e))
+
+
+def bi_sock_recv(args, ip):
+    if len(args) != 2 or not is_int(args[0]) or not is_int(args[1]):
+        raise Panic("sock_recv() expects an fd and a length")
+    if args[1] <= 0:
+        raise Panic("sock_recv: length must be positive")
+    s = _sock_by_fd(args[0], "sock_recv")
+    try:
+        data = s.recv(args[1])
+    except OSError as e:
+        raise Panic("sock_recv: %s" % (e.strerror or e))
+    return PyBytes(bytearray(data))
+
+
+def bi_sock_port(args, ip):
+    s = _sock_by_fd(one_arg(args, "sock_port()"), "sock_port")
+    sa = s.getsockname()
+    if isinstance(sa, tuple) and len(sa) > 1 and isinstance(sa[1], int):
+        return sa[1]
+    return 0
+
+
+def bi_fd_read(args, ip):
+    if len(args) != 2 or not is_int(args[0]) or not is_int(args[1]):
+        raise Panic("fd_read() expects an fd and a length")
+    if args[1] <= 0:
+        raise Panic("fd_read: length must be positive")
+    try:
+        data = os.read(args[0], args[1])
+    except OSError as e:
+        raise Panic("fd_read: %s" % (e.strerror or e))
+    return PyBytes(bytearray(data))
+
+
+def bi_fd_write(args, ip):
+    if len(args) != 2 or not is_int(args[0]):
+        raise Panic("fd_write() expects an fd and bytes")
+    b = _bytes_arg(args[1], "fd_write")
+    try:
+        return os.write(args[0], b.buf)
+    except OSError as e:
+        raise Panic("fd_write: %s" % (e.strerror or e))
+
+
+def bi_fd_close(args, ip):
+    fd = one_arg(args, "fd_close()")
+    if not is_int(fd):
+        raise Panic("fd_close expects an int fd")
+    s = _SOCKS.pop(fd, None)
+    if s is not None:
+        s.close()
+        return None
+    try:
+        os.close(fd)
+    except OSError:
+        pass
+    return None
+
+
+def _sig_dispatch(kind, sig):
+    """Register a handler in the python main thread; the program itself
+    runs in a worker thread for the large stack."""
+    if threading.current_thread() is threading.main_thread():
+        _signal.signal(sig, _sig_catcher if kind == "reg"
+                       else _signal.SIG_DFL)
+        return
+    _SIGQ.put((kind, sig))
+    _SIGREADY.wait(2.0)
+    _SIGREADY.clear()
+
+
+def bi_sig_watch(args, ip):
+    sig = one_arg(args, "sig_watch()")
+    if not is_int(sig):
+        raise Panic("sig_watch expects an int signal number")
+    if not _sig_ok(sig):
+        raise Panic("sig_watch: unsupported signal (use 1, 2, 10, 12, 15)")
+    _sig_dispatch("reg", sig)
+    return None
+
+
+def bi_sig_last(args, ip):
+    return _SIG_LAST[0]
+
+
+def bi_sig_default(args, ip):
+    sig = one_arg(args, "sig_default()")
+    if not is_int(sig):
+        raise Panic("sig_default expects an int signal number")
+    if not _sig_ok(sig):
+        raise Panic("sig_default: unsupported signal (use 1, 2, 10, 12, 15)")
+    _sig_dispatch("def", sig)
+    return None
+
+
+def bi_raise_sig(args, ip):
+    sig = one_arg(args, "raise_sig()")
+    if not is_int(sig) or sig < 1 or sig > 31:
+        raise Panic("raise_sig: signal must be in 1..31")
+    os.kill(os.getpid(), sig)
+    return 0
+
+
+def bi_pid_kill(args, ip):
+    if len(args) != 2 or not is_int(args[0]) or not is_int(args[1]):
+        raise Panic("pid_kill expects two ints")
+    try:
+        os.kill(args[0], args[1])
+        return 0
+    except OSError:
+        return -1
+
+
+def bi_shm_create(args, ip):
+    if len(args) != 2 or not isinstance(args[0], str) or not is_int(args[1]):
+        raise Panic("shm_create() expects a str name and an int size")
+    name = args[0]
+    if not name or "/" in name:
+        raise Panic("shm_create: name must not be empty or contain '/'")
+    if args[1] <= 0:
+        raise Panic("shm_create: size must be positive")
+    fd = os.open("/dev/shm/" + name, os.O_CREAT | os.O_RDWR, 0o600)
+    os.ftruncate(fd, args[1])
+    return fd
+
+
+def bi_shm_map(args, ip):
+    if len(args) != 3 or not is_int(args[0]) or not is_int(args[1]) \
+            or not isinstance(args[2], bool):
+        raise Panic("shm_map() expects an fd, a size and a bool")
+    if args[1] <= 0:
+        raise Panic("shm_map: size must be positive")
+    prot = _mmap.PROT_READ | (_mmap.PROT_WRITE if args[2] else 0)
+    m = _mmap.mmap(args[0], args[1], prot=prot)
+    addr = _SHM_NEXT[0]
+    _SHM_NEXT[0] += 0x100000
+    _SHM[addr] = (m, args[1])
+    return addr
+
+
+def bi_shm_unmap(args, ip):
+    addr = one_arg(args, "shm_unmap()")
+    if not is_int(addr):
+        raise Panic("shm_unmap expects an int handle")
+    rec = _SHM.pop(addr, None)
+    if rec is None:
+        raise Panic("shm_unmap: unknown handle %d" % addr)
+    rec[0].close()
+    return None
+
+
+def _shm_view(addr, idx, who):
+    rec = _SHM.get(addr)
+    if rec is None:
+        raise Panic("%s: unknown handle %d" % (who, addr))
+    off = idx * 8
+    if off < 0 or off + 8 > rec[1]:
+        raise Panic("%s: index out of range" % who)
+    return rec[0], off
+
+
+def bi_shm_get_i64(args, ip):
+    if len(args) != 2 or not is_int(args[0]) or not is_int(args[1]):
+        raise Panic("shm_get_i64() expects a handle and an index")
+    m, off = _shm_view(args[0], args[1], "shm_get_i64")
+    return _struct.unpack_from("<q", m, off)[0]
+
+
+def bi_shm_set_i64(args, ip):
+    if len(args) != 3 or not is_int(args[0]) or not is_int(args[1]) \
+            or not is_int(args[2]):
+        raise Panic("shm_set_i64() expects a handle, an index and a value")
+    m, off = _shm_view(args[0], args[1], "shm_set_i64")
+    _struct.pack_into("<q", m, off, args[2])
+    return None
+
+
+def bi_shm_unlink(args, ip):
+    v = one_arg(args, "shm_unlink()")
+    if not isinstance(v, str):
+        raise Panic("shm_unlink expects a str name")
+    try:
+        os.unlink("/dev/shm/" + v)
+    except FileNotFoundError:
+        pass
+    return None
+
+
+def _poll_mask(events, mask):
+    return 1 if any(ev & mask for _, ev in events) else 0
+
+
+def bi_poll_read(args, ip):
+    if len(args) != 2 or not is_int(args[0]) or not is_int(args[1]):
+        raise Panic("poll_read() expects an fd and a timeout")
+    p = _select.poll()
+    p.register(args[0], _select.POLLIN)
+    t = None if args[1] < 0 else args[1]
+    return _poll_mask(p.poll(t), _select.POLLIN | _select.POLLERR
+                      | _select.POLLHUP)
+
+
+def bi_poll_write(args, ip):
+    if len(args) != 2 or not is_int(args[0]) or not is_int(args[1]):
+        raise Panic("poll_write() expects an fd and a timeout")
+    p = _select.poll()
+    p.register(args[0], _select.POLLOUT)
+    t = None if args[1] < 0 else args[1]
+    return _poll_mask(p.poll(t), _select.POLLOUT | _select.POLLERR
+                      | _select.POLLHUP)
+
+
+def bi_poll_many(args, ip):
+    if len(args) != 3 or not is_int(args[2]):
+        raise Panic("poll_many() expects two fd lists and a timeout")
+    for lst in (args[0], args[1]):
+        if not isinstance(lst, list):
+            raise Panic("poll_many expects two lists of int fds")
+        for fd in lst:
+            if not is_int(fd):
+                raise Panic("poll_many expects two lists of int fds")
+    p = _select.poll()
+    for fd in args[0]:
+        p.register(fd, _select.POLLIN)
+    for fd in args[1]:
+        p.register(fd, _select.POLLOUT)
+    t = None if args[2] < 0 else args[2]
+    ready = {}
+    for fd, ev in p.poll(t):
+        ready[fd] = ev
+    out = []
+    for fd in args[0]:
+        out.append(1 if ready.get(fd, 0) & (_select.POLLIN | _select.POLLERR
+                                            | _select.POLLHUP) else 0)
+    for fd in args[1]:
+        out.append(2 if ready.get(fd, 0) & (_select.POLLOUT | _select.POLLERR
+                                            | _select.POLLHUP) else 0)
+    return out
+
+
+def bi_pipe_pair(args, ip):
+    r, w = os.pipe()
+    return [r, w]
+
 
 def bi_env_get(args, ip):
     v = one_arg(args, "env_get()")
@@ -3058,6 +3425,20 @@ BUILTINS = {
     "atomic_new": bi_atomic_new, "atomic_add": bi_atomic_add,
     "atomic_get": bi_atomic_get, "atomic_set": bi_atomic_set,
     "now_millis": bi_now_millis, "mono_millis": bi_mono_millis,
+    "tcp_listen": bi_tcp_listen, "tcp_accept": bi_tcp_accept,
+    "tcp_connect": bi_tcp_connect, "sock_port": bi_sock_port,
+    "unix_listen": bi_unix_listen, "unix_connect": bi_unix_connect,
+    "sock_send": bi_sock_send, "sock_recv": bi_sock_recv,
+    "fd_read": bi_fd_read, "fd_write": bi_fd_write,
+    "fd_close": bi_fd_close,
+    "sig_watch": bi_sig_watch, "sig_last": bi_sig_last,
+    "sig_default": bi_sig_default, "raise_sig": bi_raise_sig,
+    "pid_kill": bi_pid_kill,
+    "shm_create": bi_shm_create, "shm_map": bi_shm_map,
+    "shm_unmap": bi_shm_unmap, "shm_unlink": bi_shm_unlink,
+    "shm_get_i64": bi_shm_get_i64, "shm_set_i64": bi_shm_set_i64,
+    "poll_read": bi_poll_read, "poll_write": bi_poll_write,
+    "poll_many": bi_poll_many, "pipe_pair": bi_pipe_pair,
     "env_get": bi_env_get, "env_set": bi_env_set,
     "exec": bi_exec, "exec_capture": bi_exec_capture,
     "list_dir": bi_list_dir, "file_size": bi_file_size,
@@ -4224,9 +4605,24 @@ def main():
             sys.stderr.write("fatal: internal bootstrap error: %s: %s\n"
                              % (type(e).__name__, e))
             holder["code"] = 1
+        finally:
+            _SIGQ.put(("done", 0))
 
     t = threading.Thread(target=worker)
     t.start()
+    while t.is_alive():
+        try:
+            kind, sig = _SIGQ.get(timeout=0.05)
+        except _queue.Empty:
+            continue
+        if kind == "done":
+            break
+        try:
+            _signal.signal(sig, _sig_catcher if kind == "reg"
+                           else _signal.SIG_DFL)
+        except (ValueError, OSError):
+            pass
+        _SIGREADY.set()
     t.join()
     sys.exit(holder["code"])
 

@@ -53,6 +53,14 @@ let CK_BUILTINS = ["print", "eprint", "len", "str", "int", "f64", "chr", "ord",
                    "rename_file", "remove_file", "bytes_new", "bytes_len",
                    "bytes_get", "bytes_set", "str_to_bytes", "bytes_to_str",
                    "read_chunk", "write_stdout",
+"tcp_listen", "tcp_accept", "tcp_connect", "sock_port",
+                   "unix_listen", "unix_connect", "sock_send",
+                   "sock_recv", "fd_read", "fd_write", "fd_close",
+                   "sig_watch", "sig_last", "sig_default",
+                   "raise_sig", "pid_kill", "shm_create",
+                   "shm_map", "shm_unmap", "shm_unlink",
+                   "shm_get_i64", "shm_set_i64", "poll_read",
+                   "poll_write", "poll_many", "pipe_pair",
                    "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64",
                    "alloc_new", "alloc_alloc", "alloc_reset", "alloc_free",
                    "alloc_total", "union_active"]
@@ -3990,6 +3998,101 @@ def ck_call(node: Node) -> str:
     if name == "mono_millis":
         ck_arity(0, n, pos)
         return "int"
+    if name == "tcp_listen":
+        ck_arity(1, n, pos)
+        ck_typed_arg(args[0], "int")
+        return "int"
+    if name == "tcp_accept":
+        ck_arity(1, n, pos)
+        ck_typed_arg(args[0], "int")
+        return "int"
+    if name == "tcp_connect":
+        ck_arity(2, n, pos)
+        ck_typed_arg(args[0], "str")
+        ck_typed_arg(args[1], "int")
+        return "int"
+    if name == "sock_port":
+        ck_arity(1, n, pos)
+        ck_typed_arg(args[0], "int")
+        return "int"
+    if name == "unix_listen" or name == "unix_connect":
+        ck_arity(1, n, pos)
+        ck_typed_arg(args[0], "str")
+        return "int"
+    if name == "sock_send" or name == "fd_write":
+        ck_arity(2, n, pos)
+        ck_typed_arg(args[0], "int")
+        ck_typed_arg(args[1], "bytes")
+        return "int"
+    if name == "sock_recv" or name == "fd_read":
+        ck_arity(2, n, pos)
+        ck_typed_arg(args[0], "int")
+        ck_typed_arg(args[1], "int")
+        return "bytes"
+    if name == "fd_close":
+        ck_arity(1, n, pos)
+        ck_typed_arg(args[0], "int")
+        return "nil"
+    if name == "sig_watch" or name == "sig_default":
+        ck_arity(1, n, pos)
+        ck_typed_arg(args[0], "int")
+        return "nil"
+    if name == "sig_last":
+        ck_arity(0, n, pos)
+        return "int"
+    if name == "raise_sig":
+        ck_arity(1, n, pos)
+        ck_typed_arg(args[0], "int")
+        return "int"
+    if name == "pid_kill":
+        ck_arity(2, n, pos)
+        ck_typed_arg(args[0], "int")
+        ck_typed_arg(args[1], "int")
+        return "int"
+    if name == "shm_create":
+        ck_arity(2, n, pos)
+        ck_typed_arg(args[0], "str")
+        ck_typed_arg(args[1], "int")
+        return "int"
+    if name == "shm_map":
+        ck_arity(3, n, pos)
+        ck_typed_arg(args[0], "int")
+        ck_typed_arg(args[1], "int")
+        ck_typed_arg(args[2], "bool")
+        return "int"
+    if name == "shm_unmap":
+        ck_arity(1, n, pos)
+        ck_typed_arg(args[0], "int")
+        return "nil"
+    if name == "shm_get_i64":
+        ck_arity(2, n, pos)
+        ck_typed_arg(args[0], "int")
+        ck_typed_arg(args[1], "int")
+        return "int"
+    if name == "shm_set_i64":
+        ck_arity(3, n, pos)
+        ck_typed_arg(args[0], "int")
+        ck_typed_arg(args[1], "int")
+        ck_typed_arg(args[2], "int")
+        return "nil"
+    if name == "shm_unlink":
+        ck_arity(1, n, pos)
+        ck_typed_arg(args[0], "str")
+        return "nil"
+    if name == "poll_read" or name == "poll_write":
+        ck_arity(2, n, pos)
+        ck_typed_arg(args[0], "int")
+        ck_typed_arg(args[1], "int")
+        return "int"
+    if name == "poll_many":
+        ck_arity(3, n, pos)
+        ck_typed_arg(args[0], "list[int]")
+        ck_typed_arg(args[1], "list[int]")
+        ck_typed_arg(args[2], "int")
+        return "list[int]"
+    if name == "pipe_pair":
+        ck_arity(0, n, pos)
+        return "list[int]"
     if name == "env_get":
         ck_arity(1, n, pos)
         ck_typed_arg(args[0], "str")
