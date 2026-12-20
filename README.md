@@ -9,8 +9,8 @@
 [English](README_EN.md) | Русский
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.43%20system-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-547%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v1.44%20docs-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-549%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -403,6 +403,9 @@ print(shout!("mandela"))
   (listen/accept/connect/send/recv), сигналы через опрос
   (`sig_watch`/`sig_last`/`raise_sig`), POSIX shm с реестром
   дескрипторов, `poll_read`/`poll_write`/`poll_many` и pipe
+- Документация (v1.44): `##`-доки на объявлениях и `##!` на
+  модуле, `mandela doc <файл|каталог> [-o out.md]` строит
+  Markdown-справку из исходников, `fmt` сохраняет доки
 - Прямой бэкенд машинного кода x86-64/ARM64 (`bootstrap/native.py`),
   `--emit c|asm|bin`
 - Тулинг: `mandela fmt`, `mandela test` с assert-модулем, LSP с
@@ -464,7 +467,7 @@ print(shout!("mandela"))
 | v1.41 | Отладочная информация: стек-трейсы Mandela при паниках в интерпретаторе и C-пути, карта функций с адресами в ELF-секции `.mndmap` нативного бэкенда, `--debug` с сохранённым C для gdb |
 | v1.42 | Пакеты: манифест `Mandela.toml`, lockfile с sha256, семвер-зависимости (`^`, `~`, `>=`...), `mandela pkg init/add/lock/verify`, вендоринг в `vendor/` и локальный кэш git-клонов |
 | v1.43 | Системная библиотека второго круга: TCP/UNIX-сокеты, поллинговые сигналы, POSIX shm, poll над дескрипторами — 24 встроенные функции в обоих рантаймах |
-| v1.44 | Документация: doc-комментарии на объявлениях, генератор справки из исходников |
+| v1.44 | Документация: `##`-доки на объявлениях и `##!` на модуле, `mandela doc` собирает Markdown-справку из исходников |
 | v2.0 | Стабилизация: заморозка ядра языка, аудит расширений, гарантии совместимости версий |
 
 ## Разработка

@@ -50,8 +50,9 @@ native_bin() {
 }
 
 usage() {
-    echo "Mandela v1.43"
-    echo "usage: mandela <run|check|build|deps|lex|ast|version> <file.mnd> [args...]"
+    echo "Mandela v1.44"
+    echo "usage: mandela <run|check|build|deps|lex|ast|doc|version> <file.mnd> [args...]"
+    echo "       mandela doc <file.mnd|dir> [-o out.md]"
     echo "       mandela build <file.mnd> [-o out] [--emit c|asm|bin|lib] [--static] [--minsize] [--debug]"
     echo "       mandela build --backend native <file.mnd> [-o out] [--target x86_64-linux|aarch64-linux]"
     echo "       mandela build --freestanding <file.mnd> [-o out] [--target x86_64-linux|aarch64-linux]"
@@ -520,7 +521,7 @@ case "$cmd" in
         fi
         exec python3 "$HOST" "$ENTRY" -- "$cmd" "$f"
         ;;
-    fmt|test|lsp)
+    fmt|doc|test|lsp)
         if nb="$(native_bin)"; then
             exec "$nb" "$cmd" "$@"
         fi

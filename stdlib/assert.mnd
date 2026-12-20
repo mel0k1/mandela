@@ -1,18 +1,25 @@
+##! Tiny assertion helpers for tests and invariants. Every check
+##! aborts the process with `assert failed: <msg>` when it fails.
+
+## Aborts unless `cond` holds.
 def ok(cond: bool, msg: str) -> nil:
     if not cond:
         fatal("assert failed: " + msg)
     return
 
+## Aborts unless two ints are equal.
 def eq_int(a: int, b: int) -> nil:
     if a != b:
         fatal("assert failed: expected " + str(b) + ", got " + str(a))
     return
 
+## Aborts unless two strings are equal.
 def eq_str(a: str, b: str) -> nil:
     if a != b:
         fatal("assert failed: expected \"" + b + "\", got \"" + a + "\"")
     return
 
+## Aborts unless two floats differ by no more than `eps`.
 def approx(a: f64, b: f64, eps: f64) -> nil:
     let mut d = a - b
     if d < 0.0:

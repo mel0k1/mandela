@@ -1,3 +1,8 @@
+##! In-tree test runner: `mandela test [dir|file ...]` executes every
+##! `test_*.mnd` / `*_test.mnd` file under the given targets and
+##! prints one `ok`/`FAIL` line per test.
+
+## Does a file name look like a test case?
 def ts_is_test(name: str) -> bool:
     if len(name) < 5 or substr(name, len(name) - 4, 4) != ".mnd":
         return false
@@ -7,6 +12,7 @@ def ts_is_test(name: str) -> bool:
         return true
     return false
 
+## Collect test files under `dir` recursively into `out`.
 def ts_walk(dir: str, out: list[str]):
     for e in list_dir(dir):
         let p = dir + "/" + e
@@ -16,6 +22,7 @@ def ts_walk(dir: str, out: list[str]):
             push(out, p)
     return
 
+## Run one test file through the wrapper; true when it exits 0.
 def ts_run_one(path: str) -> bool:
     let exe = env_get("MANDALA_EXE")
     if exe == "":
@@ -23,6 +30,7 @@ def ts_run_one(path: str) -> bool:
         return false
     return exec([exe, "run", path]) == 0
 
+## CLI entry: `mandela test [targets...]`, `.` by default.
 def ts_cli(a: list[str]):
     let mut targets: list[str] = []
     let mut i = 1

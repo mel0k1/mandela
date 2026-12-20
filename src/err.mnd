@@ -1,21 +1,29 @@
+##! Compiler diagnostics: source spans rendered with carets, the
+##! `file:line:col` header shared by errors and warnings.
+
 let mut src_path = ""
 let mut src_lines: list[str] = []
 
+## Remember the file being compiled, for span rendering.
 def err_set_source(path: str, lines: list[str]):
     src_path = path
     src_lines = lines
 
+## Path of the file currently being compiled.
 def err_cur_path() -> str:
     return src_path
 
+## Source lines of the file currently being compiled.
 def err_cur_lines() -> list[str]:
     return src_lines
 
+## `error[E0308]: ...` or `warning: ...` header line.
 def err_head(kind: str, code: str, msg: str) -> str:
     if code == "":
         return kind + ": " + msg
     return kind + "[" + code + "]: " + msg
 
+## The `--> file:line:col` pointer plus the source line and caret.
 def err_span(line: int, col: int) -> str:
     let ln = str(line)
     let mut pad = ""

@@ -9,8 +9,8 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.43%20system-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-547%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v1.44%20docs-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-549%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -402,6 +402,9 @@ Toolchain:
   (listen/accept/connect/send/recv), poll-style signals
   (`sig_watch`/`sig_last`/`raise_sig`), POSIX shm with a handle
   registry, `poll_read`/`poll_write`/`poll_many` and pipes
+- Documentation (v1.44): `##` docs on declarations and `##!` on
+  the module, `mandela doc <file|dir> [-o out.md]` builds a
+  Markdown reference from sources, `fmt` keeps the docs
 - A direct machine-code backend x86-64/ARM64 (`bootstrap/native.py`),
   `--emit c|asm|bin`
 - Tooling: `mandela fmt`, `mandela test` with the assert module, an LSP

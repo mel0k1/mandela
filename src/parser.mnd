@@ -255,7 +255,12 @@ def p_struct() -> Node:
     let name = p_expect("id", "", "a struct name")
     let tps = p_tparams()
     p_expect("op", ":", "`:`")
-    if p_eat("nl", "") == nil or not p_at("indent", ""):
+    if p_eat("nl", "") == nil:
+        let tt = p_peek()
+        die_parse("expected an indented struct body, found " + p_desc(tt), tt.line, tt.col)
+    while p_at("nl", ""):
+        p_next()
+    if not p_at("indent", ""):
         let tt = p_peek()
         die_parse("expected an indented struct body, found " + p_desc(tt), tt.line, tt.col)
     p_next()
@@ -304,7 +309,12 @@ def p_union() -> Node:
     let t = p_expect("kw", "union", "`union`")
     let name = p_expect("id", "", "a union name")
     p_expect("op", ":", "`:`")
-    if p_eat("nl", "") == nil or not p_at("indent", ""):
+    if p_eat("nl", "") == nil:
+        let tt = p_peek()
+        die_parse("expected an indented union body, found " + p_desc(tt), tt.line, tt.col)
+    while p_at("nl", ""):
+        p_next()
+    if not p_at("indent", ""):
         let tt = p_peek()
         die_parse("expected an indented union body, found " + p_desc(tt), tt.line, tt.col)
     p_next()
@@ -591,6 +601,8 @@ def p_enum() -> Node:
     if p_eat("nl", "") == nil:
         let nt = p_peek()
         die_parse("expected a newline after the `enum` header", nt.line, nt.col)
+    while p_at("nl", ""):
+        p_next()
     if not p_at("indent", ""):
         let nt = p_peek()
         die_parse("expected an indented `enum` body, found " + p_desc(nt), nt.line, nt.col)

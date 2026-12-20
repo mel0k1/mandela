@@ -1239,6 +1239,8 @@ class Parser:
         tps = self.parse_tparams()
         self.expect("op", ":", "`:`")
         self.expect("nl", None, "end of line")
+        while self.at("nl"):
+            self.next()
         if not self.at("indent"):
             tok = self.peek()
             raise CompileError("expected an indented struct body, found %s"
@@ -1287,7 +1289,13 @@ class Parser:
         t = self.expect("kw", "union", "`union`")
         name = self.expect("id", None, "union name")
         self.expect("op", ":", "`:`")
-        if not self.eat("nl") or not self.at("indent"):
+        if not self.eat("nl"):
+            tok = self.peek()
+            raise CompileError("expected an indented union body, found %s"
+                               % describe(tok), tok[2], tok[3])
+        while self.at("nl"):
+            self.next()
+        if not self.at("indent"):
             tok = self.peek()
             raise CompileError("expected an indented union body, found %s"
                                % describe(tok), tok[2], tok[3])
@@ -1664,6 +1672,8 @@ class Parser:
             nt = self.peek()
             raise CompileError("expected a newline after the `enum` header",
                                nt[2], nt[3])
+        while self.at("nl"):
+            self.next()
         if not self.at("indent"):
             nt = self.peek()
             raise CompileError("expected an indented `enum` body, found %s"

@@ -768,6 +768,21 @@ else
     echo "FAIL fmt over $fmt_n pos files ($fmt_bad broken)"
 fi
 
+doc_tmp="$(mktemp)"
+if "$ROOT/bin/mandela" doc "$ROOT/tests/doclib.mnd" | cmp -s - "$ROOT/tests/doclib.mnd.md"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL doc: generated reference differs from the golden markdown"
+fi
+if "$ROOT/bin/mandela" doc "$ROOT/tests/doclib.mnd" -o "$doc_tmp" && cmp -s "$doc_tmp" "$ROOT/tests/doclib.mnd.md"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL doc (-o): file output differs from the golden markdown"
+fi
+rm -rf "$doc_tmp"
+
 tr_out="$("$ROOT/bin/mandela" test "$ROOT/tests/tooling" 2>&1)"
 tr_rc=$?
 if [ "$tr_rc" -eq 1 ] \

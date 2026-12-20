@@ -8,6 +8,12 @@ let LX_KW_BY_LEN: dict[int, list[str]] = {2: ["if", "in", "as", "or"],
                                           6: ["return", "struct", "unsafe", "import", "export"],
                                           8: ["continue"]}
 
+##! Lexer: turns source text into a flat token stream. Indentation
+##! becomes `indent`/`dedent` tokens, comments ride on `nl` tokens,
+##! so `##` doc comments survive in the plain text above a
+##! declaration (see docgen).
+
+## Canonical keyword for a word, or `""` when it is an identifier.
 def lx_kw_canon(w: str) -> str:
     let n = len(w)
     if LX_KW_BY_LEN.has(n):
@@ -257,6 +263,8 @@ def lx_line(st: LexState, content: str, basecol: int):
             lx_emit(st, "nl", st.cm, line, basecol + n + 1)
             st.cm = ""
 
+## Tokenize a whole source file; dies on unterminated strings,
+## bad escapes and broken indentation.
 def lex(text: str) -> list[Token]:
     let lines = split(text, "\n")
     let mut st = LexState{toks: [], indents: [0], depth: 0, line: 0, cm: ""}

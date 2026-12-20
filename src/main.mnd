@@ -1,3 +1,4 @@
+import docgen
 import err
 import fmt
 import lexer
@@ -8,7 +9,7 @@ import lsp
 import testrun
 from ast import Node, Token, Pair
 
-let VERSION: str = "1.43.0"
+let VERSION: str = "1.44.0"
 
 def dbg_pad(s: str, w: int) -> str:
     let mut out = s
@@ -164,7 +165,7 @@ def main_cli():
     if len(a) < 2 and a[0] != "lsp" and a[0] != "test":
         fatal("usage: mandela <lex|ast|check|build> <file.mnd>")
     let cmd = a[0]
-    if cmd != "lex" and cmd != "ast" and cmd != "check" and cmd != "build" and cmd != "deps" and cmd != "fmt" and cmd != "test" and cmd != "lsp":
+    if cmd != "lex" and cmd != "ast" and cmd != "check" and cmd != "build" and cmd != "deps" and cmd != "fmt" and cmd != "doc" and cmd != "test" and cmd != "lsp":
         fatal("unknown command `" + cmd + "` (expected lex, ast, check, build, deps, fmt, test or lsp)")
     if cmd == "build":
         let mut sdir = ""
@@ -201,6 +202,9 @@ def main_cli():
         exit(0)
     if cmd == "fmt":
         fmt.fm_cli(a)
+        exit(0)
+    if cmd == "doc":
+        docgen.dg_cli(a)
         exit(0)
     if cmd == "test":
         testrun.ts_cli(a)

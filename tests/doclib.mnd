@@ -1,0 +1,29 @@
+##! Sample library used by the doc-generator test leg: exercises
+##! module docs, function docs, a constant, a struct with a field and
+##! a method doc, and an enum.
+
+## Warm greeting.
+def greet(name: str) -> str:
+    return "hello, " + name
+
+## Internal helper, still documented.
+def twice(n: int) -> int:
+    return n * 2
+
+## Maximum attempts before giving up.
+const LIMIT: int = 3
+
+## A named point.
+struct Named:
+    ## The label shown to users.
+    label: str
+    at: int
+
+    ## Label with coordinates.
+    def show() -> str:
+        return self.label + str(self.at)
+
+## Connection modes.
+enum Mode:
+    direct
+    pool(limit: int)

@@ -1,0 +1,331 @@
+import lexer
+import parser
+from ast import Node, Pair
+
+##! Doc generator: builds a Markdown reference for a module or a
+##! directory of modules from `##` doc comments in the source.
+##!
+##! A `##` line directly above a declaration documents it; a `##!`
+##! line in the head of the file documents the module itself.
+##! (`mandela doc <path>`)
+
+def dg_is_space(c: str) -> bool:
+    return c == " " or c == "\t"
+
+def dg_strip(s: str) -> str:
+    let n = len(s)
+    let mut i = 0
+    while i < n and dg_is_space(s[i]):
+        i = i + 1
+    let mut e = n
+    while e > i and dg_is_space(s[e - 1]):
+        e = e - 1
+    return substr(s, i, e - i)
+
+def dg_starts(s: str, head: str) -> bool:
+    return len(s) >= len(head) and substr(s, 0, len(head)) == head
+
+## Line classification: 0 blank, 1 plain comment, 2 `##` doc,
+## 3 `##!` module doc, 4 code.
+def dg_line_kind(line: str) -> int:
+    let n = len(line)
+    let mut i = 0
+    while i < n and dg_is_space(line[i]):
+        i = i + 1
+    if i >= n:
+        return 0
+    let rest = substr(line, i, n - i)
+    if dg_starts(rest, "##!"):
+        return 3
+    if dg_starts(rest, "##"):
+        return 2
+    if substr(rest, 0, 1) == "#":
+        return 1
+    return 4
+
+## Text of a doc line with `##` or `##!` stripped and one
+## separating space removed.
+def dg_doc_text(line: str) -> str:
+    let n = len(line)
+    let mut i = 0
+    while i < n and dg_is_space(line[i]):
+        i = i + 1
+    let rest = substr(line, i, n - i)
+    let mut cut = 2
+    if dg_starts(rest, "##!"):
+        cut = 3
+    let mut t = substr(rest, cut, len(rest) - cut)
+    if len(t) > 0 and t[0] == " ":
+        t = substr(t, 1, len(t) - 1)
+    return dg_strip(t)
+
+## Module doc: `##!` lines before any other non-blank line.
+def dg_moddoc(lines: list[str]) -> str:
+    let mut parts: list[str] = []
+    let mut i = 0
+    while i < len(lines) and dg_line_kind(lines[i]) == 0:
+        i = i + 1
+    while i < len(lines) and dg_line_kind(lines[i]) == 3:
+        push(parts, dg_doc_text(lines[i]))
+        i = i + 1
+    let mut out = ""
+    let mut k = 0
+    while k < len(parts):
+        if k > 0:
+            out = out + "\n"
+        out = out + parts[k]
+        k = k + 1
+    return out
+
+## Doc text of the `##` block immediately above a declaration line.
+## Blank and plain comment lines are transparent; code and `##!`
+## lines stop the search, so a doc never skips past real code.
+def dg_decl_doc(lines: list[str], decl_line: int) -> str:
+    let mut picked: list[int] = []
+    let mut i = decl_line - 2
+    while i >= 0:
+        let k = dg_line_kind(lines[i])
+        if k == 2 or k == 1 or k == 0:
+            if k == 2:
+                push(picked, i)
+            i = i - 1
+        else:
+            break
+    let mut out = ""
+    let mut j = len(picked) - 1
+    while j >= 0:
+        if out != "":
+            out = out + "\n"
+        out = out + dg_doc_text(lines[picked[j]])
+        j = j - 1
+    return out
+
+def dg_tp_list(tps: list[str]) -> str:
+    if len(tps) == 0:
+        return ""
+    let mut out = "["
+    let mut i = 0
+    while i < len(tps):
+        if i > 0:
+            out = out + ", "
+        out = out + tps[i]
+        i = i + 1
+    return out + "]"
+
+def dg_params(ps: list[Pair]) -> str:
+    let mut out = "("
+    let mut i = 0
+    while i < len(ps):
+        if i > 0:
+            out = out + ", "
+        let p = ps[i]
+        if p.m:
+            out = out + "mut "
+        out = out + p.a
+        if p.b != "":
+            out = out + ": " + p.b
+        i = i + 1
+    return out + ")"
+
+def dg_signature(d: Node) -> str:
+    let name = d.s1 + dg_tp_list(d.tps)
+    if d.s2 == "":
+        return name + dg_params(d.ps) + " -> nil"
+    return name + dg_params(d.ps) + " -> " + d.s2
+
+def dg_section(out: str, header: str, body: str) -> str:
+    if body == "":
+        return out
+    if out != "" and not dg_ends_with(out, "\n\n"):
+        if dg_ends_with(out, "\n"):
+            out = out + "\n"
+        else:
+            out = out + "\n\n"
+    return out + header + "\n\n" + body
+
+def dg_push(acc: str, block: str) -> str:
+    if acc == "":
+        return block
+    return acc + "\n" + block
+
+def dg_indent_block(doc: str, indent: str) -> str:
+    if doc == "":
+        return ""
+    let lns = split(doc, "\n")
+    let mut out = ""
+    let mut i = 0
+    while i < len(lns):
+        out = out + indent + lns[i] + "\n"
+        i = i + 1
+    return out
+
+def dg_enum_variant(v: Node) -> str:
+    let mut out = "- " + v.s1
+    let mut i = 0
+    while i < len(v.ps):
+        let p = v.ps[i]
+        if i == 0:
+            out = out + "("
+        else:
+            out = out + ", "
+        out = out + p.a
+        if p.b != "":
+            out = out + ": " + p.b
+        i = i + 1
+    if len(v.ps) > 0:
+        out = out + ")"
+    return out
+
+def dg_struct_md(d: Node, lines: list[str], out: str, level: str) -> str:
+    let doc = dg_decl_doc(lines, d.line)
+    out = out + level + "`struct " + d.s1 + dg_tp_list(d.tps) + "`\n\n"
+    out = out + dg_indent_block(doc, "")
+    out = out + "\nFields:\n\n"
+    let mut i = 0
+    while i < len(d.ps):
+        let p = d.ps[i]
+        out = out + "- `" + p.a + ": " + p.b + "`\n"
+        let fdoc = dg_decl_doc(lines, p.line)
+        if fdoc != "":
+            out = out + dg_indent_block(fdoc, "  ")
+        i = i + 1
+    if len(d.xs) > 0:
+        out = out + "\nMethods:\n\n"
+        for m in d.xs:
+            out = out + "- `" + dg_signature(m) + "`\n"
+            let mdoc = dg_decl_doc(lines, m.line)
+            if mdoc != "":
+                out = out + dg_indent_block(mdoc, "  ") + "\n"
+    return out
+
+def dg_union_md(d: Node, lines: list[str], out: str, level: str) -> str:
+    let doc = dg_decl_doc(lines, d.line)
+    out = out + level + "`union " + d.s1 + "`\n\n"
+    out = out + dg_indent_block(doc, "")
+    out = out + "\nVariants:\n\n"
+    let mut i = 0
+    while i < len(d.ps):
+        let p = d.ps[i]
+        out = out + "- `" + p.a
+        if p.b != "":
+            out = out + ": " + p.b
+        out = out + "`\n"
+        i = i + 1
+    return out
+
+def dg_enum_md(d: Node, lines: list[str], out: str, level: str) -> str:
+    let doc = dg_decl_doc(lines, d.line)
+    out = out + level + "`enum " + d.s1 + "`\n\n"
+    out = out + dg_indent_block(doc, "")
+    out = out + "\nVariants:\n\n"
+    for v in d.xs:
+        out = out + dg_enum_variant(v) + "\n"
+    return out
+
+def dg_file_md(path: str) -> str:
+    let text = read_file(path)
+    let lines = split(text, "\n")
+    let program = parser.parse(lexer.lex(text))
+    let mut name = path
+    let mut slash = path.find_from("/", 0)
+    while slash >= 0:
+        name = substr(path, slash + 1, len(path) - slash - 1)
+        slash = path.find_from("/", slash + 1)
+    if dg_ends_with(name, ".mnd"):
+        name = substr(name, 0, len(name) - 4)
+    let mut out = "# module " + name + "\n\n"
+    let moddoc = dg_moddoc(lines)
+    if moddoc != "":
+        out = out + moddoc + "\n\n"
+    let mut types = ""
+    let mut consts = ""
+    let mut vars = ""
+    let mut fns = ""
+    let mut macros = ""
+    for it in program.xs:
+        if it.tag == "struct":
+            types = dg_push(types, dg_struct_md(it, lines, "", "### "))
+        elif it.tag == "union":
+            types = dg_push(types, dg_union_md(it, lines, "", "### "))
+        elif it.tag == "enum":
+            types = dg_push(types, dg_enum_md(it, lines, "", "### "))
+        elif it.tag == "const":
+            let doc = dg_decl_doc(lines, it.line)
+            let mut sig = "`" + it.s1
+            if it.s2 != "":
+                sig = sig + ": " + it.s2
+            sig = sig + "`"
+            consts = dg_push(consts, "### " + sig + "\n\n" + dg_indent_block(doc, ""))
+        elif it.tag == "let":
+            let doc = dg_decl_doc(lines, it.line)
+            let mut sig = "`" + it.s1
+            if it.s2 != "":
+                sig = sig + ": " + it.s2
+            sig = sig + "`"
+            vars = dg_push(vars, "### " + sig + "\n\n" + dg_indent_block(doc, ""))
+        elif it.tag == "def":
+            let doc = dg_decl_doc(lines, it.line)
+            fns = dg_push(fns, "### `" + dg_signature(it) + "`\n\n" + dg_indent_block(doc, ""))
+        elif it.tag == "extern":
+            let doc = dg_decl_doc(lines, it.line)
+            fns = dg_push(fns, "### `" + dg_signature(it) + "` (extern)\n\n" + dg_indent_block(doc, ""))
+        elif it.tag == "macrodef":
+            let doc = dg_decl_doc(lines, it.line)
+            macros = dg_push(macros, "### `" + it.s1 + dg_params(it.ps) + "`\n\n" + dg_indent_block(doc, ""))
+    out = dg_section(out, "## Types", types)
+    out = dg_section(out, "## Constants", consts)
+    out = dg_section(out, "## Variables", vars)
+    out = dg_section(out, "## Functions", fns)
+    out = dg_section(out, "## Macros", macros)
+    return out
+
+def dg_ends_with(s: str, tail: str) -> bool:
+    return len(s) >= len(tail) and substr(s, len(s) - len(tail), len(tail)) == tail
+
+def dg_dir_md(path: str) -> str:
+    let names = list_dir(path)
+    let mut out = ""
+    for n in names:
+        if dg_ends_with(n, ".mnd") and n != "__init__.mnd":
+            if out != "":
+                out = out + "\n---\n\n"
+            out = out + dg_file_md(path + "/" + n)
+    if out == "":
+        fatal("doc: no .mnd files in `" + path + "`")
+    return out
+
+def dg_generate(path: str) -> str:
+    if dir_exists(path):
+        return dg_dir_md(path)
+    if file_exists(path):
+        return dg_file_md(path)
+    fatal("doc: no such file or directory: `" + path + "`")
+
+def dg_cli(a: list[str]):
+    let mut files: list[str] = []
+    let mut outfile = ""
+    let mut i = 1
+    while i < len(a):
+        if a[i] == "-o":
+            if i + 1 >= len(a):
+                fatal("doc: `-o` requires a file name")
+            outfile = a[i + 1]
+            i = i + 2
+        elif a[i] == "--":
+            let mut j = i + 1
+            while j < len(a):
+                push(files, a[j])
+                j = j + 1
+            break
+        elif substr(a[i], 0, 1) == "-":
+            fatal("unknown doc option `" + a[i] + "`")
+        else:
+            push(files, a[i])
+            i = i + 1
+    if len(files) != 1:
+        fatal("usage: mandela doc <file.mnd|dir> [-o out.md]")
+    let out = dg_generate(files[0])
+    if outfile != "":
+        write_file(outfile, out)
+    else:
+        write_stdout(out)

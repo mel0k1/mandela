@@ -2079,3 +2079,36 @@ takes two lists and returns a mask per input fd in order: bit 0 read
 ready, bit 1 write ready (POLLERR and POLLHUP count as ready, so a
 closed peer never spins). A negative timeout blocks indefinitely;
 the lists may be empty.
+
+## 29. Documentation: doc comments and the reference generator (v1.44)
+
+Documentation lives in the source and is plain text. A `##` line
+directly above a declaration documents it; a `##!` line in the head
+of a file documents the module itself. Both are ordinary `#`
+comments to the lexer, so nothing in the parse tree changes, `fmt`
+keeps them verbatim (comments already round-trip on `nl` tokens),
+and no codegen depends on them. A doc block attaches to the nearest
+declaration below it and never skips past real code: blank and plain
+`#` comment lines are transparent, any other line stops the search.
+
+`mandela doc <file.mnd|dir> [-o out.md]` turns that text into a
+Markdown reference. For a file it emits `# module <name>`, the module
+doc, then `## Types`, `## Constants`, `## Variables`, `## Functions`
+and `## Macros` sections; structs list their fields (with field docs)
+and methods, unions and enums list variants, functions carry the
+exact signature `name[T](mut p: type) -> ret` as parsed from the
+source. A directory documents every `*.mnd` module in it, separated
+by `---`. The generator lives in `src/docgen.mnd` (text classification
+plus the ordinary lexer/parser for signatures) and is exposed through
+the compiler CLI next to `fmt`.
+
+One parser fix came with it: comment lines between a `struct` /
+`union` / `enum` header and its indented body used to be a parse
+error; all three now skip blank and comment lines before the body,
+matching `def` blocks, so a doc can sit right below a struct header.
+
+The compiler's own small modules (lexer, errors, test runner) and
+`stdlib/assert.mnd` are documented with the same `##`/`##!` scheme,
+and `tests/doclib.mnd` plus its golden `tests/doclib.mnd.md` guard
+the generator in the test suite (`doc` legs, one for stdout, one for
+`-o`).
