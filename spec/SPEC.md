@@ -2112,3 +2112,55 @@ The compiler's own small modules (lexer, errors, test runner) and
 and `tests/doclib.mnd` plus its golden `tests/doclib.mnd.md` guard
 the generator in the test suite (`doc` legs, one for stdout, one for
 `-o`).
+
+## 30. The standard library: collections and strings (v1.45)
+
+The standard library is written in Mandela itself and ships as plain
+modules next to the compiler: `assert` (v1.27), `collections` and
+`strings` (v1.45). Imports resolve against the directory of the
+importing file first, then the entry directory, `vendor/`, and
+`MANDELA_STDLIB` last, so a local `collections.mnd` shadows the
+library one — the stdlib is an ordinary fallback, not a privileged
+namespace. Module files with top-level statements run that code at
+import time; stdlib modules declare functions and structs only.
+
+`collections` provides `Set[T]` over the insertion-ordered dict
+(`set_new`, `set_from_list`, `set_add`, `set_remove`, `set_has`,
+`set_size`, `set_to_list`, `set_union`, `set_intersection`,
+`set_difference`, `set_subset`, `set_eq`), `Stack[T]` and `Queue[T]`
+over the built-in list (the queue dequeues in amortized O(1) by
+compacting consumed head slots once they exceed half of the
+storage), typed binary heaps `HeapInt`/`HeapStr`/`HeapF64` driven by
+an injected comparator (`heap_min_*`/`heap_max_*` constructors,
+`heap_push_*`/`heap_pop_*`/`heap_peek_*`/`heap_size_*`), ascending
+and descending comparators for all three element types, stable
+comparison sorts (`sort_by_int`/`sort_by_str`/`sort_by_f64` over a
+`fn(T, T) -> int` comparator), and list utilities (`sum_ints`,
+`sum_f64s`, `contains_*`, `min_*`/`max_*` returning
+`Result[T, str]` with `Err("empty list")`, `any_*`/`all_*` over a
+predicate, `reversed[T]`).
+
+`strings` provides `join_str`, `reverse` (Unicode-aware),
+`pad_left`/`pad_right` (abort on an empty fill), `strip_prefix`/
+`strip_suffix` (return the input unchanged when there is nothing to
+strip), `is_digits`, checked parsing that never panics
+(`parse_int`/`parse_f64` returning `Result`; the float parser
+accepts optional sign and `digits` or `digits.digits`, no exponent),
+`split_lines` (`\n`-separated, `\r` stripped, no empty line after a
+trailing newline) and `word_count` (space, tab, CR and LF runs).
+
+Two language facts shape the API and are recorded here on purpose.
+First, structs are reference values, so the mutating helpers take
+the structure as an ordinary parameter and update it in place; the
+call-site `let mut` rule (E0596) applies to method calls, not to
+free functions. Second, methods are not yet visible through module
+imports and function-typed parameters are not yet substituted
+inside generic code, which is why the collections API is functional
+and the heaps are concrete per element type; lifting both
+restrictions is a language item, not a library one.
+
+Every positive test for the library runs on both engines with
+byte-identical output, the panic contract of an empty queue matches
+the standard index panic on both engines, and `mandela doc stdlib`
+documents all three modules from their `##`/`##!` doc comments
+(v1.44).

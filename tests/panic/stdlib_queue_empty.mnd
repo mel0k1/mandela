@@ -1,0 +1,4 @@
+import collections
+
+let q = collections.queue_new[int]()
+print(collections.queue_dequeue[int](q))

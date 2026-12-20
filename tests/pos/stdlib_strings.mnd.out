@@ -1,0 +1,14 @@
+a-b-c
+аладнам
+007
+700
+happy
+file
+Result.Ok(42)
+Result.Ok(-7)
+Result.Err("not an integer: \"4a\"")
+2.5
+["a", "b", "c"]
+[]
+3
+3

@@ -1,0 +1,20 @@
+import strings
+
+print(strings.join_str(["a", "b", "c"], "-"))
+print(strings.reverse("мандала"))
+print(strings.pad_left("7", 3, "0"))
+print(strings.pad_right("7", 3, "0"))
+print(strings.strip_prefix("unhappy", "un"))
+print(strings.strip_suffix("file.txt", ".txt"))
+print(strings.parse_int("42"))
+print(strings.parse_int("-7"))
+print(strings.parse_int("4a"))
+match strings.parse_f64("2.5"):
+    case Ok(v):
+        print(v)
+    case Err(e):
+        print(e)
+print(strings.split_lines("a\nb\r\nc"))
+print(strings.split_lines(""))
+print(strings.word_count("  hello  world\tagain\n"))
+print(strings.word_count("один два три"))

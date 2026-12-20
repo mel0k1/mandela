@@ -1,0 +1,701 @@
+##! Collection helpers over the built-in list and dict types: a
+##! set view, a stack, a queue, typed binary heaps with injected
+##! comparators, stable comparison sorts and small list
+##! utilities. Structs here are manipulated with free functions
+##! (methods are not yet callable across module imports); the
+##! structs are reference values, so the mutating functions
+##! update their argument in place. Heaps and sorts take
+##! comparators of type `fn(T, T) -> int` where a negative result
+##! means "first argument comes first"; they are concrete per
+##! element type because function-typed parameters are not yet
+##! substituted inside generic code.
+
+## A set view over the insertion-ordered dict. `set_to_list`
+## yields elements in first-add order. Build sets with `set_new`
+## or `set_from_list`.
+struct Set[T]:
+    ## Backing store; treat as an implementation detail.
+    d: dict[T, bool]
+
+## Builds an empty set.
+def set_new[T]() -> Set[T]:
+    let mut d: dict[T, bool] = {}
+    return Set[T]{d: d}
+
+## Builds a set from a list; later duplicates are ignored.
+def set_from_list[T](xs: list[T]) -> Set[T]:
+    let mut d: dict[T, bool] = {}
+    let mut i = 0
+    while i < len(xs):
+        d[xs[i]] = true
+        i = i + 1
+    return Set[T]{d: d}
+
+## Adds `k` to the set; no effect when it is already present.
+def set_add[T](s: Set[T], k: T):
+    s.d[k] = true
+
+## Removes `k` from the set and returns true when it was
+## present.
+def set_remove[T](s: Set[T], k: T) -> bool:
+    return s.d.remove(k)
+
+## Returns true when `k` is in the set.
+def set_has[T](s: Set[T], k: T) -> bool:
+    return s.d.has(k)
+
+## Number of elements in the set.
+def set_size[T](s: Set[T]) -> int:
+    return len(s.d)
+
+## Snapshot of the elements in first-add order.
+def set_to_list[T](s: Set[T]) -> list[T]:
+    return s.d.keys()
+
+## Union of two sets: every element present in either, in `a`
+## order first, then elements of `b` not in `a`.
+def set_union[T](a: Set[T], b: Set[T]) -> Set[T]:
+    let mut out = set_from_list[T](set_to_list[T](a))
+    let bs = set_to_list[T](b)
+    let mut i = 0
+    while i < len(bs):
+        set_add[T](out, bs[i])
+        i = i + 1
+    return out
+
+## Intersection of two sets: elements present in both, in `a`
+## order.
+def set_intersection[T](a: Set[T], b: Set[T]) -> Set[T]:
+    let mut out = set_new[T]()
+    let as_ = set_to_list[T](a)
+    let mut i = 0
+    while i < len(as_):
+        if set_has[T](b, as_[i]):
+            set_add[T](out, as_[i])
+        i = i + 1
+    return out
+
+## Difference of two sets: elements of `a` not present in `b`, in
+## `a` order.
+def set_difference[T](a: Set[T], b: Set[T]) -> Set[T]:
+    let mut out = set_new[T]()
+    let as_ = set_to_list[T](a)
+    let mut i = 0
+    while i < len(as_):
+        if not set_has[T](b, as_[i]):
+            set_add[T](out, as_[i])
+        i = i + 1
+    return out
+
+## Returns true when every element of `a` is in `b`. The empty
+## set is a subset of every set.
+def set_subset[T](a: Set[T], b: Set[T]) -> bool:
+    let as_ = set_to_list[T](a)
+    let mut i = 0
+    while i < len(as_):
+        if not set_has[T](b, as_[i]):
+            return false
+        i = i + 1
+    return true
+
+## Returns true when the sets contain exactly the same elements.
+def set_eq[T](a: Set[T], b: Set[T]) -> bool:
+    return set_size[T](a) == set_size[T](b) and set_subset[T](a, b)
+
+## LIFO stack over the built-in list. `stack_pop` and
+## `stack_peek` panic on an empty stack with the standard runtime
+## messages.
+struct Stack[T]:
+    ## Storage; the last element is the top.
+    xs: list[T]
+
+## Builds an empty stack.
+def stack_new[T]() -> Stack[T]:
+    let xs: list[T] = []
+    return Stack[T]{xs: xs}
+
+## Pushes `v` on top of the stack.
+def stack_push[T](st: Stack[T], v: T):
+    push(st.xs, v)
+
+## Removes and returns the top element; panics when empty.
+def stack_pop[T](st: Stack[T]) -> T:
+    return pop(st.xs)
+
+## Returns the top element without removing it; panics when
+## empty.
+def stack_peek[T](st: Stack[T]) -> T:
+    return st.xs[len(st.xs) - 1]
+
+## Number of elements in the stack.
+def stack_size[T](st: Stack[T]) -> int:
+    return len(st.xs)
+
+## FIFO queue with amortized O(1) dequeue: consumed head slots
+## are compacted once they exceed half of the storage.
+## `queue_dequeue` and `queue_peek` panic on an empty queue with
+## the standard index panic.
+struct Queue[T]:
+    ## Storage.
+    items: list[T]
+    ## Index of the front element inside `items`.
+    head: int
+
+## Builds an empty queue.
+def queue_new[T]() -> Queue[T]:
+    let items: list[T] = []
+    return Queue[T]{items: items, head: 0}
+
+## Adds `v` to the back of the queue.
+def queue_enqueue[T](q: Queue[T], v: T):
+    push(q.items, v)
+
+## Removes and returns the front element; panics when empty.
+def queue_dequeue[T](q: Queue[T]) -> T:
+    let v = q.items[q.head]
+    q.head = q.head + 1
+    if q.head > 64 and q.head * 2 > len(q.items):
+        let mut rest: list[T] = []
+        let mut i = q.head
+        while i < len(q.items):
+            push(rest, q.items[i])
+            i = i + 1
+        q.items = rest
+        q.head = 0
+    return v
+
+## Returns the front element without removing it; panics when
+## empty.
+def queue_peek[T](q: Queue[T]) -> T:
+    return q.items[q.head]
+
+## Number of queued elements.
+def queue_size[T](q: Queue[T]) -> int:
+    return len(q.items) - q.head
+
+## Ascending comparator for ints: negative when `a` is smaller.
+def cmp_int_asc(a: int, b: int) -> int:
+    if a < b:
+        return -1
+    if a > b:
+        return 1
+    return 0
+
+## Descending comparator for ints.
+def cmp_int_desc(a: int, b: int) -> int:
+    return -cmp_int_asc(a, b)
+
+## Ascending comparator for strings (code point order).
+def cmp_str_asc(a: str, b: str) -> int:
+    if a < b:
+        return -1
+    if a > b:
+        return 1
+    return 0
+
+## Descending comparator for strings.
+def cmp_str_desc(a: str, b: str) -> int:
+    return -cmp_str_asc(a, b)
+
+## Ascending comparator for floats.
+def cmp_f64_asc(a: f64, b: f64) -> int:
+    if a < b:
+        return -1
+    if a > b:
+        return 1
+    return 0
+
+## Descending comparator for floats.
+def cmp_f64_desc(a: f64, b: f64) -> int:
+    return -cmp_f64_asc(a, b)
+
+## Binary heap for ints driven by an injected comparator; build
+## with `heap_min_int` or `heap_max_int`. `heap_push_int` and
+## `heap_pop_int` are O(log n); `heap_pop_int` and
+## `heap_peek_int` panic on an empty heap.
+struct HeapInt:
+    ## Heap storage with the root at index 0.
+    items: list[int]
+    ## Priority comparator; see the module documentation.
+    cmp: fn(int, int) -> int
+
+## Builds a min-heap for ints.
+def heap_min_int() -> HeapInt:
+    let items: list[int] = []
+    return HeapInt{items: items, cmp: cmp_int_asc}
+
+## Builds a max-heap for ints.
+def heap_max_int() -> HeapInt:
+    let items: list[int] = []
+    return HeapInt{items: items, cmp: cmp_int_desc}
+
+## Adds `v` to the heap.
+def heap_push_int(h: HeapInt, v: int):
+    let c = h.cmp
+    push(h.items, v)
+    let mut i = len(h.items) - 1
+    while i > 0:
+        let p = (i - 1) / 2
+        if c(h.items[p], h.items[i]) > 0:
+            let t = h.items[p]
+            h.items[p] = h.items[i]
+            h.items[i] = t
+            i = p
+        else:
+            return
+
+## Removes and returns the root; panics when empty.
+def heap_pop_int(h: HeapInt) -> int:
+    let top = h.items[0]
+    let last = pop(h.items)
+    if len(h.items) > 0:
+        h.items[0] = last
+        heap_sift_down_int(h)
+    return top
+
+## Returns the root without removing it; panics when empty.
+def heap_peek_int(h: HeapInt) -> int:
+    return h.items[0]
+
+## Number of elements in the heap.
+def heap_size_int(h: HeapInt) -> int:
+    return len(h.items)
+
+def heap_sift_down_int(h: HeapInt):
+    let c = h.cmp
+    let mut i = 0
+    while true:
+        let l = 2 * i + 1
+        let mut m = i
+        if l < len(h.items) and c(h.items[l], h.items[m]) < 0:
+            m = l
+        if l + 1 < len(h.items) and c(h.items[l + 1], h.items[m]) < 0:
+            m = l + 1
+        if m == i:
+            return
+        let t = h.items[m]
+        h.items[m] = h.items[i]
+        h.items[i] = t
+        i = m
+
+## Binary heap for strings; see `HeapInt` for the contract.
+struct HeapStr:
+    ## Heap storage with the root at index 0.
+    items: list[str]
+    ## Priority comparator.
+    cmp: fn(str, str) -> int
+
+## Builds a min-heap for strings.
+def heap_min_str() -> HeapStr:
+    let items: list[str] = []
+    return HeapStr{items: items, cmp: cmp_str_asc}
+
+## Builds a max-heap for strings.
+def heap_max_str() -> HeapStr:
+    let items: list[str] = []
+    return HeapStr{items: items, cmp: cmp_str_desc}
+
+## Adds `v` to the heap.
+def heap_push_str(h: HeapStr, v: str):
+    let c = h.cmp
+    push(h.items, v)
+    let mut i = len(h.items) - 1
+    while i > 0:
+        let p = (i - 1) / 2
+        if c(h.items[p], h.items[i]) > 0:
+            let t = h.items[p]
+            h.items[p] = h.items[i]
+            h.items[i] = t
+            i = p
+        else:
+            return
+
+## Removes and returns the root; panics when empty.
+def heap_pop_str(h: HeapStr) -> str:
+    let top = h.items[0]
+    let last = pop(h.items)
+    if len(h.items) > 0:
+        h.items[0] = last
+        heap_sift_down_str(h)
+    return top
+
+## Returns the root without removing it; panics when empty.
+def heap_peek_str(h: HeapStr) -> str:
+    return h.items[0]
+
+## Number of elements in the heap.
+def heap_size_str(h: HeapStr) -> int:
+    return len(h.items)
+
+def heap_sift_down_str(h: HeapStr):
+    let c = h.cmp
+    let mut i = 0
+    while true:
+        let l = 2 * i + 1
+        let mut m = i
+        if l < len(h.items) and c(h.items[l], h.items[m]) < 0:
+            m = l
+        if l + 1 < len(h.items) and c(h.items[l + 1], h.items[m]) < 0:
+            m = l + 1
+        if m == i:
+            return
+        let t = h.items[m]
+        h.items[m] = h.items[i]
+        h.items[i] = t
+        i = m
+
+## Binary heap for floats; see `HeapInt` for the contract.
+struct HeapF64:
+    ## Heap storage with the root at index 0.
+    items: list[f64]
+    ## Priority comparator.
+    cmp: fn(f64, f64) -> int
+
+## Builds a min-heap for floats.
+def heap_min_f64() -> HeapF64:
+    let items: list[f64] = []
+    return HeapF64{items: items, cmp: cmp_f64_asc}
+
+## Builds a max-heap for floats.
+def heap_max_f64() -> HeapF64:
+    let items: list[f64] = []
+    return HeapF64{items: items, cmp: cmp_f64_desc}
+
+## Adds `v` to the heap.
+def heap_push_f64(h: HeapF64, v: f64):
+    let c = h.cmp
+    push(h.items, v)
+    let mut i = len(h.items) - 1
+    while i > 0:
+        let p = (i - 1) / 2
+        if c(h.items[p], h.items[i]) > 0:
+            let t = h.items[p]
+            h.items[p] = h.items[i]
+            h.items[i] = t
+            i = p
+        else:
+            return
+
+## Removes and returns the root; panics when empty.
+def heap_pop_f64(h: HeapF64) -> f64:
+    let top = h.items[0]
+    let last = pop(h.items)
+    if len(h.items) > 0:
+        h.items[0] = last
+        heap_sift_down_f64(h)
+    return top
+
+## Returns the root without removing it; panics when empty.
+def heap_peek_f64(h: HeapF64) -> f64:
+    return h.items[0]
+
+## Number of elements in the heap.
+def heap_size_f64(h: HeapF64) -> int:
+    return len(h.items)
+
+def heap_sift_down_f64(h: HeapF64):
+    let c = h.cmp
+    let mut i = 0
+    while true:
+        let l = 2 * i + 1
+        let mut m = i
+        if l < len(h.items) and c(h.items[l], h.items[m]) < 0:
+            m = l
+        if l + 1 < len(h.items) and c(h.items[l + 1], h.items[m]) < 0:
+            m = l + 1
+        if m == i:
+            return
+        let t = h.items[m]
+        h.items[m] = h.items[i]
+        h.items[i] = t
+        i = m
+
+## Sum of the ints; an empty list sums to 0.
+def sum_ints(xs: list[int]) -> int:
+    let mut s = 0
+    let mut i = 0
+    while i < len(xs):
+        s = s + xs[i]
+        i = i + 1
+    return s
+
+## Sum of the floats; an empty list sums to 0.0.
+def sum_f64s(xs: list[f64]) -> f64:
+    let mut s = 0.0
+    let mut i = 0
+    while i < len(xs):
+        s = s + xs[i]
+        i = i + 1
+    return s
+
+## Linear membership test for ints.
+def contains_int(xs: list[int], v: int) -> bool:
+    let mut i = 0
+    while i < len(xs):
+        if xs[i] == v:
+            return true
+        i = i + 1
+    return false
+
+## Linear membership test for strings.
+def contains_str(xs: list[str], v: str) -> bool:
+    let mut i = 0
+    while i < len(xs):
+        if xs[i] == v:
+            return true
+        i = i + 1
+    return false
+
+## Linear membership test for floats.
+def contains_f64(xs: list[f64], v: f64) -> bool:
+    let mut i = 0
+    while i < len(xs):
+        if xs[i] == v:
+            return true
+        i = i + 1
+    return false
+
+## Smallest element, or `Err("empty list")`.
+def min_int(xs: list[int]) -> Result[int, str]:
+    if len(xs) == 0:
+        return Err("empty list")
+    let mut best = xs[0]
+    let mut i = 1
+    while i < len(xs):
+        if xs[i] < best:
+            best = xs[i]
+        i = i + 1
+    return Ok(best)
+
+## Largest element, or `Err("empty list")`.
+def max_int(xs: list[int]) -> Result[int, str]:
+    if len(xs) == 0:
+        return Err("empty list")
+    let mut best = xs[0]
+    let mut i = 1
+    while i < len(xs):
+        if xs[i] > best:
+            best = xs[i]
+        i = i + 1
+    return Ok(best)
+
+## Smallest string (code point order), or `Err("empty list")`.
+def min_str(xs: list[str]) -> Result[str, str]:
+    if len(xs) == 0:
+        return Err("empty list")
+    let mut best = xs[0]
+    let mut i = 1
+    while i < len(xs):
+        if xs[i] < best:
+            best = xs[i]
+        i = i + 1
+    return Ok(best)
+
+## Largest string, or `Err("empty list")`.
+def max_str(xs: list[str]) -> Result[str, str]:
+    if len(xs) == 0:
+        return Err("empty list")
+    let mut best = xs[0]
+    let mut i = 1
+    while i < len(xs):
+        if xs[i] > best:
+            best = xs[i]
+        i = i + 1
+    return Ok(best)
+
+## Smallest float, or `Err("empty list")`.
+def min_f64(xs: list[f64]) -> Result[f64, str]:
+    if len(xs) == 0:
+        return Err("empty list")
+    let mut best = xs[0]
+    let mut i = 1
+    while i < len(xs):
+        if xs[i] < best:
+            best = xs[i]
+        i = i + 1
+    return Ok(best)
+
+## Largest float, or `Err("empty list")`.
+def max_f64(xs: list[f64]) -> Result[f64, str]:
+    if len(xs) == 0:
+        return Err("empty list")
+    let mut best = xs[0]
+    let mut i = 1
+    while i < len(xs):
+        if xs[i] > best:
+            best = xs[i]
+        i = i + 1
+    return Ok(best)
+
+## True when `pred` holds for at least one element.
+def any_int(xs: list[int], pred: fn(int) -> bool) -> bool:
+    let mut i = 0
+    while i < len(xs):
+        if pred(xs[i]):
+            return true
+        i = i + 1
+    return false
+
+## True when `pred` holds for every element (and for the empty
+## list).
+def all_int(xs: list[int], pred: fn(int) -> bool) -> bool:
+    let mut i = 0
+    while i < len(xs):
+        if not pred(xs[i]):
+            return false
+        i = i + 1
+    return true
+
+## True when `pred` holds for at least one string.
+def any_str(xs: list[str], pred: fn(str) -> bool) -> bool:
+    let mut i = 0
+    while i < len(xs):
+        if pred(xs[i]):
+            return true
+        i = i + 1
+    return false
+
+## True when `pred` holds for every string.
+def all_str(xs: list[str], pred: fn(str) -> bool) -> bool:
+    let mut i = 0
+    while i < len(xs):
+        if not pred(xs[i]):
+            return false
+        i = i + 1
+    return true
+
+## True when `pred` holds for at least one float.
+def any_f64(xs: list[f64], pred: fn(f64) -> bool) -> bool:
+    let mut i = 0
+    while i < len(xs):
+        if pred(xs[i]):
+            return true
+        i = i + 1
+    return false
+
+## True when `pred` holds for every float.
+def all_f64(xs: list[f64], pred: fn(f64) -> bool) -> bool:
+    let mut i = 0
+    while i < len(xs):
+        if not pred(xs[i]):
+            return false
+        i = i + 1
+    return true
+
+## Stable comparison sort with an injected comparator; returns a
+## new list, the input is not modified.
+def sort_by_int(xs: list[int], cmp: fn(int, int) -> int) -> list[int]:
+    let n = len(xs)
+    if n <= 1:
+        return xs
+    let mid = n / 2
+    let mut left: list[int] = []
+    let mut right: list[int] = []
+    let mut i = 0
+    while i < mid:
+        push(left, xs[i])
+        i = i + 1
+    while i < n:
+        push(right, xs[i])
+        i = i + 1
+    return merge_int(sort_by_int(left, cmp), sort_by_int(right, cmp), cmp)
+
+def merge_int(a: list[int], b: list[int], cmp: fn(int, int) -> int) -> list[int]:
+    let mut out: list[int] = []
+    let mut i = 0
+    let mut j = 0
+    while i < len(a) and j < len(b):
+        if cmp(b[j], a[i]) < 0:
+            push(out, b[j])
+            j = j + 1
+        else:
+            push(out, a[i])
+            i = i + 1
+    while i < len(a):
+        push(out, a[i])
+        i = i + 1
+    while j < len(b):
+        push(out, b[j])
+        j = j + 1
+    return out
+
+## Stable comparison sort for strings; see `sort_by_int`.
+def sort_by_str(xs: list[str], cmp: fn(str, str) -> int) -> list[str]:
+    let n = len(xs)
+    if n <= 1:
+        return xs
+    let mid = n / 2
+    let mut left: list[str] = []
+    let mut right: list[str] = []
+    let mut i = 0
+    while i < mid:
+        push(left, xs[i])
+        i = i + 1
+    while i < n:
+        push(right, xs[i])
+        i = i + 1
+    return merge_str(sort_by_str(left, cmp), sort_by_str(right, cmp), cmp)
+
+def merge_str(a: list[str], b: list[str], cmp: fn(str, str) -> int) -> list[str]:
+    let mut out: list[str] = []
+    let mut i = 0
+    let mut j = 0
+    while i < len(a) and j < len(b):
+        if cmp(b[j], a[i]) < 0:
+            push(out, b[j])
+            j = j + 1
+        else:
+            push(out, a[i])
+            i = i + 1
+    while i < len(a):
+        push(out, a[i])
+        i = i + 1
+    while j < len(b):
+        push(out, b[j])
+        j = j + 1
+    return out
+
+## Stable comparison sort for floats; see `sort_by_int`.
+def sort_by_f64(xs: list[f64], cmp: fn(f64, f64) -> int) -> list[f64]:
+    let n = len(xs)
+    if n <= 1:
+        return xs
+    let mid = n / 2
+    let mut left: list[f64] = []
+    let mut right: list[f64] = []
+    let mut i = 0
+    while i < mid:
+        push(left, xs[i])
+        i = i + 1
+    while i < n:
+        push(right, xs[i])
+        i = i + 1
+    return merge_f64(sort_by_f64(left, cmp), sort_by_f64(right, cmp), cmp)
+
+def merge_f64(a: list[f64], b: list[f64], cmp: fn(f64, f64) -> int) -> list[f64]:
+    let mut out: list[f64] = []
+    let mut i = 0
+    let mut j = 0
+    while i < len(a) and j < len(b):
+        if cmp(b[j], a[i]) < 0:
+            push(out, b[j])
+            j = j + 1
+        else:
+            push(out, a[i])
+            i = i + 1
+    while i < len(a):
+        push(out, a[i])
+        i = i + 1
+    while j < len(b):
+        push(out, b[j])
+        j = j + 1
+    return out
+
+## Returns a new list with the elements in reverse order.
+def reversed[T](xs: list[T]) -> list[T]:
+    let mut out: list[T] = []
+    let mut i = len(xs) - 1
+    while i >= 0:
+        push(out, xs[i])
+        i = i - 1
+    return out

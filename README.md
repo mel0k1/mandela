@@ -9,8 +9,8 @@
 [English](README_EN.md) | Русский
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.44%20docs-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-549%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v1.45%20stdlib-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-560%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -408,6 +408,13 @@ print(shout!("mandela"))
   Markdown-справку из исходников, `fmt` сохраняет доки
 - Прямой бэкенд машинного кода x86-64/ARM64 (`bootstrap/native.py`),
   `--emit c|asm|bin`
+- Стандартная библиотека (v1.45): модули `collections` (Set,
+  Stack, Queue с амортизированным O(1) dequeue, бинарные кучи
+  HeapInt/HeapStr/HeapF64 с инъектированным компаратором, стабильные
+  sort_by, sum/min/max/any/all, reversed) и `strings` (join_str,
+  reverse, pad, strip_prefix/suffix, parse_int/parse_f64 с `Result`,
+  split_lines, word_count) - на чистом Mandela, справка через
+  `mandela doc stdlib`
 - Тулинг: `mandela fmt`, `mandela test` с assert-модулем, LSP с
   диагностиками компилятора; `install.sh` и `make release`
 
@@ -471,12 +478,13 @@ print(shout!("mandela"))
 | v1.42 | Пакеты: манифест `Mandela.toml`, lockfile с sha256, семвер-зависимости (`^`, `~`, `>=`...), `mandela pkg init/add/lock/verify`, вендоринг в `vendor/` и локальный кэш git-клонов |
 | v1.43 | Системная библиотека второго круга: TCP/UNIX-сокеты, поллинговые сигналы, POSIX shm, poll над дескрипторами — 24 встроенные функции в обоих рантаймах |
 | v1.44 | Документация: `##`-доки на объявлениях и `##!` на модуле, `mandela doc` собирает Markdown-справку из исходников |
+| v1.45 | Стандартная библиотека: модули `collections` (множества, стек, очередь, кучи, стабильные сортировки, списочные хелперы) и `strings` (джойн, реверс, паддинг, strip, проверяемый разбор чисел, строки и слова) |
 | v2.0 | Стабилизация: заморозка ядра языка, аудит расширений, гарантии совместимости версий |
 
 ## Разработка
 
 ```bash
-make test        # 549 тестов: позитивные (два движка), негативные, паники,
+make test        # 560 тестов: позитивные (два движка), негативные, паники,
                  # модули, тулчейн (кэш, инкрементальность, тулинг), цели,
                  # версия, паритет нативной сборки и самосборка компилятора
 make reference   # питон-хостинг обязан выдать тот же код, что и нативный компилятор
@@ -502,6 +510,8 @@ src/*.mnd            компилятор Mandela (err ast lexer parser checker 
                      промежуточный код сам
 spec/SPEC.md         спецификация языка (§22 - бутстрап и самохостинг)
 examples/            примеры программ
+stdlib/              стандартная библиотека на Mandela (assert,
+                     collections, strings)
 tests/               тесты (позитивные, негативные, паники, модули, нативные)
 ```
 

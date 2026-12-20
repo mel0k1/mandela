@@ -9,8 +9,8 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.44%20docs-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-549%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v1.45%20stdlib-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-560%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -407,6 +407,12 @@ Toolchain:
   Markdown reference from sources, `fmt` keeps the docs
 - A direct machine-code backend x86-64/ARM64 (`bootstrap/native.py`),
   `--emit c|asm|bin`
+- Standard library (v1.45): `collections` (Set, Stack, Queue with
+  amortized O(1) dequeue, HeapInt/HeapStr/HeapF64 binary heaps with an
+  injected comparator, stable sort_by, sum/min/max/any/all, reversed)
+  and `strings` (join_str, reverse, pad, strip_prefix/suffix,
+  parse_int/parse_f64 with `Result`, split_lines, word_count) - pure
+  Mandela, documented via `mandela doc stdlib`
 - Tooling: `mandela fmt`, `mandela test` with the assert module, an LSP
   carrying compiler diagnostics; `install.sh` and `make release`
 
@@ -470,12 +476,13 @@ The full plan to 2.0 with a state audit and acceptance criteria —
 | v1.42 | Packages: a `Mandela.toml` manifest, a lockfile with sha256, semver dependency ranges (`^`, `~`, `>=`...), `mandela pkg init/add/lock/verify`, vendoring into `vendor/` and a local git-clone cache |
 | v1.43 | System library round two: TCP/UNIX sockets, polled signals, POSIX shm, poll over descriptors - 24 builtins in both runtimes |
 | v1.44 | Documentation: doc comments on declarations, a reference generator over the sources |
+| v1.45 | Standard library: `collections` (sets, stack, queue, heaps, stable sorts, list helpers) and `strings` (join, reverse, padding, strip, checked number parsing, lines and words) |
 | v2.0 | Stabilization: core freeze, extension audit, cross-version compatibility guarantees |
 
 ## Development
 
 ```bash
-make test        # 549 tests: positive (two engines), negative, panic,
+make test        # 560 tests: positive (two engines), negative, panic,
                  # modules, toolchain (cache, incrementality, tooling),
                  # targets, version, native-build parity and compiler self-build
 make reference   # the python host must emit the native compiler's code

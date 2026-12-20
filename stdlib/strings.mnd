@@ -1,0 +1,157 @@
+##! String helpers built on the language built-ins: joining and
+##! padding, prefix and suffix stripping, line and word
+##! splitting, and checked numeric parsing that returns `Result`
+##! instead of panicking. All functions are pure: they never
+##! mutate their arguments.
+
+## Returns true when the string has no characters.
+def is_empty(s: str) -> bool:
+    return len(s) == 0
+
+## Joins a list of strings with `sep` inserted between the
+## pieces. An empty list joins to the empty string. Named
+## `join_str` because `join` is the thread built-in.
+def join_str(xs: list[str], sep: str) -> str:
+    let mut out = ""
+    let mut i = 0
+    while i < len(xs):
+        if i > 0:
+            out = out + sep
+        out = out + xs[i]
+        i = i + 1
+    return out
+
+## Returns the string with its characters in reverse order.
+## Works on Unicode text: characters, not bytes, are reversed.
+def reverse(s: str) -> str:
+    let mut out = ""
+    for c in s:
+        out = c + out
+    return out
+
+## Pads `s` on the left with `width - len(s)` copies of `fill`.
+## Returns `s` unchanged when it is already at least `width`
+## long. Aborts when `fill` is empty.
+def pad_left(s: str, width: int, fill: str) -> str:
+    if fill == "":
+        fatal("strings: pad fill must not be empty")
+    let miss = width - len(s)
+    if miss <= 0:
+        return s
+    return fill.repeat(miss) + s
+
+## Pads `s` on the right the same way `pad_left` pads on the left.
+def pad_right(s: str, width: int, fill: str) -> str:
+    if fill == "":
+        fatal("strings: pad fill must not be empty")
+    let miss = width - len(s)
+    if miss <= 0:
+        return s
+    return s + fill.repeat(miss)
+
+## Strips the prefix `p` from `s`; returns `s` unchanged when it
+## does not start with `p` (or when `p` is empty).
+def strip_prefix(s: str, p: str) -> str:
+    if p != "" and s.starts_with(p):
+        return substr(s, len(p), len(s))
+    return s
+
+## Strips the suffix `p` from `s`; returns `s` unchanged when it
+## does not end with `p` (or when `p` is empty).
+def strip_suffix(s: str, p: str) -> str:
+    if p != "" and s.ends_with(p):
+        return substr(s, 0, len(s) - len(p))
+    return s
+
+## True when every character of `s` is an ASCII digit. The empty
+## string is not digits.
+def is_digits(s: str) -> bool:
+    if len(s) == 0:
+        return false
+    let mut i = 0
+    while i < len(s):
+        let o = ord(substr(s, i, i + 1))
+        if o < 48 or o > 57:
+            return false
+        i = i + 1
+    return true
+
+## Parses an optionally signed decimal integer. Returns
+## `Ok(value)` on success and `Err(reason)` when the text is not
+## an integer. Unlike the `int` built-in this never panics.
+def parse_int(s: str) -> Result[int, str]:
+    if is_empty(s):
+        return Err("empty string")
+    let mut body = s
+    if s.starts_with("-") or s.starts_with("+"):
+        body = substr(s, 1, len(s))
+    if not is_digits(body):
+        return Err("not an integer: \"" + s + "\"")
+    if s.starts_with("+"):
+        return Ok(int(body))
+    return Ok(int(s))
+
+## Parses an optionally signed decimal float of the form `digits`
+## or `digits.digits` with at least one digit after the dot. No
+## exponent form. Returns `Ok(value)` or `Err(reason)`; never
+## panics.
+def parse_f64(s: str) -> Result[f64, str]:
+    if is_empty(s):
+        return Err("empty string")
+    let mut body = s
+    let mut neg = false
+    if s.starts_with("-"):
+        neg = true
+        body = substr(s, 1, len(s))
+    elif s.starts_with("+"):
+        body = substr(s, 1, len(s))
+    let dot = body.find(".")
+    let mut ok = true
+    if dot == -1:
+        ok = is_digits(body)
+    else:
+        let head = substr(body, 0, dot)
+        let tail = substr(body, dot + 1, len(body))
+        ok = is_digits(head) and len(tail) > 0 and is_digits(tail)
+    if not ok:
+        return Err("not a float: \"" + s + "\"")
+    let v = f64(body)
+    if neg:
+        return Ok(-v)
+    return Ok(v)
+
+## Splits the text into lines on `\n`, stripping a trailing `\r`
+## from each line. A trailing newline does not produce a final
+## empty line; the empty string produces an empty list.
+def split_lines(s: str) -> list[str]:
+    if is_empty(s):
+        return []
+    let parts = s.split("\n")
+    let n = len(parts)
+    let mut keep = n
+    if n > 1 and parts[n - 1] == "":
+        keep = n - 1
+    let mut out: list[str] = []
+    let mut i = 0
+    while i < keep:
+        let ln = parts[i]
+        if ln.ends_with("\r"):
+            push(out, substr(ln, 0, len(ln) - 1))
+        else:
+            push(out, ln)
+        i = i + 1
+    return out
+
+## Counts runs of non-whitespace characters, where whitespace is
+## space, tab, carriage return and line feed.
+def word_count(s: str) -> int:
+    let mut n = 0
+    let mut in_word = false
+    for c in s:
+        let o = ord(c)
+        if o == 32 or o == 9 or o == 10 or o == 13:
+            in_word = false
+        elif not in_word:
+            in_word = true
+            n = n + 1
+    return n

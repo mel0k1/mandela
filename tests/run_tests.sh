@@ -783,6 +783,15 @@ else
 fi
 rm -rf "$doc_tmp"
 
+if "$ROOT/bin/mandela" doc "$ROOT/stdlib/collections.mnd" | grep -qF '### `heap_pop_int(h: HeapInt) -> int`' \
+   && "$ROOT/bin/mandela" doc "$ROOT/stdlib/strings.mnd" | grep -qF '### `parse_int(s: str) -> Result[int,str]`' \
+   && "$ROOT/bin/mandela" doc "$ROOT/stdlib" | grep -q "# module strings"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL doc (stdlib): collections/strings reference incomplete"
+fi
+
 tr_out="$("$ROOT/bin/mandela" test "$ROOT/tests/tooling" 2>&1)"
 tr_rc=$?
 if [ "$tr_rc" -eq 1 ] \
