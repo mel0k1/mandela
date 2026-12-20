@@ -1,0 +1,5 @@
+error[E0653]: type `list[int]` cannot cross the ABI boundary; ABI types are int, f64, bool and str
+  --> export_type.mnd:1:18
+  |
+1 | export def total(xs: list[int]) -> int:
+  |                  ^

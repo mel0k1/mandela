@@ -372,6 +372,8 @@ let mut cg_lit_decls: list[str] = []
 let mut cg_ext_protos: list[str] = []
 let mut cg_ext_names: list[str] = []
 let mut cg_ext_recs: list[str] = []
+let mut cg_exports: list[list[str]] = []
+let mut cg_lib_mode = false
 let mut cg_body_ranges: list[str] = []
 let mut cg_lam_ranges: list[str] = []
 let mut cg_gdecl_ranges: list[str] = []
@@ -1891,6 +1893,57 @@ def cg_gen_fn(uidx: int, f: Node, sname: str):
     push(cg_bodies, "}")
     cg_fn_defers = saved_defers
     cg_pop_scope()
+    if f.ab:
+        push(cg_exports, cg_export_wrapper(f, "mnd_fn_" + u_units[uidx].prefix + name))
+
+def cg_export_c_ret(t: str) -> str:
+    if t == "int":
+        return "int64_t"
+    if t == "f64":
+        return "double"
+    if t == "bool":
+        return "int"
+    if t == "str":
+        return "const char *"
+    return "void"
+
+def cg_export_conv_in(t: str, v: str) -> str:
+    if t == "int":
+        return "mnd_int_v(" + v + ")"
+    if t == "f64":
+        return "mnd_f64_v(" + v + ")"
+    if t == "bool":
+        return "mnd_bool_v(" + v + " != 0)"
+    return "mnd_str_from_c(" + v + ")"
+
+def cg_export_conv_out(t: str, v: str) -> str:
+    if t == "int":
+        return v + ".u.i"
+    if t == "f64":
+        return v + ".u.f"
+    if t == "bool":
+        return v + ".u.b"
+    return v + ".u.s->data"
+
+def cg_export_wrapper(f: Node, cname: str) -> list[str]:
+    let mut ps: list[str] = []
+    for p in f.ps:
+        push(ps, cg_export_c_ret(p.b) + " " + p.a)
+    let mut pl = cg_join(ps, ", ")
+    if len(ps) == 0:
+        pl = "void"
+    let mut lines: list[str] = []
+    push(lines, "__attribute__((visibility(\"default\"))) " + cg_export_c_ret(f.s2) + " " + f.s1 + "(" + pl + ") {")
+    let mut args: list[str] = []
+    for p in f.ps:
+        push(args, cg_export_conv_in(p.b, p.a))
+    let call = cname + "(" + cg_join(args, ", ") + ")"
+    if f.s2 == "":
+        push(lines, "    (void)" + call + ";")
+    else:
+        push(lines, "    return " + cg_export_conv_out(f.s2, call) + ";")
+    push(lines, "}")
+    return lines
 
 def cg_gen_trampoline(uidx: int, f: Node):
     let name = f.s1
@@ -2089,12 +2142,25 @@ def cg_generate() -> list[str]:
         for line in lam:
             push(parts, line)
     push(parts, "")
-    push(parts, "int main(int argc, char **argv) {")
-    push(parts, "    mnd_g_args = mnd_rt_args(argc, argv);")
-    for line in cg_main:
-        push(parts, "    " + line)
-    push(parts, "    return 0;")
-    push(parts, "}")
+    if len(cg_exports) > 0:
+        push(parts, "/* ---- exported ABI ---- */")
+        for w in cg_exports:
+            for ln in w:
+                push(parts, ln)
+        push(parts, "")
+    if cg_lib_mode:
+        push(parts, "__attribute__((constructor)) static void mnd_lib_init(void) {")
+        push(parts, "    mnd_g_args = mnd_rt_args(0, NULL);")
+        for line in cg_main:
+            push(parts, "    " + line)
+        push(parts, "}")
+    else:
+        push(parts, "int main(int argc, char **argv) {")
+        push(parts, "    mnd_g_args = mnd_rt_args(argc, argv);")
+        for line in cg_main:
+            push(parts, "    " + line)
+        push(parts, "    return 0;")
+        push(parts, "}")
     return parts
 
 def load_entry(path: str):
@@ -2124,6 +2190,9 @@ def cg_join_big(parts: list[str]) -> str:
 
 def set_split_dir(d: str):
     cg_split_dir = d
+
+def set_lib_mode(m: bool):
+    cg_lib_mode = m
 
 def cg_strip_line(ln: str) -> str:
     if len(ln) >= 33 and substr(ln, 0, 33) == "__attribute__((noinline)) static ":

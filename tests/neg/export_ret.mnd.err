@@ -1,0 +1,5 @@
+error[E0653]: type `Pt` cannot cross the ABI boundary; ABI types are int, f64, bool and str, plus nothing for the return
+  --> export_ret.mnd:5:12
+  |
+5 | export def origin() -> Pt:
+  |            ^

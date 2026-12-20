@@ -1,0 +1,16 @@
+export def add(a: int, b: int) -> int:
+    return a + b
+
+export def fact(n: int) -> int:
+    if n <= 1:
+        return 1
+    return n * fact(n - 1)
+
+export def greeting(name: str) -> str:
+    return "hi, " + name + "!"
+
+export def ratio(a: f64, b: f64) -> f64:
+    return a / b
+
+export def between(x: int, lo: int, hi: int) -> bool:
+    return x >= lo and x <= hi

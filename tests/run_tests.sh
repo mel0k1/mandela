@@ -730,5 +730,66 @@ if tbin="$(mktemp /tmp/mandela_tmin.XXXXXX)" && dbin="$(mktemp /tmp/mandela_tdfl
 fi
 rm -f "$tgt_mnd"
 
+if command -v "${CC:-cc}" >/dev/null 2>&1; then
+    libdir="$(mktemp -d /tmp/mandela_lib.XXXXXX)"
+    libout="$libdir/libabi.so"
+    if "$ROOT/bin/mandela" build "$ROOT/tests/tooling/lib_abi.mnd" --emit lib -o "$libout" >/dev/null 2>&1; then
+        cat > "$libdir/driver.c" <<'DRVEOF'
+#include <stdio.h>
+#include <dlfcn.h>
+typedef long long (*i2)(long long, long long);
+typedef long long (*i1)(long long);
+typedef double (*f2)(double, double);
+typedef const char *(*ss)(const char *);
+typedef int (*i3)(long long, long long, long long);
+int main(void) {
+    void *h = dlopen(MND_LIB_PATH, RTLD_NOW);
+    if (!h) { printf("dlopen: %s\n", dlerror()); return 1; }
+    i2 add = (i2)dlsym(h, "add");
+    i1 fact = (i1)dlsym(h, "fact");
+    ss greeting = (ss)dlsym(h, "greeting");
+    f2 ratio = (f2)dlsym(h, "ratio");
+    i3 between = (i3)dlsym(h, "between");
+    if (!add || !fact || !greeting || !ratio || !between) {
+        printf("dlsym failed\n");
+        return 1;
+    }
+    printf("%lld\n", add(20, 22));
+    printf("%lld\n", fact(5));
+    printf("%s\n", greeting("mandela"));
+    printf("%.1f\n", ratio(10.0, 4.0));
+    printf("%d\n", between(5, 1, 10));
+    return 0;
+}
+DRVEOF
+        if "$CC_BIN" -DMND_LIB_PATH="\"$libout\"" -o "$libdir/driver" \
+                "$libdir/driver.c" -ldl >/dev/null 2>&1 && \
+                "$libdir/driver" > "$libdir/out" 2>/dev/null; then
+            printf '42\n120\nhi, mandela!\n2.5\n1\n' > "$libdir/exp"
+            if cmp -s "$libdir/out" "$libdir/exp"; then
+                pass=$((pass + 1))
+            else
+                fail=$((fail + 1))
+                echo "FAIL exported ABI: driver output differs"
+                diff "$libdir/exp" "$libdir/out" | head -8
+            fi
+        else
+            fail=$((fail + 1))
+            echo "FAIL exported ABI: driver build or run failed"
+        fi
+    else
+        fail=$((fail + 1))
+        echo "FAIL exported ABI: could not build the shared library"
+    fi
+    nlout="$("$ROOT/bin/mandela" build "$ROOT/tests/tooling/lib_abi.mnd" --backend native --emit lib 2>&1)"
+    if printf '%s' "$nlout" | grep -q "shared libraries use the C backend"; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+        echo "FAIL exported ABI: native backend accepted --emit lib"
+    fi
+    rm -rf "$libdir"
+fi
+
 echo "passed: $pass, failed: $fail"
 [ "$fail" -eq 0 ]

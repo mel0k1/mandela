@@ -1865,6 +1865,53 @@ The pass has four parts:
 The `build`, `run` and `--emit c` paths run the optimizer; `check`,
 `lex`, `ast`, the LSP and the interpreter do not.
 
+## 24. The exported ABI: `export def` and shared libraries (v1.40)
+
+A top-level function declared with `export` becomes part of the
+program's C ABI — a building block for libraries written in Mandela
+and called from C, python's `ctypes`, or any language that can load a
+shared object:
+
+```
+export def add(a: int, b: int) -> int:
+    return a + b
+
+export def greeting(name: str) -> str:
+    return "hi, " + name + "!"
+```
+
+`mandela build lib.mnd --emit lib -o libdemo.so` compiles the program
+through the single-file C path and links it with `cc -shared -fPIC`.
+The emitted C carries one wrapper per exported function, marked
+`__attribute__((visibility("default")))` and named exactly as in the
+source, plus an `__attribute__((constructor))` that runs the module
+initialization chain when the library is loaded — so exported calls
+work on `dlopen` with no setup on the caller side. There is no
+`main` in a library build. Exported functions are ordinary functions
+everywhere else: they can call and be called from unexported code,
+and a program with exports still builds and runs as a normal
+executable.
+
+The ABI types are `int` (as `int64_t`), `f64` (`double`), `bool`
+(`int`, zero is false) and `str` (`const char *`, UTF-8). A `str`
+parameter is copied into a runtime string on entry; a `str` result
+returns the runtime's own UTF-8 buffer, valid until the library is
+unloaded. A function with no return annotation exports `void`.
+Anything else — lists, dicts, structs, pointers, generic type
+parameters — is rejected by the checker with `E0653`/`E0652`; names
+starting with `mnd_` belong to the runtime and are rejected with
+`E0651`; two exported functions with the same name anywhere in the
+program are rejected with `E0654`. `export` is only valid at the top
+level of a module — not on methods, not inside function bodies.
+
+The native backend keeps a freestanding executable as its only
+product and refuses `--emit lib`; `--emit lib` also cannot combine
+with `--split-dir`, because the wrappers must sit in the same
+translation unit as the runtime they call. The reference backend
+(`bootstrap/codegen.py`) emits the same wrappers and constructor, so
+the python-hosted and self-hosted compilers build identical
+libraries.
+
 ## 24. Targets and portability (v1.39)
 
 `mandela build` grows three orthogonal knobs and one explicit mode:

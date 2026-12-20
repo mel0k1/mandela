@@ -1,0 +1,5 @@
+error[E0428]: the name `twice` is defined multiple times
+  --> export_dup.mnd:4:12
+  |
+4 | export def twice(n: int) -> int:
+  |            ^

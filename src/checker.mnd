@@ -6,6 +6,7 @@ let mut c_funcs: list[FnSig] = []
 let mut c_fns_map: dict[str, FnSig] = {}
 let mut c_fns_map_n = -1
 let mut c_ext_names: list[str] = []
+let mut c_exported: list[str] = []
 let mut c_mod_exts: list[str] = []
 let mut c_structs: list[StructDef] = []
 let mut c_unions: list[str] = []
@@ -172,6 +173,12 @@ def ck_ffi_ret(t: str) -> bool:
     if len(t) >= 5 and substr(t, 0, 4) == "ptr[":
         return true
     return t == "int" or t == "f64" or t == "bool" or t == "str" or t == "nil"
+
+def ck_abi_type(t: str) -> bool:
+    return t == "int" or t == "f64" or t == "bool" or t == "str"
+
+def ck_abi_ret(t: str) -> bool:
+    return t == "" or ck_abi_type(t)
 
 def ck_find_ext(name: str) -> bool:
     return ck_in_list(c_ext_names, name)
@@ -1950,6 +1957,7 @@ def check_program(ast: Node) -> int:
     c_loading = []
     c_declared = []
     c_tps = []
+    c_exported = []
     c_lamdepth = 0
     c_enums = []
     c_unions = []
@@ -2078,6 +2086,28 @@ def ck_collect_fn(d: Node):
     c_tps = d.tps
     if len(d.ps) > 0 and d.ps[0].a == "self":
         ck_err("E0424", "`self` parameter is only allowed in methods", d.ps[0].line, d.ps[0].col)
+    if d.ab:
+        if len(name) >= 4 and substr(name, 0, 4) == "mnd_":
+            ck_err("E0651", "an exported name must not start with `mnd_`: the prefix belongs to the runtime", d.line, d.col)
+        elif len(d.tps) > 0:
+            ck_err("E0652", "an exported function cannot have type parameters", d.line, d.col)
+        else:
+            let mut abiok = true
+            for p in d.ps:
+                if p.b == "":
+                    ck_err("E0653", "an exported parameter needs an explicit type; ABI types are int, f64, bool and str", p.line, p.col)
+                    abiok = false
+                elif not ck_abi_type(p.b):
+                    ck_err("E0653", "type `" + p.b + "` cannot cross the ABI boundary; ABI types are int, f64, bool and str", p.line, p.col)
+                    abiok = false
+            if abiok and not ck_abi_ret(d.s2):
+                ck_err("E0653", "type `" + d.s2 + "` cannot cross the ABI boundary; ABI types are int, f64, bool and str, plus nothing for the return", d.line, d.col)
+                abiok = false
+            if abiok:
+                if ck_in_list(c_exported, name):
+                    ck_err("E0654", "the name `" + name + "` is already exported; exported names must be unique across the program", d.line, d.col)
+                else:
+                    push(c_exported, name)
     let mut ptypes: list[str] = []
     for p in d.ps:
         if p.b != "" and not ck_param_type_ok(p.b):

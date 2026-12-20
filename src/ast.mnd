@@ -20,6 +20,7 @@ struct Node:
     line: int
     col: int
     ty: str
+    ab: bool
 
 struct Pair:
     a: str
@@ -115,7 +116,7 @@ struct Saved:
 def mk_node(tag: str, line: int, col: int) -> Node:
     return Node{tag: tag, s1: "", s2: "", b1: false, i1: 0, f1: 0.0, x: nil,
                 y: nil, xs: [], ps: [], tps: [], tas: [], line: line, col: col,
-                ty: ""}
+                ty: "", ab: false}
 
 def mk_pair(a: str, b: str, m: bool, line: int, col: int) -> Pair:
     return Pair{a: a, b: b, m: m, k: nil, v: nil, line: line, col: col}

@@ -3289,6 +3289,38 @@ def _cg_arr_split(ty):
         return None
     return ty[1:semi], ty[semi + 1:-1]
 
+def export_c_ret(t):
+    if t == "int":
+        return "int64_t"
+    if t == "f64":
+        return "double"
+    if t == "bool":
+        return "int"
+    if t == "str":
+        return "const char *"
+    return "void"
+
+
+def export_conv_in(t, v):
+    if t == "int":
+        return "mnd_int_v(%s)" % v
+    if t == "f64":
+        return "mnd_f64_v(%s)" % v
+    if t == "bool":
+        return "mnd_bool_v(%s != 0)" % v
+    return "mnd_str_from_c(%s)" % v
+
+
+def export_conv_out(t, v):
+    if t == "int":
+        return v + ".u.i"
+    if t == "f64":
+        return v + ".u.f"
+    if t == "bool":
+        return v + ".u.b"
+    return v + ".u.s->data"
+
+
 class CodeGen:
     def __init__(self):
         self.head = []
@@ -3319,6 +3351,8 @@ class CodeGen:
         self.lit_decls = []
         self.extmap = {}
         self.ext_protos = []
+        self.exports = []
+        self.lib_mode = False
         self.fn_arity = {}
         self.enums = []
         self.enummap = {}
@@ -4336,6 +4370,24 @@ class CodeGen:
         self.fndefers.pop()
         self.pop_scope()
         self.cur_ret.pop()
+        if len(f) > 9 and f[9] and sname is None:
+            self.exports.append(self.export_wrapper(
+                f, "mnd_fn_%s%s" % (unit.prefix, name)))
+
+    def export_wrapper(self, f, cname):
+        name, params, ret = f[1], f[2], f[3]
+        ps = ["%s %s" % (export_c_ret(p[1]), p[0]) for p in params]
+        pl = ", ".join(ps) or "void"
+        lines = ['__attribute__((visibility("default"))) %s %s(%s) {'
+                 % (export_c_ret(ret), name, pl)]
+        args = [export_conv_in(p[1], p[0]) for p in params]
+        call = "%s(%s)" % (cname, ", ".join(args))
+        if ret == "":
+            lines.append("    (void)%s;" % call)
+        else:
+            lines.append("    return %s;" % export_conv_out(ret, call))
+        lines.append("}")
+        return lines
 
     def scan_instantiations(self, prog):
         for u in prog.order:
@@ -4690,12 +4742,24 @@ class CodeGen:
         for lam_lines in self.lam_queue:
             parts.extend(lam_lines)
         parts.append("")
-        parts.append("int main(int argc, char **argv) {")
-        parts.append("    mnd_g_args = mnd_rt_args(argc, argv);")
-        for line in self.main:
-            parts.append("    " + line)
-        parts.append("    return 0;")
-        parts.append("}")
+        if self.exports:
+            parts.append("/* ---- exported ABI ---- */")
+            for w in self.exports:
+                parts.extend(w)
+            parts.append("")
+        if self.lib_mode:
+            parts.append("__attribute__((constructor)) static void mnd_lib_init(void) {")
+            parts.append("    mnd_g_args = mnd_rt_args(0, NULL);")
+            for line in self.main:
+                parts.append("    " + line)
+            parts.append("}")
+        else:
+            parts.append("int main(int argc, char **argv) {")
+            parts.append("    mnd_g_args = mnd_rt_args(argc, argv);")
+            for line in self.main:
+                parts.append("    " + line)
+            parts.append("    return 0;")
+            parts.append("}")
         return "\n".join(parts) + "\n"
 
     def resolve_binds(self, unit):
@@ -5517,11 +5581,12 @@ def fail(msg, code=1):
 
 def usage():
     sys.stderr.write(
-        "usage: mandela build <file.mnd> [-o out] [--emit c|asm|bin]\n"
+        "usage: mandela build <file.mnd> [-o out] [--emit c|asm|bin|lib]\n"
         "  -o out      output base name (default: file name without .mnd)\n"
         "  --emit c    write the generated C source (out.c)\n"
         "  --emit asm  write assembly produced by the C toolchain (out.s)\n"
-        "  --emit bin  build a native executable (default)\n")
+        "  --emit bin  build a native executable (default)\n"
+        "  --emit lib  build a shared library from exported functions\n")
     sys.exit(2)
 
 def main():
@@ -5564,8 +5629,8 @@ def main():
             usage()
     if src is None:
         usage()
-    if emit not in ("c", "asm", "bin"):
-        fail("error: unknown --emit value '%s' (expected c, asm or bin)" % emit)
+    if emit not in ("c", "asm", "bin", "lib"):
+        fail("error: unknown --emit value '%s' (expected c, asm, bin or lib)" % emit)
     base = out
     if base is None:
         base = src[:-4] if src.endswith(".mnd") else src
@@ -5580,6 +5645,7 @@ def main():
     except mandela.CompileError as e:
         fail("error: %s\n  --> %s:%d:%d" % (e.msg, src, e.line, e.col))
     cg = CodeGen()
+    cg.lib_mode = (emit == "lib")
     try:
         prog = ModLoader(src).load_entry(src)
         opt_run(prog)
@@ -5605,6 +5671,9 @@ def main():
         if emit == "asm":
             path = base if base.endswith(".s") else base + ".s"
             cmd = [cc, "-O2", "-S", "-o", path, tmppath, "-lm"] + link
+        elif emit == "lib":
+            path = base
+            cmd = [cc, "-O2", "-fPIC", "-shared", "-o", path, tmppath, "-lm"] + link
         else:
             path = base
             cmd = [cc, "-O2", "-o", path, tmppath, "-lm"] + link

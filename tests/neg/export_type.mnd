@@ -1,0 +1,10 @@
+export def total(xs: list[int]) -> int:
+    let mut s = 0
+    for x in xs:
+        s = s + x
+    return s
+
+def main():
+    print(total([1, 2, 3]))
+
+main()

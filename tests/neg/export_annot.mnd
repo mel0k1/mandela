@@ -1,0 +1,7 @@
+export def scale(k, n: int) -> int:
+    return k * n
+
+def main():
+    print(scale(2, 5))
+
+main()

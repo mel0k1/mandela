@@ -1,0 +1,5 @@
+error: `export` is only allowed at the top level of a module
+  --> export_local.mnd:2:5
+  |
+2 |     export def inner(n: int) -> int:
+  |     ^

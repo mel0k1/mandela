@@ -9,8 +9,8 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.39%20targets-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-508%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v1.40%20abi-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-522%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -386,6 +386,10 @@ Toolchain:
   the ELF itself), `--static` with frozen libc in the cache key,
   `--minsize` (-Os, no symbols or dead sections), `--freestanding` -
   a libc-free ELF with direct syscalls
+- An exportable ABI (v1.40): `export def` gives functions C signatures
+  (int, f64, bool and UTF-8 strings), `--emit lib` builds a shared
+  library with a load-time constructor - Mandela code loads from C,
+  python and anything else via `dlopen`
 - A direct machine-code backend x86-64/ARM64 (`bootstrap/native.py`),
   `--emit c|asm|bin`
 - Tooling: `mandela fmt`, `mandela test` with the assert module, an LSP
@@ -443,7 +447,7 @@ Toolchain:
 | v1.37 | Full self-hosting: the hand-written stage0.c seed is gone, stage 0 is the python host of the compiler and the compiler then builds itself, no hand-written native code left in the tree |
 | v1.38 | Optimizer: SSA-style definition versions, inlining pure calls with constant arguments, removal of unreachable code, dead stores and unused locals |
 | v1.39 | Targets and portability: cross-builds by target triple, static runtime linking, minimal binary size, a freestanding mode |
-| v1.40 | Exportable ABI: `export def` symbols, stable naming, shared and static libraries built from Mandela code |
+| v1.40 | Exportable ABI: `export def` with C signatures for int, f64, bool and str, shared library builds via `--emit lib` with a load-time constructor |
 | v1.41 | Debug information: source maps in binaries, stack traces with Mandela names and positions, debugger integration |
 | v1.42 | Packages: project manifest, lockfile, semantic dependency versions, a local package cache |
 | v1.43 | System library round two: sockets, signals, shared memory, evented IO |

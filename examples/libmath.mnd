@@ -1,0 +1,11 @@
+export def add(a: int, b: int) -> int:
+    return a + b
+
+export def area(w: f64, h: f64) -> f64:
+    return w * h
+
+export def greeting(name: str) -> str:
+    return "hi, " + name + "!"
+
+export def clamp(x: int, lo: int, hi: int) -> bool:
+    return x >= lo and x <= hi

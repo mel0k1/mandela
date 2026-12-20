@@ -50,9 +50,9 @@ native_bin() {
 }
 
 usage() {
-    echo "Mandela v1.39"
+    echo "Mandela v1.40"
     echo "usage: mandela <run|check|build|deps|lex|ast|version> <file.mnd> [args...]"
-    echo "       mandela build <file.mnd> [-o out] [--emit c|asm|bin] [--static] [--minsize]"
+    echo "       mandela build <file.mnd> [-o out] [--emit c|asm|bin|lib] [--static] [--minsize]"
     echo "       mandela build --backend native <file.mnd> [-o out] [--target x86_64-linux|aarch64-linux]"
     echo "       mandela build --freestanding <file.mnd> [-o out] [--target x86_64-linux|aarch64-linux]"
     echo "       mandela version"
@@ -621,11 +621,18 @@ case "$cmd" in
         done
         if [ -z "$f" ]; then usage; exit 1; fi
         case "$emit" in
-            c|asm|bin) ;;
-            *) echo "error: unknown --emit value '$emit' (expected c, asm or bin)" >&2; exit 1;;
+            c|asm|bin|lib) ;;
+            *) echo "error: unknown --emit value '$emit' (expected c, asm, bin or lib)" >&2; exit 1;;
         esac
+        if [ "$emit" = "lib" ]; then
+            LINKARGS="$LINKARGS -shared -fPIC"
+        fi
         case " $* " in
             *" --backend native"*|*" --freestanding"*)
+                if [ "$emit" = "lib" ]; then
+                    echo "error: the native backend builds freestanding executables; shared libraries use the C backend" >&2
+                    exit 1
+                fi
                 nargs=()
                 prev=""
                 seen_f=0
@@ -702,6 +709,13 @@ case "$cmd" in
                             exit 0
                         fi
                         ;;
+                    lib)
+                        if [ -e "$CACHE_DIR/obj/$key/prog" ]; then
+                            debug_line "hit key=$key$mflag"
+                            cp "$CACHE_DIR/obj/$key/prog" "$base"
+                            exit 0
+                        fi
+                        ;;
                 esac
             fi
             mflag=""
@@ -711,6 +725,8 @@ case "$cmd" in
             trap 'rm -rf "$tmpd"' EXIT
             if [ "$emit" = "bin" ]; then
                 "$nb" build "$f" --split-dir "$tmpd" >/dev/null
+            elif [ "$emit" = "lib" ]; then
+                "$nb" build "$f" --emit lib > "$tmpd/prog.c"
             else
                 "$nb" build "$f" > "$tmpd/prog.c"
             fi
@@ -739,6 +755,15 @@ case "$cmd" in
                     echo "error: C compiler failed while building '$p'" >&2
                     exit 1
                 }
+            elif [ "$emit" = "lib" ]; then
+                "$CC_BIN" -O2 -o "$tmpd/prog" "$tmpd/prog.c" -lm $LINKARGS 1>&2 || {
+                    echo "error: C compiler failed while building '$base'" >&2
+                    exit 1
+                }
+                if [ -n "$key" ]; then
+                    cache_store "$key" "$tmpd"
+                fi
+                cp "$tmpd/prog" "$base"
             else
                 wrapper_split_cc "$tmpd" || {
                     echo "error: C compiler failed while building '$base'" >&2
@@ -755,6 +780,10 @@ case "$cmd" in
         python3 "$HOST" "$ENTRY" -- check "$f"
         if [ "$emit" = "c" ]; then
             python3 "$CODEGEN" "$f" --emit c -o "$base"
+            exit 0
+        fi
+        if [ "$emit" = "lib" ]; then
+            python3 "$CODEGEN" "$f" --emit lib -o "$base"
             exit 0
         fi
         command -v "$CC_BIN" >/dev/null 2>&1 || {

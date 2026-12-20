@@ -1,0 +1,6 @@
+def main():
+    export def inner(n: int) -> int:
+        return n + 1
+    print(inner(1))
+
+main()

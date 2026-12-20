@@ -1,0 +1,5 @@
+error: `export` is only allowed at the top level of a module, not on a method
+  --> export_method.mnd:4:5
+  |
+4 |     export def get(self) -> int:
+  |     ^

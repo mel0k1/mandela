@@ -1,0 +1,7 @@
+export def first[T](xs: list[T]) -> T:
+    return xs[0]
+
+def main():
+    print(first([1, 2]))
+
+main()

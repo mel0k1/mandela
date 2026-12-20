@@ -1,0 +1,10 @@
+struct Box:
+    v: int
+
+    export def get(self) -> int:
+        return self.v
+
+def main():
+    print(Box{v: 7}.get())
+
+main()

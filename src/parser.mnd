@@ -82,6 +82,8 @@ def parse(toks: list[Token]) -> Node:
             break
         if p_at("kw", "def"):
             push(items, p_def())
+        elif p_at("kw", "export"):
+            push(items, p_export_def())
         elif p_at("kw", "const"):
             push(items, p_constdef(false))
         elif p_at("kw", "struct"):
@@ -97,6 +99,15 @@ def parse(toks: list[Token]) -> Node:
             elif p_at("kw", "union"):
                 let tt = p_peek()
                 die_parse("attributes are not allowed on a union", tt.line, tt.col)
+            elif p_at("kw", "export"):
+                let tt = p_peek()
+                p_next()
+                if not p_at("kw", "def"):
+                    let t2 = p_peek()
+                    die_parse("expected `def` after `export`, found " + p_desc(t2), t2.line, t2.col)
+                let mut d = p_def()
+                d.ab = true
+                push(items, d)
             elif p_at("kw", "def"):
                 push(items, p_def())
             else:
@@ -119,6 +130,15 @@ def p_extern_ahead() -> bool:
         return false
     let nt = p_toks[p_i + 1]
     return nt.kind == "kw" and nt.val == "def"
+
+def p_export_def() -> Node:
+    p_next()
+    if not p_at("kw", "def"):
+        let tt = p_peek()
+        die_parse("expected `def` after `export`, found " + p_desc(tt), tt.line, tt.col)
+    let mut d = p_def()
+    d.ab = true
+    return d
 
 def p_extern() -> Node:
     p_next()
@@ -260,6 +280,9 @@ def p_struct() -> Node:
             push(methods, m)
         elif p_at("kw", "def"):
             push(methods, p_def())
+        elif p_at("kw", "export"):
+            let tt = p_peek()
+            die_parse("`export` is only allowed at the top level of a module, not on a method", tt.line, tt.col)
         else:
             let fn = p_expect("id", "", "a field name")
             p_expect("op", ":", "`:`")
@@ -600,8 +623,10 @@ def p_enum() -> Node:
     return mk_enum(name.val, variants, t.line, t.col)
 
 def p_stmt() -> Node:
-    if p_at("kw", "import") or p_at("kw", "from"):
+    if p_at("kw", "import") or p_at("kw", "from") or p_at("kw", "export"):
         let t = p_peek()
+        if p_at("kw", "export"):
+            die_parse("`export` is only allowed at the top level of a module", t.line, t.col)
         die_parse("`import` is only allowed at the top level of a module", t.line, t.col)
     let mut node = mk_nilnode(p_peek().line, p_peek().col)
     if p_at("kw", "if"):

@@ -1,0 +1,5 @@
+error: expected `:`, found `,`
+  --> export_annot.mnd:1:19
+  |
+1 | export def scale(k, n: int) -> int:
+  |                   ^

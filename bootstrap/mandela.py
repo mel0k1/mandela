@@ -519,7 +519,7 @@ KEYWORDS = {
     "def", "return", "if", "elif", "else", "while", "for", "in", "let",
     "mut", "true", "false", "nil", "and", "or", "not", "break", "continue",
     "struct", "unsafe", "import", "from", "as", "union", "const",
-    "match", "case", "enum", "defer", "macro",
+    "match", "case", "enum", "defer", "macro", "export",
 }
 
 OPS2 = ("->", "==", "!=", "<=", ">=", "..")
@@ -748,6 +748,8 @@ class Parser:
                 break
             if self.at("kw", "def"):
                 items.append(self.parse_def())
+            elif self.at("kw", "export"):
+                items.append(self.parse_export_def())
             elif self.at("kw", "const"):
                 items.append(self.parse_constdef(False))
             elif self.at("kw", "struct"):
@@ -760,6 +762,8 @@ class Parser:
                 self.parse_attrs()
                 if self.at("kw", "struct"):
                     items.append(self.parse_struct())
+                elif self.at("kw", "export"):
+                    items.append(self.parse_export_def())
                 elif self.at("kw", "def"):
                     items.append(self.parse_def())
                 else:
@@ -1063,6 +1067,16 @@ class Parser:
             return False
         nt = self.toks[self.i + 1]
         return nt[0] == "kw" and nt[1] == "def"
+
+    def parse_export_def(self):
+        self.next()
+        nt = self.peek()
+        if not self.at("kw", "def"):
+            raise CompileError("expected `def` after `export`, found %s"
+                               % describe(nt), nt[2], nt[3])
+        d = self.parse_def()
+        d.append(True)
+        return d
 
     def parse_extern(self):
         self.next()

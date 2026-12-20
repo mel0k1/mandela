@@ -1,0 +1,5 @@
+error[E0651]: an exported name must not start with `mnd_`: the prefix belongs to the runtime
+  --> export_prefix.mnd:1:12
+  |
+1 | export def mnd_helper(n: int) -> int:
+  |            ^

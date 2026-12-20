@@ -1,0 +1,11 @@
+struct Pt:
+    x: int
+    y: int
+
+export def origin() -> Pt:
+    return Pt{x: 0, y: 0}
+
+def main():
+    print(origin().x)
+
+main()
