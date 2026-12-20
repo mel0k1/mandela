@@ -3100,6 +3100,9 @@ class Interp:
         for b in (importer_dir, self.entry_dir):
             if b and b not in bases:
                 bases.append(b)
+        vd = os.path.join(self.entry_dir, "vendor")
+        if os.path.isdir(vd) and vd not in bases:
+            bases.append(vd)
         sl = os.getenv("MANDELA_STDLIB", "")
         if sl and os.path.isdir(sl) and sl not in bases:
             bases.append(sl)

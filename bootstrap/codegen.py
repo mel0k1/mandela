@@ -60,6 +60,9 @@ class ModLoader:
         for b in (importer_dir, self.entry_dir):
             if b and b not in out:
                 out.append(b)
+        vd = os.path.join(self.entry_dir, "vendor")
+        if os.path.isdir(vd) and vd not in out:
+            out.append(vd)
         return out
 
     def load_path(self, dotted, importer_dir, line, col):

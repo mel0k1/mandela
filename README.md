@@ -9,8 +9,8 @@
 [English](README_EN.md) | Русский
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.41%20debug-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-526%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v1.42%20packages-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-531%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -396,6 +396,9 @@ print(shout!("mandela"))
   бинарь несёт карту функций с адресами в ELF-секции `.mndmap`
   (`scripts/elfmap.py`), `--debug` собирает с `-O0 -g` и оставляет
   сгенерированный C рядом с бинарем для gdb
+- Пакеты (v1.42): `Mandela.toml`-манифест, семвер-зависимости из git
+  или локальных путей, lockfile с ревизией и sha256, вендоринг в
+  `vendor/` и оффлайн-проверка `mandela pkg verify`
 - Прямой бэкенд машинного кода x86-64/ARM64 (`bootstrap/native.py`),
   `--emit c|asm|bin`
 - Тулинг: `mandela fmt`, `mandela test` с assert-модулем, LSP с
@@ -455,7 +458,7 @@ print(shout!("mandela"))
 | v1.39 | Цели и переносимость: кросс-сборка по тройке цели, статическая линковка рантайма, минимальный размер бинаря, freestanding-режим |
 | v1.40 | Экспортируемый ABI: `export def` с C-сигнатурами для int, f64, bool и str, сборка разделяемых библиотек `--emit lib` с конструктором-инициализацией |
 | v1.41 | Отладочная информация: стек-трейсы Mandela при паниках в интерпретаторе и C-пути, карта функций с адресами в ELF-секции `.mndmap` нативного бэкенда, `--debug` с сохранённым C для gdb |
-| v1.42 | Пакеты: манифест проекта, lockfile, семантические версии зависимостей, локальный кэш пакетов |
+| v1.42 | Пакеты: манифест `Mandela.toml`, lockfile с sha256, семвер-зависимости (`^`, `~`, `>=`...), `mandela pkg init/add/lock/verify`, вендоринг в `vendor/` и локальный кэш git-клонов |
 | v1.43 | Системная библиотека второго круга: сокеты, сигналы, разделяемая память, событийный ввод-вывод |
 | v1.44 | Документация: doc-комментарии на объявлениях, генератор справки из исходников |
 | v2.0 | Стабилизация: заморозка ядра языка, аудит расширений, гарантии совместимости версий |

@@ -235,6 +235,9 @@ def cg_bases(importer_dir: str) -> list[str]:
         push(out, importer_dir)
     if u_entry_dir != "" and not cg_lcontains(out, u_entry_dir):
         push(out, u_entry_dir)
+    let vd = u_entry_dir + "/vendor"
+    if u_entry_dir != "" and dir_exists(vd) and not cg_lcontains(out, vd):
+        push(out, vd)
     let sl = env_get("MANDELA_STDLIB")
     if sl != "" and dir_exists(sl) and not cg_lcontains(out, sl):
         push(out, sl)
@@ -356,7 +359,10 @@ def cg_load(dotted: str, path: str, line: int, col: int) -> int:
     return idx
 
 def cg_load_entry(path: str) -> int:
-    u_entry_dir = cg_dirname(path)
+    let mut d = cg_dirname(path)
+    if d == "":
+        d = "."
+    u_entry_dir = d
     return cg_load("", path, 1, 1)
 
 

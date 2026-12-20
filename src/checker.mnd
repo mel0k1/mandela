@@ -1733,6 +1733,9 @@ def ck_load_module(dotted: str, line: int, col: int) -> ModRec:
     let mut bases = [cdir]
     if edir != cdir:
         push(bases, edir)
+    let vd = edir + "/vendor"
+    if dir_exists(vd) and not ck_in_list(bases, vd):
+        push(bases, vd)
     let sl = env_get("MANDELA_STDLIB")
     if sl != "" and dir_exists(sl) and not ck_in_list(bases, sl):
         push(bases, sl)

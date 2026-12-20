@@ -1981,3 +1981,55 @@ Every runtime panic now names Mandela code, not just the message.
   every runtime panic with the Mandela trace one `p mnd_trace_frames`
   call away; the native backend refuses `--debug` because freestanding
   ELF carries no C debug info.
+
+## 27. Packages: manifest, lockfile, semver and vendoring (v1.42)
+
+A project is a directory with a `Mandela.toml` manifest. The format is
+a strict subset of TOML: `[section]` headers, `key = value` lines and
+single-line inline tables — exactly what a manifest needs, nothing
+more.
+
+```
+[package]
+name = "demo"
+version = "0.1.0"
+
+[dependencies]
+jsonkit = { git = "https://github.com/u/jsonkit", version = "^1.2" }
+strkit = { path = "../strkit" }
+```
+
+The package tool lives behind `mandela pkg`:
+
+- `pkg init [name]` writes a minimal manifest.
+- `pkg add NAME --git URL [--version RANGE]` or
+  `pkg add NAME --path DIR [--version RANGE]` validates the dependency
+  first (a git source must carry a tag and a manifest version that
+  satisfy the range), then writes the manifest, vendors the sources
+  into `vendor/NAME/` and records the resolution in `mandela.lock`.
+  An impossible range is rejected before the manifest changes.
+- `pkg lock` re-resolves every dependency — recursively, reading each
+  dependency's own manifest — and re-vendors. It is deterministic: the
+  same inputs produce a byte-identical lockfile.
+- `pkg verify` checks, offline, that the manifest has not drifted from
+  the lock, that every package is vendored, and that the sha256 of the
+  vendored content matches the lock; it also compares path dependencies
+  against their source trees.
+
+Versions follow semver. A range is `^1.2` (>=1.2.0, <2.0.0; for
+0.x, ^0.2.3 stays below 0.3.0), `~1.2` (below 1.3.0), comparisons
+`>=`, `<=`, `>`, `<`, an exact `1.2.3` (with or without `=`) and
+comma-joined pairs; empty or `*` matches anything. A git dependency
+resolves to the highest tag that satisfies the range; the lockfile
+records the resolved version, the commit revision and the content
+hash, so the same lock rebuilds the same tree without touching the
+network.
+
+Import resolution gained one base directory: after the importing
+file's directory and the entry file's directory, every loader (the
+compiler, the reference backend and the interpreter) also searches
+`vendor/` next to the entry file, before the standard library. A
+vendored package is therefore just a module tree — `import jsonkit`
+finds `vendor/jsonkit/__init__.mnd`. Git clones are cached per source
+and reference under `~/.cache/mandela/pkg` (or `MANDELA_PKG_CACHE`),
+so repeated locks and builds do not re-fetch.

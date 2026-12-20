@@ -549,6 +549,81 @@ else
 fi
 rm -rf "$trdir"
 
+pkroot="$(mktemp -d /tmp/mandela_pkg.XXXXXX)"
+git -C "$pkroot" init -q jsonkit
+cat > "$pkroot/jsonkit/Mandela.toml" <<'PKG_EOF'
+[package]
+name = "jsonkit"
+version = "1.2.0"
+
+[dependencies]
+PKG_EOF
+cat > "$pkroot/jsonkit/__init__.mnd" <<'PKG_EOF'
+def ver() -> str:
+    return "1.2.0"
+
+def greet(name: str) -> str:
+    return "hi " + name
+PKG_EOF
+git -C "$pkroot/jsonkit" add -A
+git -C "$pkroot/jsonkit" -c user.name=pkg -c user.email=pkg@local commit -qm v1.2.0
+git -C "$pkroot/jsonkit" tag v1.2.0
+printf 'def ver() -> str:\n    return "2.0.0"\n' > "$pkroot/jsonkit/__init__.mnd"
+git -C "$pkroot/jsonkit" add -A
+git -C "$pkroot/jsonkit" -c user.name=pkg -c user.email=pkg@local commit -qm v2.0.0
+git -C "$pkroot/jsonkit" tag v2.0.0
+mkdir "$pkroot/app"
+if ( cd "$pkroot/app" && \
+        "$ROOT/bin/mandela" pkg init demo >/dev/null && \
+        "$ROOT/bin/mandela" pkg add jsonkit --git "$pkroot/jsonkit" --version "^1.2" >/dev/null && \
+        grep -q 'version = "1.2.0"' mandela.lock && \
+        grep -q "sha256" mandela.lock && \
+        [ -f vendor/jsonkit/__init__.mnd ] ); then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL packages: init/add/lock/vendor"
+fi
+
+printf 'import jsonkit\n\ndef main():\n    print(jsonkit.ver())\n    print(jsonkit.greet("world"))\n\nmain()\n' \
+    > "$pkroot/app/main.mnd"
+pk_out="$( cd "$pkroot/app" && "$ROOT/bin/mandela" run main.mnd 2>&1 )"
+if [ "$pk_out" = "1.2.0
+hi world" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL packages: run against vendor:"
+    printf '%s\n' "$pk_out"
+fi
+
+if ( cd "$pkroot/app" && "$ROOT/bin/mandela" pkg verify >/dev/null ) && \
+        ( cd "$pkroot/app" && printf '#x\n' >> vendor/jsonkit/__init__.mnd && \
+          ! "$ROOT/bin/mandela" pkg verify >/dev/null 2>&1 ); then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL packages: verify/tamper detection"
+fi
+
+if ( cd "$pkroot/app" && "$ROOT/bin/mandela" pkg lock >/dev/null && \
+        "$ROOT/bin/mandela" pkg verify >/dev/null ); then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL packages: relock restores vendor"
+fi
+
+if ( cd "$pkroot/app" && \
+        ! "$ROOT/bin/mandela" pkg add badkit --git "$pkroot/jsonkit" --version "^9.9" >/dev/null 2>&1 && \
+        ! grep -q badkit Mandela.toml ); then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL packages: impossible constraint must be rejected before touching the manifest"
+fi
+rm -rf "$pkroot"
+
 for f in "$ROOT"/tests/pos/*.mnd; do
     case "$f" in
         *mandelbrot*) continue ;;

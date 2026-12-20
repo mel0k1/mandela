@@ -50,11 +50,12 @@ native_bin() {
 }
 
 usage() {
-    echo "Mandela v1.40"
+    echo "Mandela v1.42"
     echo "usage: mandela <run|check|build|deps|lex|ast|version> <file.mnd> [args...]"
     echo "       mandela build <file.mnd> [-o out] [--emit c|asm|bin|lib] [--static] [--minsize] [--debug]"
     echo "       mandela build --backend native <file.mnd> [-o out] [--target x86_64-linux|aarch64-linux]"
     echo "       mandela build --freestanding <file.mnd> [-o out] [--target x86_64-linux|aarch64-linux]"
+    echo "       mandela pkg <init|add|lock|verify>"
     echo "       mandela version"
 }
 
@@ -533,6 +534,9 @@ case "$cmd" in
             exec "$nb" deps "$f" "${@:2}"
         fi
         exec python3 "$HOST" "$ENTRY" -- deps "$f" "${@:2}"
+        ;;
+    pkg)
+        exec python3 "$ROOT/bootstrap/packages.py" "$@"
         ;;
     run)
         f="${1:-}"
