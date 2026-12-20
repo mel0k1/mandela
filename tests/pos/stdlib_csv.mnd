@@ -1,0 +1,57 @@
+import csv
+
+match csv.csv_parse("a,b,c\n1,2,3"):
+    case Ok(rows):
+        print(len(rows))
+        print(rows[1][2])
+    case Err(e):
+        print(e)
+match csv.csv_parse("\"x,\"\"y\"\"\",z"):
+    case Ok(rows):
+        print(rows[0][0])
+        print(rows[0][1])
+    case Err(e):
+        print(e)
+match csv.csv_parse("name,note\nAda,\"multi\nline\""):
+    case Ok(rows):
+        print(rows[1][1])
+    case Err(e):
+        print(e)
+match csv.csv_parse("a,b\r\nc,d\re,f"):
+    case Ok(rows):
+        print(len(rows))
+    case Err(e):
+        print(e)
+match csv.csv_parse("a\n\nb"):
+    case Ok(rows):
+        print(len(rows))
+    case Err(e):
+        print(e)
+match csv.csv_parse("a,\""):
+    case Ok(rows):
+        print(rows)
+    case Err(e):
+        print(e)
+match csv.csv_parse("x,\"a\"y\""):
+    case Ok(rows):
+        print(rows)
+    case Err(e):
+        print(e)
+let table: list[list[str]] = [["name", "note"], ["Ada, L.", "said \"hi\"\nok"]]
+print(csv.csv_emit(table, ","))
+print(csv.csv_emit(table, ";"))
+match csv.csv_parse_sep(csv.csv_emit(table, ";"), ";"):
+    case Ok(rows):
+        print(rows == table)
+    case Err(e):
+        print(e)
+match csv.csv_parse(""):
+    case Ok(rows):
+        print(len(rows))
+    case Err(e):
+        print(e)
+match csv.csv_parse("a,"):
+    case Ok(rows):
+        print(len(rows[0]))
+    case Err(e):
+        print(e)

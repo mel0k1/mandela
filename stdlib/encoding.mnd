@@ -1,0 +1,146 @@
+##! Byte-string encodings written in Mandela: base64 (RFC 4648,
+##! standard alphabet) and hex. Bytes are `list[int]` with every
+##! value in the 0..255 range; encode takes bytes and returns
+##! text, decode takes text and returns `Result[list[int], str]`
+##! with the offending offset in the error. Decoders are strict:
+##! no whitespace tolerance, no URL-safe alphabet, padding
+##! accepted but never required.
+
+## Base64 alphabet used by `b64_encode` and `b64_decode`
+## (RFC 4648 `A-Z a-z 0-9 + /` with `=` padding).
+const B64_ALPHABET: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+## Hex alphabet emitted by `hex_encode` (lowercase).
+const HEX_DIGITS: str = "0123456789abcdef"
+
+## Encodes bytes as padded base64. The output length is always a
+## multiple of 4. Aborts when a value is outside 0..255.
+def b64_encode(xs: list[int]) -> str:
+    let a = B64_ALPHABET
+    let n = len(xs)
+    let mut i = 0
+    while i < n:
+        let b = xs[i]
+        if b < 0 or b > 255:
+            fatal("encoding: byte value out of range: " + str(b))
+        i = i + 1
+    let mut out = ""
+    i = 0
+    while i + 3 <= n:
+        let b0 = xs[i]
+        let b1 = xs[i + 1]
+        let b2 = xs[i + 2]
+        out = out + substr(a, b0 / 4, 1)
+        out = out + substr(a, (b0 % 4) * 16 + b1 / 16, 1)
+        out = out + substr(a, (b1 % 16) * 4 + b2 / 64, 1)
+        out = out + substr(a, b2 % 64, 1)
+        i = i + 3
+    let rest = n - i
+    if rest == 1:
+        let b0 = xs[i]
+        out = out + substr(a, b0 / 4, 1)
+        out = out + substr(a, (b0 % 4) * 16, 1)
+        out = out + "=="
+    elif rest == 2:
+        let b0 = xs[i]
+        let b1 = xs[i + 1]
+        out = out + substr(a, b0 / 4, 1)
+        out = out + substr(a, (b0 % 4) * 16 + b1 / 16, 1)
+        out = out + substr(a, (b1 % 16) * 4, 1)
+        out = out + "="
+    return out
+
+## Decodes base64 text. Padding is optional; input whose data
+## length is not a multiple of 4 (modulo the accepted pads) or
+## that contains a non-alphabet character is an error carrying
+## the offset. Data after padding is rejected.
+def b64_decode(s: str) -> Result[list[int], str]:
+    let a = B64_ALPHABET
+    let n = len(s)
+    if n % 4 == 1:
+        return Err("invalid base64 length: " + str(n))
+    let mut v6: list[int] = []
+    let mut seen_pad = 0
+    let mut i = 0
+    while i < n:
+        let c = substr(s, i, 1)
+        if c == "=":
+            seen_pad = seen_pad + 1
+            push(v6, 0)
+        else:
+            if seen_pad > 0:
+                return Err("data after padding at " + str(i))
+            let pos = a.find(c)
+            if pos == -1:
+                return Err("invalid character '" + c + "' at " + str(i))
+            push(v6, pos)
+        i = i + 1
+    if seen_pad > 2:
+        return Err("too much padding")
+    let m = n - seen_pad
+    if m % 4 == 1:
+        return Err("invalid base64 length: " + str(n))
+    let mut out: list[int] = []
+    let mut g = 0
+    while g * 4 + 3 < m:
+        let b0 = v6[g * 4]
+        let b1 = v6[g * 4 + 1]
+        let b2 = v6[g * 4 + 2]
+        let b3 = v6[g * 4 + 3]
+        push(out, b0 * 4 + b1 / 16)
+        push(out, (b1 % 16) * 16 + b2 / 4)
+        push(out, (b2 % 4) * 64 + b3)
+        g = g + 1
+    let tail = m - g * 4
+    if tail == 2:
+        let b0 = v6[g * 4]
+        let b1 = v6[g * 4 + 1]
+        push(out, b0 * 4 + b1 / 16)
+    elif tail == 3:
+        let b0 = v6[g * 4]
+        let b1 = v6[g * 4 + 1]
+        let b2 = v6[g * 4 + 2]
+        push(out, b0 * 4 + b1 / 16)
+        push(out, (b1 % 16) * 16 + b2 / 4)
+    return Ok(out)
+
+## Encodes bytes as lowercase hex, two characters per byte.
+## Aborts when a value is outside 0..255.
+def hex_encode(xs: list[int]) -> str:
+    let d = HEX_DIGITS
+    let mut out = ""
+    let mut i = 0
+    while i < len(xs):
+        let b = xs[i]
+        if b < 0 or b > 255:
+            fatal("encoding: byte value out of range: " + str(b))
+        out = out + substr(d, b / 16, 1)
+        out = out + substr(d, b % 16, 1)
+        i = i + 1
+    return out
+
+## Decodes hex text in either case. An odd length or a character
+## outside the hex alphabet is an error carrying the offset.
+def hex_decode(s: str) -> Result[list[int], str]:
+    let hexd = "0123456789abcdefABCDEF"
+    let n = len(s)
+    if n % 2 == 1:
+        return Err("odd hex length at " + str(n - 1))
+    let mut out: list[int] = []
+    let mut i = 0
+    while i < n:
+        let hi = hexd.find(substr(s, i, 1))
+        if hi == -1:
+            return Err("invalid character '" + substr(s, i, 1) + "' at " + str(i))
+        let lo = hexd.find(substr(s, i + 1, 1))
+        if lo == -1:
+            return Err("invalid character '" + substr(s, i + 1, 1) + "' at " + str(i + 1))
+        let mut h = hi
+        if h > 15:
+            h = h - 6
+        let mut l = lo
+        if l > 15:
+            l = l - 6
+        push(out, h * 16 + l)
+        i = i + 2
+    return Ok(out)

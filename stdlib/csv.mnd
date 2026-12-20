@@ -1,0 +1,106 @@
+##! CSV reading and writing (RFC 4180 style): quoted fields with
+##! doubled-quote escaping, delimiters and line breaks inside
+##! quotes, CRLF/LF/CR record separators on input, and a
+##! configurable delimiter on output. Empty lines on input are
+##! ignored; every emitted record ends with a newline.
+
+## Parses comma-separated CSV text. Blank lines produce no
+## record; a quoted empty field (`""`) still counts as content.
+## An unterminated quote or a quote inside an unquoted field is
+## an `Err`.
+def csv_parse(s: str) -> Result[list[list[str]], str]:
+    return csv_parse_sep(s, ",")
+
+## Same as `csv_parse` but with a custom single-character
+## delimiter.
+def csv_parse_sep(s: str, sep: str) -> Result[list[list[str]], str]:
+    if len(sep) != 1:
+        return Err("delimiter must be a single character")
+    let mut rows: list[list[str]] = []
+    let mut field = ""
+    let mut row: list[str] = []
+    let mut in_q = false
+    let mut saw = false
+    let mut i = 0
+    let n = len(s)
+    while i < n:
+        let c = substr(s, i, 1)
+        if in_q:
+            if c == "\"":
+                if i + 1 < n and substr(s, i + 1, 1) == "\"":
+                    field = field + "\""
+                    i = i + 2
+                else:
+                    in_q = false
+                    i = i + 1
+            else:
+                field = field + c
+                i = i + 1
+        elif c == "\"":
+            if field == "":
+                in_q = true
+                saw = true
+                i = i + 1
+            else:
+                return Err("unexpected quote at " + str(i))
+        elif c == sep:
+            push(row, field)
+            field = ""
+            saw = true
+            i = i + 1
+        elif c == "\n":
+            push(row, field)
+            field = ""
+            push(rows, row)
+            row = []
+            saw = false
+            i = i + 1
+        elif c == "\r":
+            push(row, field)
+            field = ""
+            push(rows, row)
+            row = []
+            saw = false
+            if i + 1 < n and substr(s, i + 1, 1) == "\n":
+                i = i + 2
+            else:
+                i = i + 1
+        else:
+            field = field + c
+            saw = true
+            i = i + 1
+    if in_q:
+        return Err("unterminated quote")
+    if saw or field != "":
+        push(row, field)
+        push(rows, row)
+    return Ok(rows)
+
+## Writes records as CSV text with a single-character delimiter.
+## Fields containing the delimiter, a quote, CR or LF are quoted
+## with doubled-quote escaping; every record ends with `\n`.
+def csv_emit(rows: list[list[str]], sep: str) -> str:
+    if len(sep) != 1:
+        fatal("csv: delimiter must be a single character")
+    let mut out = ""
+    let mut r = 0
+    while r < len(rows):
+        let row = rows[r]
+        let mut c = 0
+        while c < len(row):
+            if c > 0:
+                out = out + sep
+            out = out + csv_field(row[c], sep)
+            c = c + 1
+        out = out + "\n"
+        r = r + 1
+    return out
+
+## Comma-separated shorthand for `csv_emit` with `","`.
+def csv_emit_comma(rows: list[list[str]]) -> str:
+    return csv_emit(rows, ",")
+
+def csv_field(f: str, sep: str) -> str:
+    if f.contains(sep) or f.contains("\"") or f.contains("\n") or f.contains("\r"):
+        return "\"" + f.replace("\"", "\"\"") + "\""
+    return f

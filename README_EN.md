@@ -9,8 +9,8 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.45%20stdlib-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-560%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v1.46%20formats-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-572%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -413,6 +413,12 @@ Toolchain:
   and `strings` (join_str, reverse, pad, strip_prefix/suffix,
   parse_int/parse_f64 with `Result`, split_lines, word_count) - pure
   Mandela, documented via `mandela doc stdlib`
+- Text formats (v1.46): `json` (strict parser into the recursive
+  JsonVal enum with error offsets, compact emitter preserving key
+  order, lossless 64-bit integers, `\uXXXX` and surrogate pairs),
+  `encoding` (base64 and hex both ways over int bytes) and `csv`
+  (RFC 4180 quoting, embedded newlines, custom delimiter) - pure
+  Mandela, byte-identical on both engines
 - Tooling: `mandela fmt`, `mandela test` with the assert module, an LSP
   carrying compiler diagnostics; `install.sh` and `make release`
 
@@ -477,12 +483,13 @@ The full plan to 2.0 with a state audit and acceptance criteria —
 | v1.43 | System library round two: TCP/UNIX sockets, polled signals, POSIX shm, poll over descriptors - 24 builtins in both runtimes |
 | v1.44 | Documentation: doc comments on declarations, a reference generator over the sources |
 | v1.45 | Standard library: `collections` (sets, stack, queue, heaps, stable sorts, list helpers) and `strings` (join, reverse, padding, strip, checked number parsing, lines and words) |
+| v1.46 | Text formats: `json` (parser/emitter over the JsonVal enum, errors with offsets), `encoding` (base64/hex both ways) and `csv` (RFC 4180 quoting with a custom delimiter) |
 | v2.0 | Stabilization: core freeze, extension audit, cross-version compatibility guarantees |
 
 ## Development
 
 ```bash
-make test        # 560 tests: positive (two engines), negative, panic,
+make test        # 572 tests: positive (two engines), negative, panic,
                  # modules, toolchain (cache, incrementality, tooling),
                  # targets, version, native-build parity and compiler self-build
 make reference   # the python host must emit the native compiler's code

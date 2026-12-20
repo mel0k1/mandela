@@ -1050,6 +1050,12 @@ Semantics:
 - `==`/`!=` require the same type on both sides (`E0308`); lists, dicts and
   structs are compared by contents.
 - Ordering comparisons require two ints, two floats or two strings (`E0369`).
+- Evaluation is asymmetric: `and` is short-circuiting (the right operand is
+  skipped when the left is false, in `if` heads and `while` heads alike),
+  while `or` always evaluates both operands. Code that relies on `a or b`
+  to guard a panicking `b` is wrong; use a nested `if` instead (the
+  standard library does exactly that). Unifying `or` with `and` is a
+  candidate for a future core release.
 - Indexing out of bounds panics at runtime:
   `panic: index out of bounds: the len is 3 but the index is 5`.
 - Strings are immutable: `s[0] = "x"` is `E0594`.
@@ -2164,3 +2170,64 @@ byte-identical output, the panic contract of an empty queue matches
 the standard index panic on both engines, and `mandela doc stdlib`
 documents all three modules from their `##`/`##!` doc comments
 (v1.44).
+
+## 31. Text formats: JSON, base64/hex and CSV (v1.46)
+
+Three more pure-Mandela stdlib modules, all following the same shape
+as `collections` and `strings`: plain data structures, free
+functions, `Result`-typed errors carrying character offsets, and
+byte-identical behavior on both engines.
+
+`json` models a document as the recursive enum `JsonVal` (`JNull`,
+`JBool`, `JInt`, `JNum`, `JStr`, `JArr`, `JObj`) and builds it with
+a strict recursive-descent parser over a `JParser{s, i, depth}`
+cursor. `json_parse(s)` returns `Result[JsonVal, str]` where the
+error names the character offset (`at 6: trailing data`); the
+grammar is strict JSON: no leading zeros, no trailing commas, one
+value per document, whitespace limited to space/tab/CR/LF, a
+nesting cap of 128 reported as `nesting too deep`. Integers become
+`JInt` only when they fit the 64-bit range — the bound is checked
+lexicographically against `9223372036854775807`/`...808` so the
+`int` built-in never sees an out-of-range literal (it would panic).
+Fractional or exponent numbers become `JNum`: the mantissa goes
+through `f64` and the exponent is applied by repeated `*10.0`
+scaling, so a value that would overflow to infinity is
+`number out of range` instead of a silent `inf`, and underflow
+silently becomes `0.0`. String escapes cover the JSON set;
+`\uXXXX` is decoded, a high surrogate must pair with a low one and
+the two combine into one character, a lone surrogate is an error,
+and raw C0 controls are rejected. `json_emit(v)` prints compact
+JSON: dict insertion order keeps object keys in input order across
+a parse → emit → parse round trip, and floats print through the
+built-in `str`, whose output (including forms like `1e+20`) is
+valid JSON.
+
+`encoding` implements base64 (RFC 4648, standard alphabet) and hex
+in both directions over byte lists typed `list[int]` with values
+0..255 — `u8` arithmetic cannot produce or feed `int` operands, so
+the §9 byte type is not usable for the shifting math and the
+contract is documented instead of implied. `b64_encode` emits
+padded output; `b64_decode` accepts optional padding, rejects data
+after padding, `m % 4 == 1` lengths and non-alphabet characters
+with the offset. `hex_encode` is lowercase; `hex_decode` accepts
+either case and rejects odd lengths and foreign characters.
+
+`csv` reads and writes RFC 4180-style records: quoted fields with
+doubled-quote escaping, delimiters and line breaks inside quotes,
+CRLF/LF/CR record separators on input, blank lines ignored (a
+quoted empty field still counts as content), and a configurable
+single-character delimiter (`csv_parse_sep`/`csv_emit`);
+`csv_emit` ends every record with `\n` and quotes fields
+containing the delimiter, a quote, CR or LF. An unterminated quote
+or a quote inside an unquoted field is an `Err` with the offset.
+
+Building these modules audited two language edges and the results
+are pinned by tests. First, `substr(s, start, len)` takes an
+offset and a COUNT (§8) — `is_digits` in `strings` had read it as
+an end offset and panicked on scans of three or more characters;
+it is fixed and `parse_int`/`parse_f64` regressions cover long
+inputs. Second, `or` evaluates both operands (§11); the JSON
+parser uses nested `if` guards instead. A third observation, not
+fixed here: `from`-importing an enum and using it only in patterns
+or annotations still warns `unused import` — checker bookkeeping,
+candidate for v1.47.

@@ -1,0 +1,89 @@
+import encoding
+
+def strbytes(s: str) -> list[int]:
+    let mut out: list[int] = []
+    for c in s:
+        push(out, ord(c))
+    return out
+
+print(encoding.b64_encode([]))
+print(encoding.b64_encode([102]))
+print(encoding.b64_encode([102, 111]))
+print(encoding.b64_encode([102, 111, 111]))
+print(encoding.b64_encode([102, 111, 111, 98]))
+print(encoding.b64_encode([102, 111, 111, 98, 97]))
+print(encoding.b64_encode([102, 111, 111, 98, 97, 114]))
+print(encoding.b64_encode(strbytes("foobar")))
+match encoding.b64_decode("Zm9vYmFy"):
+    case Ok(bs):
+        print(encoding.hex_encode(bs))
+    case Err(e):
+        print(e)
+match encoding.b64_decode("Zm9v"):
+    case Ok(bs):
+        print(len(bs))
+    case Err(e):
+        print(e)
+match encoding.b64_decode("Zg=="):
+    case Ok(bs):
+        print(bs[0])
+    case Err(e):
+        print(e)
+match encoding.b64_decode("Zg="):
+    case Ok(bs):
+        print(bs)
+    case Err(e):
+        print(e)
+match encoding.b64_decode("Z"):
+    case Ok(bs):
+        print(bs)
+    case Err(e):
+        print(e)
+match encoding.b64_decode("Zm9v!"):
+    case Ok(bs):
+        print(bs)
+    case Err(e):
+        print(e)
+match encoding.b64_decode("Zg==x"):
+    case Ok(bs):
+        print(bs)
+    case Err(e):
+        print(e)
+match encoding.b64_decode("===="):
+    case Ok(bs):
+        print(bs)
+    case Err(e):
+        print(e)
+let all_bytes: list[int] = []
+let mut i = 0
+while i < 256:
+    push(all_bytes, i)
+    i = i + 1
+match encoding.b64_decode(encoding.b64_encode(all_bytes)):
+    case Ok(bs):
+        print(bs == all_bytes)
+    case Err(e):
+        print(e)
+print(encoding.hex_encode([]))
+print(encoding.hex_encode([0, 15, 16, 255]))
+print(encoding.hex_encode(strbytes("foobar")))
+match encoding.hex_decode("DEADBEEF"):
+    case Ok(bs):
+        print(encoding.hex_encode(bs))
+    case Err(e):
+        print(e)
+match encoding.hex_decode("abc"):
+    case Ok(bs):
+        print(bs)
+    case Err(e):
+        print(e)
+match encoding.hex_decode("zz"):
+    case Ok(bs):
+        print(bs)
+    case Err(e):
+        print(e)
+match encoding.hex_decode(encoding.hex_encode(all_bytes)):
+    case Ok(bs):
+        print(bs == all_bytes)
+    case Err(e):
+        print(e)

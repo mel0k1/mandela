@@ -1,0 +1,42 @@
+null
+true
+false
+42
+-7
+2.5
+-0.5
+1500.0
+0.0015
+ERR at 0: integer out of range
+9223372036854775807
+-9223372036854775808
+[]
+[1,"two",null]
+{"b":1,"a":2}
+{"k":[1,{"m":true}]}
+"hi\nA\"\\/"
+"😀"
+"привет"
+ERR at 6: trailing data
+ERR at 5: unexpected character '}'
+ERR at 3: unexpected character ']'
+ERR at 4: unterminated string
+ERR at 2: invalid escape '\q'
+ERR at 2: control character in string
+ERR at 7: unpaired surrogate
+ERR at 0: leading zero in number
+ERR at 2: missing digits after '.'
+ERR at 0: unexpected character '.'
+ERR at 2: missing exponent digits
+ERR at 1: missing digits after '-'
+ERR at 0: integer out of range
+ERR at 0: number out of range
+ERR at 0: unexpected character 'z'
+ERR at 128: nesting too deep
+[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]
+{"name":"Ada","tags":["x","y"],"n":-2.5,"deep":{"ok":true}}
+true
+[10,20,30]
+{"k":7}
+"tab\there"
+"ц\u0001ц"

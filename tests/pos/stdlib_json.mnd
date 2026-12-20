@@ -1,0 +1,73 @@
+import json
+
+def show(s: str) -> str:
+    match json.json_parse(s):
+        case Err(e):
+            return "ERR " + e
+        case Ok(v):
+            return json.json_emit(v)
+
+print(show("null"))
+print(show("true"))
+print(show("false"))
+print(show("42"))
+print(show("-7"))
+print(show("2.5"))
+print(show("-0.5"))
+print(show("1.5e3"))
+print(show("1.5E-3"))
+print(show("100000000000000000000"))
+print(show("9223372036854775807"))
+print(show("-9223372036854775808"))
+print(show("[]"))
+print(show("[1, \"two\", null]"))
+print(show("{\"b\":1,\"a\":2}"))
+print(show(" { \"k\" : [ 1 , { \"m\" : true } ] } "))
+print(show("\"hi\\n\\u0041\\\"\\\\\\/\""))
+print(show("\"\\ud83d\\ude00\""))
+print(show("\"привет\""))
+print(show("[1,2] [3]"))
+print(show("{\"a\":}"))
+print(show("[1,]"))
+print(show("\"abc"))
+print(show("\"a\\qb\""))
+print(show("\"a\nb\""))
+print(show("\"\\ud83d\""))
+print(show("01"))
+print(show("1."))
+print(show(".5"))
+print(show("1e"))
+print(show("-"))
+print(show("9223372036854775808"))
+print(show("1e99999"))
+print(show("zzz"))
+print(show("[" + "[".repeat(129) + "1" + "]".repeat(129) + "]"))
+print(show("[" + "[".repeat(127) + "1" + "]".repeat(127) + "]"))
+
+let doc = json.json_parse("{\"name\":\"Ada\",\"tags\":[\"x\",\"y\"],\"n\":-2.5,\"deep\":{\"ok\":true}}")
+match doc:
+    case Ok(v):
+        let again = json.json_emit(v)
+        print(again)
+        match json.json_parse(again):
+            case Ok(v2):
+                print(json.json_emit(v2) == again)
+            case Err(e):
+                print(e)
+    case Err(e):
+        print(e)
+
+match json.json_parse("[10, 20, 30]"):
+    case Ok(v):
+        print(json.json_emit(v))
+    case Err(e):
+        print(e)
+
+match json.json_parse("{\"k\": 7}"):
+    case Ok(v):
+        print(json.json_emit(v))
+    case Err(e):
+        print(e)
+
+print(json.json_quote("tab\there"))
+print(json.json_quote("ц" + chr(1) + "ц"))

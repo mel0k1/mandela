@@ -785,11 +785,14 @@ rm -rf "$doc_tmp"
 
 if "$ROOT/bin/mandela" doc "$ROOT/stdlib/collections.mnd" | grep -qF '### `heap_pop_int(h: HeapInt) -> int`' \
    && "$ROOT/bin/mandela" doc "$ROOT/stdlib/strings.mnd" | grep -qF '### `parse_int(s: str) -> Result[int,str]`' \
+   && "$ROOT/bin/mandela" doc "$ROOT/stdlib/json.mnd" | grep -qF '### `json_parse(s: str) -> Result[JsonVal,str]`' \
+   && "$ROOT/bin/mandela" doc "$ROOT/stdlib/encoding.mnd" | grep -qF '### `b64_decode(s: str) -> Result[list[int],str]`' \
+   && "$ROOT/bin/mandela" doc "$ROOT/stdlib/csv.mnd" | grep -qF '### `csv_emit(rows: list[list[str]], sep: str) -> str`' \
    && "$ROOT/bin/mandela" doc "$ROOT/stdlib" | grep -q "# module strings"; then
     pass=$((pass + 1))
 else
     fail=$((fail + 1))
-    echo "FAIL doc (stdlib): collections/strings reference incomplete"
+    echo "FAIL doc (stdlib): library reference incomplete"
 fi
 
 tr_out="$("$ROOT/bin/mandela" test "$ROOT/tests/tooling" 2>&1)"

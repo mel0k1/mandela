@@ -12,3 +12,7 @@ Result.Err("not an integer: \"4a\"")
 []
 3
 3
+Result.Ok(420)
+Result.Ok(123456)
+Result.Ok(3.14159)
+Result.Ok(-2.718281828459045)

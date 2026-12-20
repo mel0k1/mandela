@@ -1,0 +1,483 @@
+##! JSON parsing and emission over the recursive `JsonVal` enum:
+##! null, booleans, 64-bit integers, doubles, strings (escapes and
+##! surrogate pairs), arrays and objects. The parser is a strict
+##! recursive-descent scanner that returns `Result[JsonVal, str]`;
+##! the error text carries the character offset where the input
+##! broke. The emitter produces compact JSON in dict insertion
+##! order, so parse -> emit round-trips preserve object key order.
+##! Text offsets count Unicode characters, not bytes.
+
+## A parsed JSON value. Constructors are qualified:
+## `JsonVal.JStr("hi")`, `JsonVal.JArr(xs)` and so on.
+enum JsonVal:
+    ## The JSON `null`.
+    JNull
+    ## `true` or `false`.
+    JBool(b: bool)
+    ## An integer number within the 64-bit range.
+    JInt(i: int)
+    ## A non-integer (or exponent-form) number.
+    JNum(x: f64)
+    ## A string with escapes resolved.
+    JStr(s: str)
+    ## An array of values.
+    JArr(xs: list[JsonVal])
+    ## An object; keys keep their input order.
+    JObj(d: dict[str, JsonVal])
+
+## Recursive-descent cursor over the input. The parse functions
+## mutate it in place; `i` is the current character offset.
+struct JParser:
+    ## Input text.
+    s: str
+    ## Current character offset.
+    i: int
+    ## Current nesting depth (capped at 128).
+    depth: int
+
+## Nesting limit for arrays and objects; deeper input is
+## reported as an error instead of overflowing the stack.
+const JSON_MAX_DEPTH: int = 128
+
+def jp_err(msg: str, at: int) -> str:
+    return "at " + str(at) + ": " + msg
+
+def jp_peek(p: JParser) -> str:
+    return substr(p.s, p.i, 1)
+
+def jp_skip_ws(p: JParser):
+    while p.i < len(p.s):
+        let o = ord(jp_peek(p))
+        if o == 32 or o == 9 or o == 10 or o == 13:
+            p.i = p.i + 1
+        else:
+            return
+
+## Consumes `lit` when it starts at the cursor; never reads past
+## the end of the input.
+def jp_take(p: JParser, lit: str) -> bool:
+    if p.i + len(lit) > len(p.s):
+        return false
+    if substr(p.s, p.i, len(lit)) == lit:
+        p.i = p.i + len(lit)
+        return true
+    return false
+
+def jp_digit(c: str) -> bool:
+    let o = ord(c)
+    return o >= 48 and o <= 57
+
+## Parses one JSON document. Whitespace follows the JSON rules
+## (space, tab, CR, LF); trailing data after the value is an
+## error.
+def json_parse(s: str) -> Result[JsonVal, str]:
+    let p = JParser{s: s, i: 0, depth: 0}
+    let r = jp_value(p)
+    match r:
+        case Err(e):
+            return Err(e)
+        case Ok(v):
+            jp_skip_ws(p)
+            if p.i < len(p.s):
+                return Err(jp_err("trailing data", p.i))
+            return Ok(v)
+
+def jp_value(p: JParser) -> Result[JsonVal, str]:
+    jp_skip_ws(p)
+    if p.i >= len(p.s):
+        return Err(jp_err("unexpected end of input", p.i))
+    let c = jp_peek(p)
+    if c == "{":
+        return jp_obj(p)
+    if c == "[":
+        return jp_arr(p)
+    if c == "\"":
+        return jp_strval(p)
+    if c == "t":
+        return jp_bool(p, "true", true)
+    if c == "f":
+        return jp_bool(p, "false", false)
+    if c == "n":
+        return jp_null(p)
+    if c == "-" or jp_digit(c):
+        return jp_num(p)
+    return Err(jp_err("unexpected character '" + c + "'", p.i))
+
+def jp_strval(p: JParser) -> Result[JsonVal, str]:
+    let r = jp_string(p)
+    match r:
+        case Err(e):
+            return Err(e)
+        case Ok(s):
+            return Ok(JsonVal.JStr(s))
+
+def jp_bool(p: JParser, lit: str, b: bool) -> Result[JsonVal, str]:
+    if jp_take(p, lit):
+        return Ok(JsonVal.JBool(b))
+    return Err(jp_err("invalid literal", p.i))
+
+def jp_null(p: JParser) -> Result[JsonVal, str]:
+    if jp_take(p, "null"):
+        return Ok(JsonVal.JNull)
+    return Err(jp_err("invalid literal", p.i))
+
+def jp_obj(p: JParser) -> Result[JsonVal, str]:
+    p.depth = p.depth + 1
+    if p.depth > JSON_MAX_DEPTH:
+        p.depth = p.depth - 1
+        return Err(jp_err("nesting too deep", p.i))
+    p.i = p.i + 1
+    let mut d: dict[str, JsonVal] = {}
+    jp_skip_ws(p)
+    if p.i < len(p.s) and jp_peek(p) == "}":
+        p.i = p.i + 1
+        p.depth = p.depth - 1
+        return Ok(JsonVal.JObj(d))
+    while true:
+        jp_skip_ws(p)
+        if p.i >= len(p.s):
+            p.depth = p.depth - 1
+            return Err(jp_err("unterminated object", p.i))
+        if jp_peek(p) != "\"":
+            p.depth = p.depth - 1
+            return Err(jp_err("expected string key", p.i))
+        let kr = jp_string(p)
+        let mut key = ""
+        match kr:
+            case Err(e):
+                p.depth = p.depth - 1
+                return Err(e)
+            case Ok(k):
+                key = k
+        jp_skip_ws(p)
+        if p.i >= len(p.s) or jp_peek(p) != ":":
+            p.depth = p.depth - 1
+            return Err(jp_err("expected ':'", p.i))
+        p.i = p.i + 1
+        let vr = jp_value(p)
+        let mut val = JsonVal.JNull
+        match vr:
+            case Err(e):
+                p.depth = p.depth - 1
+                return Err(e)
+            case Ok(v):
+                val = v
+        d[key] = val
+        jp_skip_ws(p)
+        if p.i < len(p.s) and jp_peek(p) == ",":
+            p.i = p.i + 1
+            continue
+        if p.i < len(p.s) and jp_peek(p) == "}":
+            p.i = p.i + 1
+            p.depth = p.depth - 1
+            return Ok(JsonVal.JObj(d))
+        p.depth = p.depth - 1
+        if p.i >= len(p.s):
+            return Err(jp_err("unterminated object", p.i))
+        return Err(jp_err("expected ',' or '}'", p.i))
+
+def jp_arr(p: JParser) -> Result[JsonVal, str]:
+    p.depth = p.depth + 1
+    if p.depth > JSON_MAX_DEPTH:
+        p.depth = p.depth - 1
+        return Err(jp_err("nesting too deep", p.i))
+    p.i = p.i + 1
+    let mut xs: list[JsonVal] = []
+    jp_skip_ws(p)
+    if p.i < len(p.s) and jp_peek(p) == "]":
+        p.i = p.i + 1
+        p.depth = p.depth - 1
+        return Ok(JsonVal.JArr(xs))
+    while true:
+        let vr = jp_value(p)
+        match vr:
+            case Err(e):
+                p.depth = p.depth - 1
+                return Err(e)
+            case Ok(v):
+                push(xs, v)
+        jp_skip_ws(p)
+        if p.i < len(p.s) and jp_peek(p) == ",":
+            p.i = p.i + 1
+            continue
+        if p.i < len(p.s) and jp_peek(p) == "]":
+            p.i = p.i + 1
+            p.depth = p.depth - 1
+            return Ok(JsonVal.JArr(xs))
+        p.depth = p.depth - 1
+        if p.i >= len(p.s):
+            return Err(jp_err("unterminated array", p.i))
+        return Err(jp_err("expected ',' or ']'", p.i))
+
+## Reads a JSON string body (cursor sits on the opening quote)
+## and returns the decoded text. `\uXXXX` escapes are decoded;
+## a high surrogate must be followed by its low surrogate and the
+## pair is combined into one character.
+def jp_string(p: JParser) -> Result[str, str]:
+    p.i = p.i + 1
+    let mut out = ""
+    while p.i < len(p.s):
+        let c = jp_peek(p)
+        if c == "\"":
+            p.i = p.i + 1
+            return Ok(out)
+        if c == "\\":
+            p.i = p.i + 1
+            if p.i >= len(p.s):
+                return Err(jp_err("unterminated escape", p.i))
+            let e = jp_peek(p)
+            if e == "\"":
+                out = out + "\""
+                p.i = p.i + 1
+            elif e == "\\":
+                out = out + "\\"
+                p.i = p.i + 1
+            elif e == "/":
+                out = out + "/"
+                p.i = p.i + 1
+            elif e == "b":
+                out = out + chr(8)
+                p.i = p.i + 1
+            elif e == "f":
+                out = out + chr(12)
+                p.i = p.i + 1
+            elif e == "n":
+                out = out + chr(10)
+                p.i = p.i + 1
+            elif e == "r":
+                out = out + chr(13)
+                p.i = p.i + 1
+            elif e == "t":
+                out = out + chr(9)
+                p.i = p.i + 1
+            elif e == "u":
+                p.i = p.i + 1
+                let r1 = jp_hex4(p)
+                let mut cp = 0
+                match r1:
+                    case Err(e2):
+                        return Err(e2)
+                    case Ok(v1):
+                        cp = v1
+                if cp >= 55296 and cp <= 56319:
+                    if p.i + 2 > len(p.s) or substr(p.s, p.i, 2) != "\\u":
+                        return Err(jp_err("unpaired surrogate", p.i))
+                    p.i = p.i + 2
+                    let r2 = jp_hex4(p)
+                    let mut lo = 0
+                    match r2:
+                        case Err(e3):
+                            return Err(e3)
+                        case Ok(v2):
+                            lo = v2
+                    if lo < 56320 or lo > 57343:
+                        return Err(jp_err("invalid low surrogate", p.i - 4))
+                    cp = 65536 + (cp - 55296) * 1024 + (lo - 56320)
+                elif cp >= 56320 and cp <= 57343:
+                    return Err(jp_err("unexpected low surrogate", p.i - 4))
+                out = out + chr(cp)
+            else:
+                return Err(jp_err("invalid escape '\\" + e + "'", p.i - 1))
+        else:
+            let o = ord(c)
+            if o < 32:
+                return Err(jp_err("control character in string", p.i))
+            out = out + c
+            p.i = p.i + 1
+    return Err(jp_err("unterminated string", p.i))
+
+## Reads four hex digits at the cursor and returns their value.
+def jp_hex4(p: JParser) -> Result[int, str]:
+    if p.i + 4 > len(p.s):
+        return Err(jp_err("truncated \\u escape", p.i))
+    let hexd = "0123456789abcdefABCDEF"
+    let mut v = 0
+    let mut k = 0
+    while k < 4:
+        let ch = substr(p.s, p.i + k, 1)
+        let pos = hexd.find(ch)
+        if pos == -1:
+            return Err(jp_err("invalid \\u escape digit", p.i + k))
+        let mut d = pos
+        if d > 15:
+            d = d - 6
+        v = v * 16 + d
+        k = k + 1
+    p.i = p.i + 4
+    return Ok(v)
+
+## Parses a JSON number. Integers without a fraction or exponent
+## become `JInt` (rejected when they leave the 64-bit range);
+## everything else becomes `JNum`. Exponents are applied by
+## repeated scaling, so a value that would overflow to infinity
+## is an error instead of a silent `inf`.
+def jp_num(p: JParser) -> Result[JsonVal, str]:
+    let start = p.i
+    let mut neg = false
+    if jp_peek(p) == "-":
+        neg = true
+        p.i = p.i + 1
+        if p.i >= len(p.s):
+            return Err(jp_err("missing digits after '-'", p.i))
+        if not jp_digit(jp_peek(p)):
+            return Err(jp_err("missing digits after '-'", p.i))
+    let dig_start = p.i
+    while p.i < len(p.s) and jp_digit(jp_peek(p)):
+        p.i = p.i + 1
+    let intpart = substr(p.s, dig_start, p.i - dig_start)
+    if len(intpart) > 1 and substr(intpart, 0, 1) == "0":
+        return Err(jp_err("leading zero in number", dig_start))
+    let mut is_float = false
+    let mut fracpart = ""
+    if p.i < len(p.s) and jp_peek(p) == ".":
+        is_float = true
+        p.i = p.i + 1
+        let fs = p.i
+        while p.i < len(p.s) and jp_digit(jp_peek(p)):
+            p.i = p.i + 1
+        if p.i == fs:
+            return Err(jp_err("missing digits after '.'", p.i))
+        fracpart = substr(p.s, fs, p.i - fs)
+    let mut esign = 0
+    let mut edigits = ""
+    if p.i < len(p.s) and (jp_peek(p) == "e" or jp_peek(p) == "E"):
+        is_float = true
+        p.i = p.i + 1
+        if p.i < len(p.s) and (jp_peek(p) == "+" or jp_peek(p) == "-"):
+            if jp_peek(p) == "-":
+                esign = -1
+            else:
+                esign = 1
+            p.i = p.i + 1
+        let es = p.i
+        while p.i < len(p.s) and jp_digit(jp_peek(p)):
+            p.i = p.i + 1
+        if p.i == es:
+            return Err(jp_err("missing exponent digits", p.i))
+        edigits = substr(p.s, es, p.i - es)
+    if not is_float:
+        let mut body = intpart
+        if neg:
+            body = "-" + intpart
+        if jp_int_out_of_range(body):
+            return Err(jp_err("integer out of range", start))
+        return Ok(JsonVal.JInt(int(body)))
+    let mut txt = intpart
+    if fracpart != "":
+        txt = txt + "." + fracpart
+    else:
+        txt = txt + ".0"
+    if neg:
+        txt = "-" + txt
+    let mut x = f64(txt)
+    if edigits != "":
+        if len(edigits) > 4:
+            if esign >= 0:
+                return Err(jp_err("number out of range", start))
+            x = 0.0
+        else:
+            let mut ev = int(edigits)
+            if esign < 0:
+                ev = -ev
+            let mut k = 0
+            if ev > 0:
+                while k < ev:
+                    let nx = x * 10.0
+                    if nx == x and x != 0.0:
+                        return Err(jp_err("number out of range", start))
+                    x = nx
+                    k = k + 1
+            elif ev < 0:
+                while k > ev:
+                    x = x / 10.0
+                    k = k - 1
+    return Ok(JsonVal.JNum(x))
+
+## True when the signed decimal text does not fit into a 64-bit
+## integer. Comparison is lexicographic, so `int` is never asked
+## to parse an out-of-range literal (which would panic).
+def jp_int_out_of_range(s: str) -> bool:
+    let mut body = s
+    let mut neg = false
+    if s.starts_with("-"):
+        neg = true
+        body = substr(s, 1, len(s))
+    if len(body) > 19:
+        return true
+    if len(body) < 19:
+        return false
+    if neg:
+        return body > "9223372036854775808"
+    return body > "9223372036854775807"
+
+## Emits the value as compact JSON. Object keys follow dict
+## insertion order; integers print exactly, floats print via the
+## built-in `str` (its output, like `1e+20`, is valid JSON).
+def json_emit(v: JsonVal) -> str:
+    match v:
+        case JsonVal.JNull:
+            return "null"
+        case JsonVal.JBool(b):
+            if b:
+                return "true"
+            return "false"
+        case JsonVal.JInt(i):
+            return str(i)
+        case JsonVal.JNum(x):
+            return str(x)
+        case JsonVal.JStr(s):
+            return json_quote(s)
+        case JsonVal.JArr(xs):
+            let mut out = "["
+            let mut i = 0
+            while i < len(xs):
+                if i > 0:
+                    out = out + ","
+                out = out + json_emit(xs[i])
+                i = i + 1
+            return out + "]"
+        case JsonVal.JObj(d):
+            let keys = d.keys()
+            let mut out = "{"
+            let mut i = 0
+            while i < len(keys):
+                if i > 0:
+                    out = out + ","
+                out = out + json_quote(keys[i]) + ":" + json_emit(d[keys[i]])
+                i = i + 1
+            return out + "}"
+
+## Quotes a string with the JSON escaping rules: `"` and `\` are
+## escaped, C0 controls use the short forms and `\u00xx` for the
+## rest; all other characters pass through as UTF-8.
+def json_quote(s: str) -> str:
+    let mut out = "\""
+    let mut i = 0
+    while i < len(s):
+        let c = substr(s, i, 1)
+        let o = ord(c)
+        if c == "\"":
+            out = out + "\\\""
+        elif c == "\\":
+            out = out + "\\\\"
+        elif o == 8:
+            out = out + "\\b"
+        elif o == 12:
+            out = out + "\\f"
+        elif o == 10:
+            out = out + "\\n"
+        elif o == 13:
+            out = out + "\\r"
+        elif o == 9:
+            out = out + "\\t"
+        elif o < 32:
+            out = out + "\\u00" + jp_hex_digit(o / 16) + jp_hex_digit(o % 16)
+        else:
+            out = out + c
+        i = i + 1
+    return out + "\""
+
+def jp_hex_digit(v: int) -> str:
+    if v < 10:
+        return chr(48 + v)
+    return chr(87 + v)
