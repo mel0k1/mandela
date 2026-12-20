@@ -412,6 +412,9 @@ Toolchain:
 
 ## Roadmap
 
+The full plan to 2.0 with a state audit and acceptance criteria —
+[ROADMAP.md](ROADMAP.md).
+
 | Version | Done / plan |
 | --- | --- |
 | v0.5 | Floating point |
@@ -472,7 +475,7 @@ Toolchain:
 ## Development
 
 ```bash
-make test        # 508 tests: positive (two engines), negative, panic,
+make test        # 549 tests: positive (two engines), negative, panic,
                  # modules, toolchain (cache, incrementality, tooling),
                  # targets, version, native-build parity and compiler self-build
 make reference   # the python host must emit the native compiler's code
