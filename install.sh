@@ -9,6 +9,14 @@ BIN="$PREFIX/bin"
 
 echo "Mandela installer -> $DEST"
 
+## The release archive carries MANIFEST.sha256; tampered or truncated
+## copies are refused before anything is built or copied.
+if [ -f "$ROOT/MANIFEST.sha256" ]; then
+    ( cd "$ROOT" && sha256sum --check --quiet MANIFEST.sha256 ) \
+        || { echo "error: MANIFEST.sha256 verification failed for '$ROOT'" >&2; exit 1; }
+    echo "checksum: MANIFEST.sha256 verified"
+fi
+
 command -v cc >/dev/null 2>&1 || {
     echo "error: a C compiler (cc/gcc/clang) is required to build mandela-bin" >&2
     exit 1

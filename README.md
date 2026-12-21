@@ -9,8 +9,9 @@
 [English](README_EN.md) | Русский
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.48%20core-orange.svg)]()
-[![Tests](https://img.shields.io/badge/tests-572%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![CI](https://github.com/mel0k1/mandela/actions/workflows/ci.yml/badge.svg)](https://github.com/mel0k1/mandela/actions/workflows/ci.yml)
+[![Stage](https://img.shields.io/badge/stage-v1.50%20release--eng-orange.svg)]()
+[![Tests](https://img.shields.io/badge/tests-592%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -502,15 +503,21 @@ print(shout!("mandela"))
 | v1.46 | Текстовые форматы: `json` (парсер и эмиттер поверх enum JsonVal, ошибки с позициями), `encoding` (base64/hex в обе стороны) и `csv` (RFC 4180 с кавычками и своим разделителем) |
 | v1.47 | LSP второй круг: hover с доками из `##`, definition по рабочей области, completion (модули, структуры, строки) |
 | v1.48 | Ядро: пары словаря `for (k, v) in d` и гварды `case pat if cond`; фиксы: skip-режим чекера и живые глобалы интерпретатора |
+| v1.49 | Замыкания: `capture &mut x`, эскейп-анализ в чекере, заморозка захваченных переменных |
+| v1.50 | Релизная инженерия: CI-матрица, `make bench`, воспроизводимые архивы с MANIFEST.sha256 |
 | v2.0 | Стабилизация: заморозка ядра языка, аудит расширений, гарантии совместимости версий |
 
 ## Разработка
 
 ```bash
-make test        # 572 тестов: позитивные (два движка), негативные, паники,
+make test        # 592 теста: позитивные (два движка), негативные, паники,
                  # модули, тулчейн (кэш, инкрементальность, тулинг), цели,
                  # версия, паритет нативной сборки и самосборка компилятора
 make reference   # питон-хостинг обязан выдать тот же код, что и нативный компилятор
+make bench       # замеры: самосборка, компиляция эталона, оба движка;
+                 # результаты в bench/results.txt, сравнение с bench/baseline.txt
+make bench-baseline  # заморозить текущие цифры как базу для сравнения
+make release     # архив в dist/ с MANIFEST.sha256 и checksum-файлом
 ```
 
 Каждый позитивный тест прогоняется дважды: интерпретатором и в скомпилированном

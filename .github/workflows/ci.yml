@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            arch: x86-64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+    name: ${{ matrix.arch }} / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc python3
+
+      - name: self-hosted bootstrap (stage 0 python -> cc -> stage 2 self-build)
+        run: make bootstrap
+
+      - name: reference (python-hosted C byte-identical to native build)
+        run: make reference
+
+      - name: full test suite (all legs, both engines)
+        run: make test
+
+      - name: benchmark harness (reference workload, parity-checked)
+        run: |
+          CC=gcc bash scripts/bench.sh
+          cat bench/results.txt
+
+      - name: release archive (manifest checksums verified)
+        run: |
+          relver="$("$PWD/build/mandela-bin" version | sed 's/^Mandela v//; s/ .*//')"
+          make release VERSION="$relver"
+          tar -tzf "dist/mandela-v${relver}.tar.gz" >/dev/null
+          echo "release archive ok: dist/mandela-v${relver}.tar.gz"

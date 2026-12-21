@@ -1,7 +1,7 @@
-VERSION ?= 1.48.0
+VERSION ?= 1.50.0
 PREFIX ?= $(HOME)/.local
 
-.PHONY: all bootstrap reference test install uninstall release version clean
+.PHONY: all bootstrap reference test bench bench-baseline install uninstall release version clean
 
 all: bootstrap
 
@@ -28,6 +28,12 @@ reference: bootstrap
 
 test:
 	bash tests/run_tests.sh
+
+bench:
+	bash scripts/bench.sh
+
+bench-baseline:
+	bash scripts/bench.sh baseline
 
 install:
 	@bash install.sh "$(PREFIX)"

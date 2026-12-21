@@ -1,0 +1,4 @@
+stage 0: the compiler source, hosted on python, compiles itself to C
+stage 1: cc builds the first native compiler
+stage 2: the compiler builds itself, nothing but itself in the pipeline
+self-built compiler: build/mandela-bin (Mandela v1.49.0 (self-hosted compiler)), no handwritten C in the pipeline

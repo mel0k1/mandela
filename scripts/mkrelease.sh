@@ -15,7 +15,8 @@ NAME="mandela-v$VERSION"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/$NAME/prebuilt"
-for f in src bootstrap spec tests bin scripts stdlib examples Makefile install.sh README.md README_EN.md; do
+for f in src bootstrap spec tests bin scripts stdlib examples Makefile install.sh README.md README_EN.md LICENSE .github; do
+    [ -e "$ROOT/$f" ] || continue
     cp -r "$ROOT/$f" "$STAGE/$NAME/$f"
 done
 ARCH="$(uname -m)"
@@ -26,6 +27,11 @@ case "$ARCH" in
 esac
 cp "$ROOT/build/mandela-bin" "$STAGE/$NAME/prebuilt/mandela-$TAG"
 
+## Lockfile-like record of the archive contents; install.sh verifies it.
+( cd "$STAGE/$NAME" && find . -type f ! -name MANIFEST.sha256 | sort | xargs sha256sum > MANIFEST.sha256 )
+
 mkdir -p "$OUT"
 tar -czf "$OUT/$NAME.tar.gz" -C "$STAGE" "$NAME"
+( cd "$OUT" && sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256" )
 echo "release: $OUT/$NAME.tar.gz (prebuilt compiler for $TAG)"
+echo "checksum: $OUT/$NAME.tar.gz.sha256, manifest inside the archive"

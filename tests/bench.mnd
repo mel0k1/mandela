@@ -1,0 +1,49 @@
+## Benchmark reference workload (v1.50).
+##
+## Deterministic mix of the runtime's hot paths: recursive calls, list
+## building and sorting, string concatenation, dictionary traffic.
+## Every engine prints the same checksum, so `bench.sh` can assert
+## parity before trusting a timing.
+
+def fib(n: int) -> int:
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+def main():
+    print(fib(24))
+
+    let mut xs: list[int] = []
+    let mut i = 0
+    while i < 20000:
+        push(xs, (i * 7919) % 65521)
+        i = i + 1
+    sort(xs)
+    let mut acc = 0
+    let mut k = 0
+    while k < len(xs):
+        if k % 4000 == 0:
+            acc = acc + xs[k]
+        k = k + 1
+    print(acc)
+
+    let mut s = ""
+    i = 0
+    while i < 4000:
+        s = s + "w" + str(i % 97)
+        i = i + 1
+    print(len(s))
+
+    let mut d: dict[str, int] = {}
+    i = 0
+    while i < 5000:
+        d["k" + str(i % 500)] = i
+        i = i + 1
+    acc = 0
+    i = 0
+    while i < 5000:
+        acc = acc + d["k" + str(i % 500)]
+        i = i + 1
+    print(acc)
+
+main()
