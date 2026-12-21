@@ -1,5 +1,5 @@
-# mandela bench: v1.49.0 on x86_64
-selfbuild 233.46
+# mandela bench: v2.0.0 on x86_64
+selfbuild 236.49
 compile 0.26
 run_native 0.03
-run_interp 2.91
+run_interp 2.86

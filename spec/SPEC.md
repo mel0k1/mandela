@@ -1,7 +1,11 @@
-# The Mandela Language Specification — v1.1.0
+# The Mandela Language Specification — v2.0.0
 
-Status: draft, implemented by the compiler in `src/` and the code
-generator in `bootstrap/codegen.py`.
+Status: frozen core, v2.0.0. The compiler is self-hosted — `src/main.mnd`
+compiles itself, with `bootstrap/mandela.py` as the python-hosted first
+stage and `bootstrap/codegen.py` behind the direct machine-code backend.
+The core syntax and semantics recorded here are frozen as of 2.0.0
+(see COMPAT.md); changes after 2.0 are additive: new stdlib modules,
+new built-ins, tooling.
 
 Mandela is a statically typed, indentation-based language: a compact syntax on
 the surface, strict static checking underneath, and native machine code at the
@@ -1050,13 +1054,14 @@ Semantics:
   toward zero and panic on a zero divisor.
 - `==`/`!=` require the same type on both sides (`E0308`); lists, dicts and
   structs are compared by contents.
-- Ordering comparisons require two ints, two floats or two strings (`E0369`).
-- Evaluation is asymmetric: `and` is short-circuiting (the right operand is
-  skipped when the left is false, in `if` heads and `while` heads alike),
-  while `or` always evaluates both operands. Code that relies on `a or b`
-  to guard a panicking `b` is wrong; use a nested `if` instead (the
-  standard library does exactly that). Unifying `or` with `and` is a
-  candidate for a future core release.
+- Ordering comparisons require two ints, two floats (mixed int/float is
+  promoted and allowed), or two strings (`E0369`).
+- Evaluation is symmetric: both `and` and `or` are short-circuiting — the
+  right operand is skipped when the left already decides the result
+  (`false` for `and`, `true` for `or`, in `if` heads and `while` heads
+  alike). Verified on both engines with an effectful right operand.
+  Code that relies on `b` of `a or b` running for its effects is wrong;
+  use explicit `if` statements instead.
 - Indexing out of bounds panics at runtime:
   `panic: index out of bounds: the len is 3 but the index is 5`.
 - Strings are immutable: `s[0] = "x"` is `E0594`.
@@ -2160,11 +2165,14 @@ Two language facts shape the API and are recorded here on purpose.
 First, structs are reference values, so the mutating helpers take
 the structure as an ordinary parameter and update it in place; the
 call-site `let mut` rule (E0596) applies to method calls, not to
-free functions. Second, methods are not yet visible through module
-imports and function-typed parameters are not yet substituted
-inside generic code, which is why the collections API is functional
-and the heaps are concrete per element type; lifting both
-restrictions is a language item, not a library one.
+free functions. Second, function-typed parameters are not yet
+substituted inside generic code (generic functions with `fn(T)`
+parameters are rejected by the checker, verified in 2.0), which is
+why the collections API is functional and the heaps are concrete
+per element type; lifting the restriction is a language item, not
+a library one. Methods, by contrast, are visible through module
+imports since the 2.0 audit — a method declared in an imported
+module is callable on its struct type (verified on both engines).
 
 Every positive test for the library runs on both engines with
 byte-identical output, the panic contract of an empty queue matches

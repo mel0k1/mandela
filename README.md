@@ -10,7 +10,7 @@
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 [![CI](https://github.com/mel0k1/mandela/actions/workflows/ci.yml/badge.svg)](https://github.com/mel0k1/mandela/actions/workflows/ci.yml)
-[![Stage](https://img.shields.io/badge/stage-v1.50%20release--eng-orange.svg)]()
+[![Stage](https://img.shields.io/badge/stage-v2.0%20core--frozen-blue.svg)]()
 [![Tests](https://img.shields.io/badge/tests-592%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
@@ -505,7 +505,7 @@ print(shout!("mandela"))
 | v1.48 | Ядро: пары словаря `for (k, v) in d` и гварды `case pat if cond`; фиксы: skip-режим чекера и живые глобалы интерпретатора |
 | v1.49 | Замыкания: `capture &mut x`, эскейп-анализ в чекере, заморозка захваченных переменных |
 | v1.50 | Релизная инженерия: CI-матрица, `make bench`, воспроизводимые архивы с MANIFEST.sha256 |
-| v2.0 | Стабилизация: заморозка ядра языка, аудит расширений, гарантии совместимости версий |
+| v2.0 | Стабилизация: заморозка ядра, аудит SPEC (исправлены `or`, методы в импортах, mixed int/float), семвер, COMPAT.md, MIGRATION.md |
 
 ## Разработка
 

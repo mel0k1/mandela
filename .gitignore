@@ -4,3 +4,4 @@ dist/
 __pycache__/
 
 bench/*.log
+scripts/*.log

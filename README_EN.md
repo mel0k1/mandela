@@ -10,7 +10,7 @@ English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 [![CI](https://github.com/mel0k1/mandela/actions/workflows/ci.yml/badge.svg)](https://github.com/mel0k1/mandela/actions/workflows/ci.yml)
-[![Stage](https://img.shields.io/badge/stage-v1.50%20release--eng-orange.svg)]()
+[![Stage](https://img.shields.io/badge/stage-v2.0%20core--frozen-blue.svg)]()
 [![Tests](https://img.shields.io/badge/tests-592%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
@@ -502,7 +502,7 @@ The full plan to 2.0 with a state audit and acceptance criteria —
 | v1.48 | Core: dictionary pairs `for (k, v) in d` and `case pat if cond` guards; fixes: checker skip mode and live interpreter globals |
 | v1.49 | Closures: `capture &mut x`, checker escape analysis, frozen captured variables |
 | v1.50 | Release engineering: CI matrix, `make bench`, reproducible archives with MANIFEST.sha256 |
-| v2.0 | Stabilization: core freeze, extension audit, cross-version compatibility guarantees |
+| v2.0 | Stabilization: core freeze, SPEC audit (fixed `or`, imported methods, mixed int/float), semver, COMPAT.md, MIGRATION.md |
 
 ## Development
 
