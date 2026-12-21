@@ -2231,3 +2231,31 @@ parser uses nested `if` guards instead. A third observation, not
 fixed here: `from`-importing an enum and using it only in patterns
 or annotations still warns `unused import` — checker bookkeeping,
 candidate for v1.47.
+
+## 32. LSP round two: hover, definition, completion (v1.47)
+
+The server grows the read side of the protocol:
+`textDocument/hover`, `textDocument/definition` and
+`textDocument/completion`, implemented by `src/lspsym.mnd` on top of
+the plain AST (lexer + parser) and the `##` doc extraction of the
+doc generator. The checker is not involved, so the new queries can
+never change diagnostics. hover returns the signature in backticks
+plus the attached `##` doc as markdown. definition returns the
+declaration site inside the workspace: locals resolve to their
+`let`, bare names to top-level or `from`-imported declarations, and
+`mod.member` access to the module's own file. completion offers
+module members after an import alias, fields and methods after a
+variable annotated with a struct type, and the built-in string
+methods after a string; any other position completes nothing.
+Resolution approximates nested shadowing by position (the last `let`
+at or before the cursor wins); match bindings are not resolved.
+
+The scratch document the diagnostics child process checks now sits
+in the document's own directory, so local imports produce the same
+diagnostics the real file gets; `/tmp` remains the fallback for
+virtual URIs. The fixed two-file project in `tests/lsp_project/`
+is exercised end-to-end by `tests/lsp_client.py`: hover on a
+module, a const, a function, a field, a local and a string method;
+definition from a constructor, an annotation, a local, module
+members and a string method (which has no file and answers null);
+completion for all three contexts and the null case.

@@ -1,0 +1,26 @@
+##! Geometric helpers used by the LSP fixed project.
+
+## Largest polygon we bother with.
+const MAX_SIDES: int = 4
+
+## A point in the plane.
+struct Point:
+    ## Horizontal coordinate.
+    x: f64
+    ## Vertical coordinate.
+    y: f64
+
+    ## Euclidean sum with another point.
+    def sum2(self, o: Point) -> f64:
+        return self.x + o.x
+
+## Possible fills.
+enum Fill:
+    ## Solid color fill.
+    solid
+    ## No fill.
+    none
+
+## Area of a unit square.
+def area() -> f64:
+    return 1.0

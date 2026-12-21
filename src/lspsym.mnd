@@ -1,0 +1,490 @@
+##! Symbol services behind the language server: hover, go-to-definition
+##! and completion, built directly on the lexer and parser AST (no
+##! checker involvement, so diagnostics can never regress). `##` docs
+##! and signatures come from the doc generator helpers.
+##!
+##! Resolution order for a bare identifier: enclosing-function locals
+##! (parameters and `let`s declared at or before the cursor), then the
+##! file's top-level declarations, then `from`-imported members of
+##! other modules. A `name.member` context resolves the receiver
+##! first: a module alias lists that module's members, a variable
+##! annotated with a struct type lists its fields and methods, a
+##! string lists the built-in string methods. Nested shadowing is
+##! approximated by position: the last `let` before the cursor wins.
+
+import lexer
+import parser
+from ast import Node, Pair, Token
+from docgen import dg_decl_doc, dg_moddoc, dg_signature
+
+## One named symbol that hover, definition or completion can point at.
+struct SyDecl:
+    ## Simple name.
+    name: str
+    ## def extern const let param struct union enum variant field
+    ## method module fnimport
+    kind: str
+    ## Human-readable signature, without surrounding backticks.
+    sig: str
+    ## Attached `##` documentation, empty when none.
+    doc: str
+    ## Declaration site, 1-based; `file` names the owner.
+    line: int
+    ## Declaration site column, 1-based.
+    col: int
+    ## Type annotation or field type, empty when none.
+    ty: str
+    ## Enclosing struct/enum name, or the dotted module path.
+    parent: str
+    ## File that owns the declaration.
+    file: str
+    ## Declaration node when the symbol came from an AST walk.
+    d: Node
+
+## Everything the services need about one parsed file.
+struct SyIdx:
+    ## Path the index was built from.
+    path: str
+    ## Source text the index was built from (cache key).
+    text: str
+    ## Source lines, split on "\n".
+    lines: list[str]
+    ## Parsed program.
+    program: Node
+    ## Token stream of the same text.
+    toks: list[Token]
+    ## Top-level declarations with nested fields/methods/variants.
+    decls: list[SyDecl]
+    ## Import aliases and from-imported names.
+    imports: list[SyDecl]
+
+let mut sy_paths: list[str] = []
+let mut sy_idx: list[SyIdx] = []
+
+## Static table of the built-in string methods (SPEC §8).
+const SY_STR_NAMES: str = "upper lower trim split contains starts_with ends_with replace find find_from substr repeat chars"
+const SY_STR_SIGS: str = "upper() -> str|lower() -> str|trim() -> str|split(sep: str) -> list[str]|contains(sub: str) -> bool|starts_with(p: str) -> bool|ends_with(p: str) -> bool|replace(old: str, new: str) -> str|find(sub: str) -> int|find_from(sub: str, start: int) -> int|substr(start: int, len: int) -> str|repeat(n: int) -> str|chars() -> list[str]"
+const SY_STR_DOCS: str = "ASCII case folding.|ASCII case folding.|Strips ASCII whitespace on both ends.|Splits on a separator; an empty separator panics.|Byte-exact substring test.|Prefix test.|Suffix test.|Replaces every occurrence; an empty old panics.|First index or -1.|First index at or after start, or -1.|Character offsets, clamped.|n <= 0 yields an empty string.|One-character strings per code point."
+
+def sy_dir_of(path: str) -> str:
+    let mut i = path.find_from("/", 0)
+    let mut last = -1
+    while i >= 0:
+        last = i
+        i = path.find_from("/", i + 1)
+    if last < 0:
+        return ""
+    return substr(path, 0, last)
+
+def sy_id_char(c: str) -> bool:
+    if c >= "a" and c <= "z":
+        return true
+    if c >= "A" and c <= "Z":
+        return true
+    if c >= "0" and c <= "9":
+        return true
+    return c == "_"
+
+def sy_decl(name: str, kind: str, sig: str, doc: str, line: int, col: int, ty: str, parent: str, file: str, d: Node) -> SyDecl:
+    return SyDecl{name: name, kind: kind, sig: sig, doc: doc, line: line, col: col, ty: ty, parent: parent, file: file, d: d}
+
+## Indexes one file: top-level declarations with their docs, struct
+## fields and methods, enum variants and import aliases.
+def sy_index_build(path: str, text: str) -> SyIdx:
+    let lines = split(text, "\n")
+    let program = parser.parse(lexer.lex(text))
+    let toks = lexer.lex(text)
+    let mut idx = SyIdx{path: path, text: text, lines: lines, program: program, toks: toks, decls: [], imports: []}
+    for it in program.xs:
+        if it.tag == "import":
+            let dotted = it.s1
+            let mut nm = dotted
+            if dotted.contains("."):
+                nm = substr(dotted, 0, dotted.find("."))
+            if it.s2 != "":
+                nm = it.s2
+            push(idx.imports, sy_decl(nm, "module", "module " + dotted, "", it.line, it.col, "", dotted, path, it))
+        elif it.tag == "from":
+            for p in it.ps:
+                let mut nm = p.a
+                if p.b != "":
+                    nm = p.b
+                push(idx.imports, sy_decl(nm, "fnimport", nm, "", it.line, it.col, "", it.s1, path, it))
+        elif it.tag == "def" or it.tag == "extern":
+            push(idx.decls, sy_decl(it.s1, it.tag, dg_signature(it), dg_decl_doc(lines, it.line), it.line, it.col, it.s2, "", path, it))
+        elif it.tag == "const" or it.tag == "let":
+            let mut sig = it.s1
+            if it.s2 != "":
+                sig = sig + ": " + it.s2
+            push(idx.decls, sy_decl(it.s1, it.tag, sig, dg_decl_doc(lines, it.line), it.line, it.col, it.s2, "", path, it))
+        elif it.tag == "struct":
+            push(idx.decls, sy_decl(it.s1, it.tag, "struct " + it.s1, dg_decl_doc(lines, it.line), it.line, it.col, "", "", path, it))
+            for p in it.ps:
+                push(idx.decls, sy_decl(p.a, "field", p.a + ": " + p.b, dg_decl_doc(lines, p.line), p.line, p.col, p.b, it.s1, path, nil))
+            for m in it.xs:
+                push(idx.decls, sy_decl(m.s1, "method", it.s1 + "." + dg_signature(m), dg_decl_doc(lines, m.line), m.line, m.col, m.s2, it.s1, path, m))
+        elif it.tag == "union":
+            push(idx.decls, sy_decl(it.s1, it.tag, "union " + it.s1, dg_decl_doc(lines, it.line), it.line, it.col, "", "", path, it))
+            for p in it.ps:
+                let mut fsig = p.a
+                if p.b != "":
+                    fsig = p.a + ": " + p.b
+                push(idx.decls, sy_decl(p.a, "field", fsig, dg_decl_doc(lines, p.line), p.line, p.col, p.b, it.s1, path, nil))
+        elif it.tag == "enum":
+            push(idx.decls, sy_decl(it.s1, it.tag, "enum " + it.s1, dg_decl_doc(lines, it.line), it.line, it.col, "", "", path, it))
+            for v in it.xs:
+                let mut vsig = it.s1 + "." + v.s1
+                let mut k = 0
+                while k < len(v.ps):
+                    if k == 0:
+                        vsig = vsig + "("
+                    else:
+                        vsig = vsig + ", "
+                    if v.ps[k].b != "":
+                        vsig = vsig + v.ps[k].a + ": " + v.ps[k].b
+                    else:
+                        vsig = vsig + v.ps[k].a
+                    if k == len(v.ps) - 1:
+                        vsig = vsig + ")"
+                    k = k + 1
+                push(idx.decls, sy_decl(v.s1, "variant", vsig, dg_decl_doc(lines, v.line), v.line, v.col, "", it.s1, path, v))
+        elif it.tag == "macrodef":
+            push(idx.decls, sy_decl(it.s1, it.tag, it.s1, dg_decl_doc(lines, it.line), it.line, it.col, "", "", path, it))
+    return idx
+
+## Cached index for (path, text): re-parsing the same buffer on
+## every keystroke would be wasted work.
+def sy_index_for(path: str, text: str) -> SyIdx:
+    let mut i = 0
+    while i < len(sy_paths):
+        if sy_paths[i] == path and sy_idx[i].text == text:
+            return sy_idx[i]
+        i = i + 1
+    let idx = sy_index_build(path, text)
+    push(sy_paths, path)
+    push(sy_idx, idx)
+    return idx
+
+## Locates the module file a dotted import names: the directory of
+## the importing file first, then MANDELA_STDLIB. "" when nothing
+## exists on disk.
+def sy_mod_file(importer_path: str, dotted: str) -> str:
+    let rel = dotted.replace(".", "/")
+    let mut bases: list[str] = []
+    let d = sy_dir_of(importer_path)
+    if d != "":
+        push(bases, d)
+    let sl = env_get("MANDELA_STDLIB")
+    if sl != "":
+        push(bases, sl)
+    for b in bases:
+        let c1 = b + "/" + dotted + ".mnd"
+        if file_exists(c1):
+            return c1
+        let c2 = b + "/" + rel + ".mnd"
+        if file_exists(c2):
+            return c2
+    return ""
+
+## Index of an imported module, or nil when the file is not on disk.
+def sy_mod_idx(importer_path: str, dotted: str) -> SyIdx:
+    let f = sy_mod_file(importer_path, dotted)
+    if f == "":
+        return nil
+    return sy_index_for(f, read_file(f))
+
+def sy_find(decls: list[SyDecl], name: str, parent: str) -> SyDecl:
+    for x in decls:
+        if x.name == name:
+            if parent == "" or x.parent == parent:
+                return x
+    return nil
+
+## Top-level-only lookup: fields, methods and variants are not
+## members of their module.
+def sy_top_find(idx: SyIdx, name: str) -> SyDecl:
+    for x in idx.decls:
+        if x.name == name:
+            if x.kind != "field" and x.kind != "variant" and x.kind != "method":
+                return x
+    return nil
+
+## The enclosing def/extern of a cursor line: the last one whose
+## declaration starts at or above the line.
+def sy_enclosing_def(idx: SyIdx, line1: int) -> Node:
+    let mut cur: Node = nil
+    for it in idx.program.xs:
+        if it.tag == "def" or it.tag == "extern":
+            if it.line <= line1:
+                cur = it
+    return cur
+
+def sy_walk_lets(n: Node, out: list[SyDecl], file: str):
+    if n.tag == "let":
+        let mut lsig = n.s1
+        if n.s2 != "":
+            lsig = n.s1 + ": " + n.s2
+        push(out, sy_decl(n.s1, "let", lsig, "", n.line, n.col, n.s2, "", file, n))
+    let mut i = 0
+    while i < len(n.xs):
+        sy_walk_lets(n.xs[i], out, file)
+        i = i + 1
+    if n.x != nil:
+        sy_walk_lets(n.x, out, file)
+    if n.y != nil:
+        sy_walk_lets(n.y, out, file)
+    let mut k = 0
+    while k < len(n.ps):
+        if n.ps[k].k != nil:
+            sy_walk_lets(n.ps[k].k, out, file)
+        if n.ps[k].v != nil:
+            sy_walk_lets(n.ps[k].v, out, file)
+        k = k + 1
+
+## Local resolution inside one def: parameters first, then the last
+## `let` of the name at or before the cursor.
+def sy_local_find(defn: Node, file: str, name: str, line1: int, col0: int) -> SyDecl:
+    let mut best: SyDecl = nil
+    for p in defn.ps:
+        if p.a == name:
+            let mut pl = defn.line
+            let mut pc = defn.col
+            let mut psig = name
+            if p.line > 0:
+                pl = p.line
+            if p.col > 0:
+                pc = p.col
+            if p.b != "":
+                psig = name + ": " + p.b
+            best = sy_decl(name, "param", psig, "", pl, pc, p.b, defn.s1, file, defn)
+    let lets: list[SyDecl] = []
+    sy_walk_lets(defn, lets, file)
+    for l in lets:
+        if l.name != name:
+            continue
+        if l.line < line1 or l.line == line1 and l.col - 1 <= col0:
+            best = l
+    return best
+
+## Full resolution of a bare identifier at a cursor position.
+def sy_resolve(idx: SyIdx, name: str, line1: int, col0: int) -> SyDecl:
+    let defn = sy_enclosing_def(idx, line1)
+    if defn != nil:
+        let loc = sy_local_find(defn, idx.path, name, line1, col0)
+        if loc != nil:
+            return loc
+    let top = sy_top_find(idx, name)
+    if top != nil:
+        return top
+    let imp = sy_find(idx.imports, name, "")
+    if imp != nil:
+        if imp.kind == "module":
+            let mut m = sy_decl("module " + imp.parent, "module", "module " + imp.parent, "", 1, 1, "", imp.parent, imp.file, imp.d)
+            let mi = sy_mod_idx(idx.path, imp.parent)
+            if mi != nil:
+                m.doc = dg_moddoc(mi.lines)
+                m.file = mi.path
+            return m
+        let mi = sy_mod_idx(idx.path, imp.parent)
+        if mi != nil:
+            let md = sy_top_find(mi, name)
+            if md != nil:
+                return md
+    return nil
+
+## Index of the identifier token covering a 0-based cursor position,
+## or -1.
+def sy_token_at(toks: list[Token], line0: int, col0: int) -> int:
+    let mut i = 0
+    while i < len(toks):
+        let t = toks[i]
+        if t.kind == "id" and t.line == line0 + 1:
+            if col0 >= t.col - 1 and col0 <= t.col - 1 + len(t.val):
+                return i
+        i = i + 1
+    return -1
+
+def sy_is_op(toks: list[Token], i: int, op: str) -> bool:
+    if i < 0 or i >= len(toks):
+        return false
+    return toks[i].kind == "op" and toks[i].val == op
+
+## All built-in string methods as completion entries.
+def sy_str_methods() -> list[SyDecl]:
+    let names = split(SY_STR_NAMES, " ")
+    let sigs = split(SY_STR_SIGS, "|")
+    let docs = split(SY_STR_DOCS, "|")
+    let mut out: list[SyDecl] = []
+    let mut i = 0
+    while i < len(names):
+        push(out, sy_decl(names[i], "method", "str." + sigs[i], docs[i], 0, 0, "", "str", "", nil))
+        i = i + 1
+    return out
+
+## String-method entry by name, or nil.
+def sy_str_method(name: str) -> SyDecl:
+    let names = split(SY_STR_NAMES, " ")
+    let sigs = split(SY_STR_SIGS, "|")
+    let docs = split(SY_STR_DOCS, "|")
+    let mut i = 0
+    while i < len(names):
+        if names[i] == name:
+            return sy_decl(name, "method", "str." + sigs[i], docs[i], 0, 0, "", "str", "", nil)
+        i = i + 1
+    return nil
+
+## Finds a field or method of a struct/union declaration. The struct
+## may live in the indexed file or in a module it was imported from.
+def sy_struct_member(idx: SyIdx, st: SyDecl, name: str) -> SyDecl:
+    if st.file == idx.path:
+        return sy_find(idx.decls, name, st.name)
+    for imp in idx.imports:
+        if imp.kind == "fnimport":
+            let mi = sy_mod_idx(idx.path, imp.parent)
+            if mi != nil and mi.path == st.file:
+                let m = sy_find(mi.decls, name, st.name)
+                if m != nil:
+                    return m
+    return nil
+
+## The struct type declaration behind an annotation: local first,
+## then through the from-import that provided it.
+def sy_type_decl(idx: SyIdx, ty: str) -> SyDecl:
+    let st = sy_top_find(idx, ty)
+    if st != nil:
+        return st
+    let imp = sy_find(idx.imports, ty, "")
+    if imp != nil and imp.kind == "fnimport":
+        let mi = sy_mod_idx(idx.path, imp.parent)
+        if mi != nil:
+            return sy_top_find(mi, ty)
+    return nil
+
+## Resolves `recv.name` — the receiver is the identifier (or string
+## literal) right before the dot.
+def sy_member(idx: SyIdx, recv_tok: Token, name: str) -> SyDecl:
+    if recv_tok.kind == "str":
+        return sy_str_method(name)
+    if recv_tok.kind != "id":
+        return nil
+    let r = sy_resolve(idx, recv_tok.val, recv_tok.line, recv_tok.col - 1)
+    if r == nil:
+        return nil
+    if r.kind == "module":
+        let mi = sy_mod_idx(idx.path, r.parent)
+        if mi == nil:
+            return nil
+        return sy_top_find(mi, name)
+    if r.ty == "str":
+        return sy_str_method(name)
+    if r.ty == "":
+        return nil
+    let st = sy_type_decl(idx, r.ty)
+    if st == nil:
+        return nil
+    if st.kind != "struct" and st.kind != "union":
+        return nil
+    return sy_struct_member(idx, st, name)
+
+## Hover markdown: the signature in backticks plus the `##` doc.
+## "" when nothing is resolvable at the position.
+def sy_hover(path: str, text: str, line0: int, col0: int) -> str:
+    let idx = sy_index_for(path, text)
+    let ti = sy_token_at(idx.toks, line0, col0)
+    if ti < 0:
+        return ""
+    let t = idx.toks[ti]
+    let mut d: SyDecl = nil
+    if ti >= 2 and sy_is_op(idx.toks, ti - 1, "."):
+        d = sy_member(idx, idx.toks[ti - 2], t.val)
+    else:
+        d = sy_resolve(idx, t.val, t.line, col0)
+    if d == nil:
+        return ""
+    let mut md = "`" + d.sig + "`"
+    if d.doc != "":
+        md = md + "\n\n" + d.doc
+    return md
+
+## The declaration site a symbol resolves to as
+## "file\tline\tcol" (1-based); "" when there is none or when the
+## target has no file (string methods).
+def sy_definition(path: str, text: str, line0: int, col0: int) -> str:
+    let idx = sy_index_for(path, text)
+    let ti = sy_token_at(idx.toks, line0, col0)
+    if ti < 0:
+        return ""
+    let t = idx.toks[ti]
+    let mut d: SyDecl = nil
+    if ti >= 2 and sy_is_op(idx.toks, ti - 1, "."):
+        d = sy_member(idx, idx.toks[ti - 2], t.val)
+    else:
+        d = sy_resolve(idx, t.val, t.line, col0)
+    if d == nil or d.file == "":
+        return ""
+    return d.file + "\t" + str(d.line) + "\t" + str(d.col)
+
+def sy_render(x: SyDecl) -> str:
+    return x.kind + "\t" + x.name + "\t" + x.sig + "\t" + x.doc
+
+## Members offered after `recv.` as "kind\tname\tsig\tdoc" lines —
+## module members, struct fields/methods, or string methods. An
+## empty list means there is no completion context at the position.
+def sy_complete(path: str, text: str, line0: int, col0: int) -> list[str]:
+    let mut out: list[str] = []
+    let idx = sy_index_for(path, text)
+    if line0 >= len(idx.lines):
+        return out
+    let line_text = idx.lines[line0]
+    let mut c = col0
+    if c > len(line_text):
+        c = len(line_text)
+    let head = substr(line_text, 0, c)
+    if len(head) == 0:
+        return out
+    if substr(head, len(head) - 1, 1) != ".":
+        return out
+    let mut e = len(head) - 1
+    while e > 0 and sy_id_char(substr(head, e - 1, 1)):
+        e = e - 1
+    if e == len(head) - 1:
+        return out
+    let recv_name = substr(head, e, len(head) - 1 - e)
+    if recv_name == "":
+        return out
+    let imp = sy_find(idx.imports, recv_name, "")
+    if imp != nil and imp.kind == "module":
+        let mi = sy_mod_idx(idx.path, imp.parent)
+        if mi == nil:
+            return out
+        for x in mi.decls:
+            if x.kind != "field" and x.kind != "variant" and x.kind != "method":
+                push(out, sy_render(x))
+        return out
+    let r = sy_resolve(idx, recv_name, line0 + 1, c)
+    if r == nil:
+        return out
+    if r.ty == "str":
+        for m in sy_str_methods():
+            push(out, sy_render(m))
+        return out
+    if r.ty == "":
+        return out
+    let st = sy_type_decl(idx, r.ty)
+    if st == nil:
+        return out
+    if st.kind != "struct" and st.kind != "union":
+        return out
+    # The struct may be local or imported; its fields and methods
+    # live in whichever file declares it.
+    let mut holder: list[SyDecl] = idx.decls
+    if st.file != idx.path:
+        for imp in idx.imports:
+            if imp.kind == "fnimport":
+                let mi = sy_mod_idx(idx.path, imp.parent)
+                if mi != nil and mi.path == st.file:
+                    holder = mi.decls
+    for x in holder:
+        if x.parent == st.name and (x.kind == "field" or x.kind == "method"):
+            push(out, sy_render(x))
+    return out

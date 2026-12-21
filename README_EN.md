@@ -9,7 +9,7 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.46%20formats-orange.svg)]()
+[![Stage](https://img.shields.io/badge/stage-v1.47%20lsp-orange.svg)]()
 [![Tests](https://img.shields.io/badge/tests-572%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
@@ -419,6 +419,12 @@ Toolchain:
   `encoding` (base64 and hex both ways over int bytes) and `csv`
   (RFC 4180 quoting, embedded newlines, custom delimiter) - pure
   Mandela, byte-identical on both engines
+- LSP round two (v1.47): `textDocument/hover` (signature plus the `##`
+  doc from docgen), `textDocument/definition` (to local and module
+  declarations across the workspace) and `textDocument/completion`
+  (module members, struct fields, string methods) - built on the plain
+  AST without the checker, diagnostics untouched; the client leg runs
+  all of it on a fixed two-file project
 - Tooling: `mandela fmt`, `mandela test` with the assert module, an LSP
   carrying compiler diagnostics; `install.sh` and `make release`
 
@@ -484,6 +490,7 @@ The full plan to 2.0 with a state audit and acceptance criteria —
 | v1.44 | Documentation: doc comments on declarations, a reference generator over the sources |
 | v1.45 | Standard library: `collections` (sets, stack, queue, heaps, stable sorts, list helpers) and `strings` (join, reverse, padding, strip, checked number parsing, lines and words) |
 | v1.46 | Text formats: `json` (parser/emitter over the JsonVal enum, errors with offsets), `encoding` (base64/hex both ways) and `csv` (RFC 4180 quoting with a custom delimiter) |
+| v1.47 | LSP round two: hover with `##` docs, workspace-wide definition, completion (modules, structs, strings) |
 | v2.0 | Stabilization: core freeze, extension audit, cross-version compatibility guarantees |
 
 ## Development

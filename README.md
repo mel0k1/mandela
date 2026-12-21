@@ -9,7 +9,7 @@
 [English](README_EN.md) | Русский
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.46%20formats-orange.svg)]()
+[![Stage](https://img.shields.io/badge/stage-v1.47%20lsp-orange.svg)]()
 [![Tests](https://img.shields.io/badge/tests-572%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
@@ -421,6 +421,12 @@ print(shout!("mandela"))
   `encoding` (base64 и hex в обе стороны поверх байтов-`int`) и `csv`
   (кавычки RFC 4180, переводы строк внутри поля, свой разделитель) -
   на чистом Mandela, оба движка байт-в-байт
+- LSP второй круг (v1.47): `textDocument/hover` (сигнатура плюс `##`-дока
+  из docgen), `textDocument/definition` (к локальным и модульным
+  объявлениям в рабочей области) и `textDocument/completion` (члены
+  модуля, поля структур, методы строк) - реализовано на чистом AST без
+  чекера, диагностики не тронуты; клиент-лега гоняет всё на
+  фиксированном проекте из двух файлов
 - Тулинг: `mandela fmt`, `mandela test` с assert-модулем, LSP с
   диагностиками компилятора; `install.sh` и `make release`
 
@@ -486,6 +492,7 @@ print(shout!("mandela"))
 | v1.44 | Документация: `##`-доки на объявлениях и `##!` на модуле, `mandela doc` собирает Markdown-справку из исходников |
 | v1.45 | Стандартная библиотека: модули `collections` (множества, стек, очередь, кучи, стабильные сортировки, списочные хелперы) и `strings` (джойн, реверс, паддинг, strip, проверяемый разбор чисел, строки и слова) |
 | v1.46 | Текстовые форматы: `json` (парсер и эмиттер поверх enum JsonVal, ошибки с позициями), `encoding` (base64/hex в обе стороны) и `csv` (RFC 4180 с кавычками и своим разделителем) |
+| v1.47 | LSP второй круг: hover с доками из `##`, definition по рабочей области, completion (модули, структуры, строки) |
 | v2.0 | Стабилизация: заморозка ядра языка, аудит расширений, гарантии совместимости версий |
 
 ## Разработка

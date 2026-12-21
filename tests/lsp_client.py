@@ -5,6 +5,7 @@ Sends initialize, opens a document with type errors, expects diagnostics,
 changes the document to a correct program, expects empty diagnostics, then
 shuts down. Exits 0 when the whole transcript matches."""
 import json
+import os
 import subprocess
 import sys
 
@@ -104,6 +105,86 @@ notify("textDocument/didChange", {
     "contentChanges": [{"text": GOOD}],
 })
 wait_diagnostic_count(0)
+
+# v1.47: hover, definition and completion over a fixed two-file project
+proj = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lsp_project")
+main_path = os.path.join(proj, "main.mnd")
+shapes_path = os.path.join(proj, "shapes.mnd")
+main_uri = "file://" + main_path
+
+with open(main_path, encoding="utf-8") as f:
+    MAIN_TEXT = f.read()
+
+notify("textDocument/didOpen", {
+    "textDocument": {"uri": main_uri, "languageId": "mandela", "version": 1, "text": MAIN_TEXT},
+})
+diags = wait_diagnostic_count(0)
+assert diags == [], diags
+
+
+def pos(line, ch):
+    return {"textDocument": {"uri": main_uri}, "position": {"line": line, "character": ch}}
+
+
+def hover(line, ch):
+    return request("textDocument/hover", pos(line, ch))["result"]
+
+
+def definition(line, ch):
+    return request("textDocument/definition", pos(line, ch))["result"]
+
+
+def completion(line, ch):
+    return request("textDocument/completion", pos(line, ch))["result"]
+
+
+# hover: module, const, function, struct field, local, string method
+h = hover(6, 8)   # shapes in `print(shapes.MAX_SIDES)`
+assert "`module shapes`" in h["contents"]["value"], h
+h = hover(6, 14)  # MAX_SIDES
+assert "`MAX_SIDES: int`" in h["contents"]["value"], h
+assert "Largest polygon" in h["contents"]["value"], h
+h = hover(7, 14)  # area
+assert "area() -> f64" in h["contents"]["value"], h
+h = hover(5, 8)   # p.x field
+assert "`x: f64`" in h["contents"]["value"], h
+h = hover(5, 6)   # local p
+assert "`p: Point`" in h["contents"]["value"], h
+h = hover(9, 10)  # s.split
+assert "str.split(sep: str) -> list[str]" in h["contents"]["value"], h
+
+# definition: constructor, annotation, local, module const, module fn
+d = definition(3, 17)  # Point{...
+assert d["uri"].endswith("shapes.mnd"), d
+assert d["range"]["start"]["line"] == 6, d   # struct Point
+d = definition(3, 10)  # annotation Point
+assert d["uri"].endswith("shapes.mnd"), d
+assert d["range"]["start"]["line"] == 6, d
+d = definition(5, 6)   # local p
+assert d["uri"].endswith("main.mnd"), d
+assert d["range"]["start"]["line"] == 3, d   # let p
+d = definition(6, 14)  # shapes.MAX_SIDES
+assert d["uri"].endswith("shapes.mnd"), d
+assert d["range"]["start"]["line"] == 3, d   # const MAX_SIDES
+d = definition(7, 14)  # shapes.area
+assert d["uri"].endswith("shapes.mnd"), d
+assert d["range"]["start"]["line"] == 24, d  # def area
+assert definition(9, 10) is None, "string methods have no file"
+
+# completion: module members, struct fields, string methods
+c = completion(6, 13)  # shapes.
+labels = [i["label"] for i in c["items"]]
+for want in ("MAX_SIDES", "Point", "Fill", "area"):
+    assert want in labels, (want, labels)
+c = completion(5, 8)   # p.
+labels = [i["label"] for i in c["items"]]
+for want in ("x", "y", "sum2"):
+    assert want in labels, (want, labels)
+c = completion(9, 8)   # s.
+labels = [i["label"] for i in c["items"]]
+for want in ("split", "trim", "chars"):
+    assert want in labels, (want, labels)
+assert completion(0, 0) is None, "no completion context at plain position"
 
 resp = request("shutdown", None)
 assert resp["result"] is None, resp

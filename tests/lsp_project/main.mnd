@@ -1,0 +1,10 @@
+import shapes
+from shapes import Point
+
+let p: Point = Point{x: 1.0, y: 2.0}
+let q: Point = Point{x: 3.0, y: 4.0}
+print(p.x)
+print(shapes.MAX_SIDES)
+print(shapes.area())
+let s: str = "hello world"
+print(s.split(" "))

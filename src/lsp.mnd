@@ -1,4 +1,6 @@
 
+import lspsym
+
 struct JVal:
     tag: str
     s: str
@@ -330,7 +332,16 @@ let mut lsp_tmp_n = 0
 
 def lsp_diagnose(uri: str, text: str):
     lsp_tmp_n = lsp_tmp_n + 1
-    let path = "/tmp/mandela-lsp-" + str(lsp_tmp_n) + ".mnd"
+    # The scratch document sits next to the real one so local
+    # imports resolve during check; /tmp is the fallback for
+    # virtual URIs whose directory does not exist.
+    let full = lsp_uri_path(uri)
+    let mut d = lspsym.sy_dir_of(full)
+    if d == "/" or not dir_exists(d):
+        d = ""
+    let mut path = "/tmp/mandela-lsp-" + str(lsp_tmp_n) + ".mnd"
+    if d != "":
+        path = d + "/.mandela-lsp-" + str(lsp_tmp_n) + ".mnd"
     write_file(path, text)
     let mut exe = env_get("MANDALA_SELF")
     if exe == "":
@@ -377,6 +388,54 @@ def lsp_diagnose(uri: str, text: str):
     lsp_send(jv_dict(nks, nvs))
     return
 
+## Opened documents, newest text per URI: hover, definition and
+## completion must analyze the editor buffer, not the disk file.
+let mut lsp_doc_uris: list[str] = []
+let mut lsp_doc_texts: list[str] = []
+
+def lsp_doc_set(uri: str, text: str):
+    let mut i = 0
+    while i < len(lsp_doc_uris):
+        if lsp_doc_uris[i] == uri:
+            lsp_doc_texts[i] = text
+            return
+        i = i + 1
+    push(lsp_doc_uris, uri)
+    push(lsp_doc_texts, text)
+
+def lsp_doc_get(uri: str) -> str:
+    let mut i = 0
+    while i < len(lsp_doc_uris):
+        if lsp_doc_uris[i] == uri:
+            return lsp_doc_texts[i]
+        i = i + 1
+    return ""
+
+def lsp_uri_path(uri: str) -> str:
+    if len(uri) > 7 and substr(uri, 0, 7) == "file://":
+        return substr(uri, 7, len(uri) - 7)
+    return uri
+
+## LSP CompletionItemKind codes for the symbol kinds lspsym emits.
+def lsp_item_kind(kind: str) -> int:
+    if kind == "method":
+        return 2
+    if kind == "field":
+        return 5
+    if kind == "let" or kind == "param":
+        return 6
+    if kind == "module":
+        return 9
+    if kind == "enum":
+        return 13
+    if kind == "const":
+        return 21
+    if kind == "struct" or kind == "union":
+        return 22
+    if kind == "variant":
+        return 20
+    return 3
+
 def lsp_dispatch(msg: JVal):
     let method = jstr(msg, "method")
     let idv = jget(msg, "id")
@@ -386,6 +445,18 @@ def lsp_dispatch(msg: JVal):
         let mut cvs: list[JVal] = []
         push(cks, "textDocumentSync")
         push(cvs, jv_num(1))
+        push(cks, "hoverProvider")
+        push(cvs, jv_bool(true))
+        push(cks, "definitionProvider")
+        push(cvs, jv_bool(true))
+        let mut trigger: list[JVal] = []
+        push(trigger, jv_str("."))
+        let mut comp_ks: list[str] = []
+        let mut comp_vs: list[JVal] = []
+        push(comp_ks, "triggerCharacters")
+        push(comp_vs, jv_list(trigger))
+        push(cks, "completionProvider")
+        push(cvs, jv_dict(comp_ks, comp_vs))
         let mut rks: list[str] = []
         let mut rvs: list[JVal] = []
         push(rks, "capabilities")
@@ -401,13 +472,97 @@ def lsp_dispatch(msg: JVal):
         exit(0)
     if method == "textDocument/didOpen":
         let td = jget(params, "textDocument")
+        lsp_doc_set(jstr(td, "uri"), jstr(td, "text"))
         lsp_diagnose(jstr(td, "uri"), jstr(td, "text"))
         return
     if method == "textDocument/didChange":
         let td = jget(params, "textDocument")
         let changes = jget(params, "contentChanges")
         if changes.tag == "list" and len(changes.xs) > 0:
+            lsp_doc_set(jstr(td, "uri"), jstr(changes.xs[0], "text"))
             lsp_diagnose(jstr(td, "uri"), jstr(changes.xs[0], "text"))
+        return
+    if method == "textDocument/hover":
+        let td = jget(params, "textDocument")
+        let pos = jget(params, "position")
+        let uri = jstr(td, "uri")
+        let md = lspsym.sy_hover(lsp_uri_path(uri), lsp_doc_get(uri), jint(pos, "line"), jint(pos, "character"))
+        if md == "":
+            lsp_send(lsp_resp(idv, jv_nil()))
+            return
+        let mut mks: list[str] = []
+        let mut mvs: list[JVal] = []
+        push(mks, "kind")
+        push(mvs, jv_str("markdown"))
+        push(mks, "value")
+        push(mvs, jv_str(md))
+        let mut hks: list[str] = []
+        let mut hvs: list[JVal] = []
+        push(hks, "contents")
+        push(hvs, jv_dict(mks, mvs))
+        lsp_send(lsp_resp(idv, jv_dict(hks, hvs)))
+        return
+    if method == "textDocument/definition":
+        let td = jget(params, "textDocument")
+        let pos = jget(params, "position")
+        let uri = jstr(td, "uri")
+        let loc = lspsym.sy_definition(lsp_uri_path(uri), lsp_doc_get(uri), jint(pos, "line"), jint(pos, "character"))
+        if loc == "":
+            lsp_send(lsp_resp(idv, jv_nil()))
+            return
+        let lns = split(loc, "\t")
+        let mut pks: list[str] = []
+        let mut pvs: list[JVal] = []
+        push(pks, "line")
+        push(pvs, jv_num(int(lns[1]) - 1))
+        push(pks, "character")
+        push(pvs, jv_num(int(lns[2]) - 1))
+        let pos2 = jv_dict(pks, pvs)
+        let mut rks2: list[str] = []
+        let mut rvs2: list[JVal] = []
+        push(rks2, "start")
+        push(rvs2, pos2)
+        push(rks2, "end")
+        push(rvs2, pos2)
+        let mut lks: list[str] = []
+        let mut lvs: list[JVal] = []
+        push(lks, "uri")
+        push(lvs, jv_str("file://" + lns[0]))
+        push(lks, "range")
+        push(lvs, jv_dict(rks2, rvs2))
+        lsp_send(lsp_resp(idv, jv_dict(lks, lvs)))
+        return
+    if method == "textDocument/completion":
+        let td = jget(params, "textDocument")
+        let pos = jget(params, "position")
+        let uri = jstr(td, "uri")
+        let items = lspsym.sy_complete(lsp_uri_path(uri), lsp_doc_get(uri), jint(pos, "line"), jint(pos, "character"))
+        if len(items) == 0:
+            lsp_send(lsp_resp(idv, jv_nil()))
+            return
+        let mut xs: list[JVal] = []
+        for it in items:
+            let f = split(it, "\t")
+            let mut iks: list[str] = []
+            let mut ivs: list[JVal] = []
+            push(iks, "label")
+            push(ivs, jv_str(f[1]))
+            push(iks, "kind")
+            push(ivs, jv_num(lsp_item_kind(f[0])))
+            if f[2] != "":
+                push(iks, "detail")
+                push(ivs, jv_str(f[2]))
+            if f[3] != "":
+                push(iks, "documentation")
+                push(ivs, jv_str(f[3]))
+            push(xs, jv_dict(iks, ivs))
+        let mut wks: list[str] = []
+        let mut wvs: list[JVal] = []
+        push(wks, "isIncomplete")
+        push(wvs, jv_bool(false))
+        push(wks, "items")
+        push(wvs, jv_list(xs))
+        lsp_send(lsp_resp(idv, jv_dict(wks, wvs)))
         return
     if idv.tag != "nil":
         lsp_send(lsp_resp(idv, jv_nil()))
