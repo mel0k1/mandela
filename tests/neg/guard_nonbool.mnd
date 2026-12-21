@@ -1,0 +1,15 @@
+enum State:
+    on(level: int)
+    off
+
+def mk(n: int) -> State:
+    if n > 3:
+        return State.on(n)
+    return State.off
+
+let s = mk(7)
+match s:
+    case State.on(n) if n:
+        print("hot")
+    case State.off:
+        print("off")

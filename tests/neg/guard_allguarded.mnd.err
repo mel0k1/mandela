@@ -1,0 +1,1 @@
+error[E0004]: non-exhaustive match: missing `State.on`, `State.off`

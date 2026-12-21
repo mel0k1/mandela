@@ -1,0 +1,17 @@
+enum State:
+    on(level: int)
+    off
+
+def mk(n: int) -> State:
+    if n > 3:
+        return State.on(n)
+    return State.off
+
+let s = mk(7)
+match s:
+    case State.on(n) if n > 100:
+        print("a")
+    case State.on(n) if n > 50:
+        print("b")
+    case State.off if false:
+        print("c")
