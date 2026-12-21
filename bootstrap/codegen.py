@@ -486,6 +486,8 @@ static MndValue mnd_fn_val(MndCfn fn, void *env, int64_t nparams) {
     return v;
 }
 
+static MndValue *mnd_box(MndValue v) { MndValue *p = (MndValue *)mnd_alloc(sizeof(MndValue)); *p = v; return p; }
+
 static MndValue mnd_enum_lit(const MndStructDef *def, int64_t tag,
                              int64_t n, const MndValue *vals) {
     MndStruct *st = mnd_alloc(sizeof(MndStruct));
@@ -3850,6 +3852,7 @@ class CodeGen:
         self.cur_ret = [None]
         self.unsafe_depth = 0
         self.fndefers = [[]]
+        self.need_skip = set()
         self.globals = {}
         self.structmap = {}
         self.struct_order = []
@@ -5124,7 +5127,7 @@ class CodeGen:
             return
         t = e[0]
         if t == "var":
-            if e[1] not in bound:
+            if e[1] not in bound and e[1] not in self.need_skip:
                 out.add(e[1])
         elif t == "bin":
             self.need_expr(e[2], bound, out)
@@ -5162,12 +5165,24 @@ class CodeGen:
         self.lam_n += 1
         cname = "mnd_fn_lam_%d" % self.lam_n
         need = set()
+        mutcaps = []
+        caps_arg = node[6] if len(node) > 6 else []
+        if caps_arg:
+            self.need_skip = set(caps_arg)
+            for cn in caps_arg:
+                cv = self.lookup_scope(cn)
+                if cv is None:
+                    raise mandela.Panic("mutable capture `%s` has no enclosing binding" % cn)
+                mutcaps.append((cn, cv))
         self.need_stmts(body, set(p[0] for p in params), need)
+        if caps_arg:
+            self.need_skip = set()
         caps = []
         for nm in sorted(need):
             cv = self.lookup_scope(nm)
             if cv is not None:
                 caps.append((nm, cv))
+        ncaps = len(caps) + len(mutcaps)
         self.protos.append("static MndValue %s(void *, int64_t, const MndValue *);" % cname)
         lam_body = []
         self.lam_queue.append(lam_body)
@@ -5179,10 +5194,15 @@ class CodeGen:
             decls.append("MndValue %s = args[%d];" % (pc, i))
         lam_body.append("static MndValue %s(void *mnd_cl, int64_t n, const MndValue *args) {" % cname)
         lam_body.append("    (void)n;")
-        if caps:
-            lam_body.append("    const MndValue *cl_v = (const MndValue *)mnd_cl;")
-            for i, (nm, cv) in enumerate(caps):
-                self.declare_expr(nm, "cl_v[%d]" % i)
+        if ncaps:
+            lam_body.append("    MndValue **cl_r = (MndValue **)mnd_cl;")
+            ci = 0
+            for nm, cv in caps:
+                self.declare_expr(nm, "(*cl_r[%d])" % ci)
+                ci += 1
+            for nm, cv in mutcaps:
+                self.declare_expr(nm, "(*cl_r[%d])" % ci)
+                ci += 1
         else:
             lam_body.append("    (void)mnd_cl;")
         for d in decls:
@@ -5200,12 +5220,17 @@ class CodeGen:
         self.pop_scope()
         self.cur_ret.pop()
         k = len(params)
-        if not caps:
+        if not ncaps:
             return "mnd_fn_val(%s, NULL, %d)" % (cname, k)
-        parts = ["({ MndValue *cl_e = mnd_alloc(sizeof(MndValue) * %d);" % len(caps)]
-        for i, (nm, cv) in enumerate(caps):
-            parts.append(" cl_e[%d] = %s;" % (i, cv))
-        parts.append(" mnd_fn_val(%s, cl_e, %d); })" % (cname, len(caps)))
+        parts = ["({ MndValue **cl_e = mnd_alloc(sizeof(MndValue *) * %d);" % ncaps]
+        ci = 0
+        for nm, cv in caps:
+            parts.append(" cl_e[%d] = mnd_box(%s);" % (ci, cv))
+            ci += 1
+        for nm, cv in mutcaps:
+            parts.append(" cl_e[%d] = &%s;" % (ci, cv))
+            ci += 1
+        parts.append(" mnd_fn_val(%s, cl_e, %d); })" % (cname, k))
         return "".join(parts)
 
     def gen_trampoline(self, unit, f):

@@ -1,0 +1,10 @@
+def mk() -> fn(int) -> int:
+    let mut c = 0
+    let f = fn(x: int) -> int capture &mut c:
+        c = c + x
+        return c
+    return f
+
+def main():
+    print(mk()(1))
+main()

@@ -1,0 +1,1 @@
+error[E0501]: cannot use `t` while a mutable closure capturing it is alive

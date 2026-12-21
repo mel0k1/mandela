@@ -907,7 +907,7 @@ KEYWORDS = {
     "def", "return", "if", "elif", "else", "while", "for", "in", "let",
     "mut", "true", "false", "nil", "and", "or", "not", "break", "continue",
     "struct", "unsafe", "import", "from", "as", "union", "const",
-    "match", "case", "enum", "defer", "macro", "export",
+    "match", "case", "enum", "defer", "macro", "export", "capture",
 }
 
 OPS2 = ("->", "==", "!=", "<=", ">=", "..")
@@ -1979,8 +1979,18 @@ class Parser:
         ret = ""
         if self.eat("op", "->"):
             ret = self.parse_type()
+        caps = []
+        if self.at("kw", "capture"):
+            self.next()
+            while True:
+                self.expect("op", "&", "`&`")
+                self.expect("kw", "mut", "`mut`")
+                cn = self.expect("id", None, "a capture name")
+                caps.append(cn[1])
+                if not self.eat("op", ","):
+                    break
         body = self.parse_block()
-        return ["fnexpr", params, ret, body, t[2], t[3]]
+        return ["fnexpr", params, ret, body, t[2], t[3], caps]
 
     def parse_postfix(self):
         e = self.parse_atom()
@@ -2263,6 +2273,14 @@ class Env:
         self.parent = parent
         self.defers = None
         self.file = file
+
+class MutCell:
+    """A mutable capture: reference to a variable slot in an outer frame."""
+    __slots__ = ("scope", "name")
+
+    def __init__(self, scope, name):
+        self.scope = scope
+        self.name = name
 
 def type_name(v):
     if v is None:
@@ -3444,7 +3462,9 @@ def _need_expr(e, bound, out):
         for f in e[2]:
             _need_expr(f[1], bound, out)
     elif t == "fnexpr":
-        _need_stmts(e[3], bound | set(p[0] for p in e[1]), out)
+        extra = set(p[0] for p in e[1])
+        extra |= set(e[6]) if len(e) > 6 else set()
+        _need_stmts(e[3], bound | extra, out)
 
 BUILTINS = {
     "print": bi_print, "eprint": bi_eprint, "len": bi_len, "str": bi_str,
@@ -3837,7 +3857,11 @@ class Interp:
                     val = self.eval(node[2], env)
                     if name in scope.wmap:
                         val = coerce(scope.wmap[name], val)
-                    scope.vars[name] = val
+                    cell = scope.vars[name]
+                    if isinstance(cell, MutCell):
+                        cell.scope.vars[cell.name] = val
+                    else:
+                        scope.vars[name] = val
                     return
                 scope = scope.parent
             raise Panic("undefined variable '%s'" % name)
@@ -3932,6 +3956,15 @@ class Interp:
                         env2.vars[name] = scope.vars[name]
                         break
                     scope = scope.parent
+            for name in (node[6] if len(node) > 6 else []):
+                scope = env
+                while scope is not None and scope is not root:
+                    if name in scope.vars:
+                        env2.vars[name] = MutCell(scope, name)
+                        break
+                    scope = scope.parent
+                else:
+                    raise Panic("cannot capture `%s`: it is not a local variable" % name)
             return (node[1], node[2], node[3], env2)
         if tag == "num":
             suf = node[4] if len(node) > 4 else ""
@@ -3958,7 +3991,10 @@ class Interp:
             scope = env
             while scope is not None:
                 if name in scope.vars:
-                    return modref_val(scope.vars[name])
+                    v = scope.vars[name]
+                    if isinstance(v, MutCell):
+                        v = v.scope.vars[v.name]
+                    return modref_val(v)
                 scope = scope.parent
             raise Panic("undefined variable '%s'" % name)
         if tag == "list":

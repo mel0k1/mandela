@@ -1,0 +1,1 @@
+error[E0499]: cannot capture `x` mutably: it is already mutably captured by an earlier closure

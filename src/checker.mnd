@@ -40,6 +40,27 @@ let mut c_quiet = false
 let mut c_macros: dict[str, Node] = {}
 let mut CK_MACDEPTH: int = 0
 
+##! v1.49 closures: mutable captures. A `capture &mut x` closure borrows
+##! locals of the enclosing function; the borrow lives from the closure
+##! creation to the last use of the closure value (E0501), escapes are
+##! rejected (E0500) and a second mutable capture of the same root is
+##! E0499, matching the `&mut T` borrow rules of §2.3.
+
+struct CkMutLam:
+    bind: str
+    lamdepth: int
+    caps: list[str]
+    line: int
+    col: int
+
+let mut c_mutlams: dict[int, CkMutLam] = {}
+let mut c_mutnext = 0
+let mut c_mutbinds: dict[str, int] = {}
+let mut c_mutbinduses: dict[str, list[Pair]] = {}
+let mut c_mutcapuses: list[Pair] = []
+let mut c_mutcapnames: dict[str, bool] = {}
+let mut c_lamcaps: list[list[str]] = []
+
 let CK_BUILTINS = ["print", "eprint", "len", "str", "int", "f64", "chr", "ord",
                    "push", "pop", "split", "substr", "read_file", "write_file",
                    "file_exists", "dir_exists", "args", "fatal", "exit", "range",
@@ -769,20 +790,161 @@ def ck_fnexpr(node: Node) -> str:
     c_ret = node.s2
     c_retc = 0
     c_fn = true
+    let mut mycaps: list[str] = []
+    let mut captys: dict[str, str] = {}
+    for cn in node.tps:
+        let lg = ck_lookup_local(cn)
+        let mut ok = true
+        if lg == nil:
+            if ck_lookup(cn) != nil:
+                ck_err("E0598", "`" + cn + "` is a global and cannot be mutably captured: globals are visible inside closures anyway", node.line, node.col)
+            else:
+                ck_err("E0425", "cannot find value `" + cn + "` in this scope", node.line, node.col)
+            ok = false
+        elif lg.kind == "stack":
+            ck_err("E0628", "a stack buffer cannot be mutably captured by a closure", node.line, node.col)
+            ok = false
+        elif not lg.rw:
+            ck_err("E0596", "cannot mutably capture `" + cn + "`, as it is not declared as mutable", node.line, node.col)
+            ok = false
+        else:
+            for mid in c_mutlams.keys():
+                if ck_in_list(c_mutlams[mid].caps, cn):
+                    ck_err("E0499", "cannot capture `" + cn + "` mutably: it is already mutably captured by an earlier closure", node.line, node.col)
+                    ok = false
+        if ok:
+            push(mycaps, cn)
+            captys[cn] = lg.ty
+            c_mutcapnames[cn] = true
+    if len(mycaps) > 0:
+        c_mutnext = c_mutnext + 1
+        c_mutlams[c_mutnext] = CkMutLam{bind: "", lamdepth: c_lamdepth,
+                                        caps: mycaps, line: node.line, col: node.col}
+        node.i1 = c_mutnext
     c_lamdepth = c_lamdepth + 1
     push(c_scopes, [])
     for p in node.ps:
         if p.b != "" and not ck_valid_type(p.b):
             ck_bad_type(p.b, p.line, p.col)
         ck_declare(p.a, p.b, true, "parameter", p.line, p.col)
+    for cn in mycaps:
+        ck_declare(cn, captys[cn], true, "capture", node.line, node.col)
+    if len(mycaps) > 0:
+        push(c_lamcaps, mycaps)
     for s in node.xs:
         ck_stmt(s)
+    if len(mycaps) > 0:
+        pop(c_lamcaps)
     pop(c_scopes)
     c_lamdepth = c_lamdepth - 1
     c_ret = saved_ret
     c_retc = saved_retc
     c_fn = saved_fn
     return ck_join_ptypes_sig(node.ps, node.s2)
+
+## Binding lookup that skips the global scope: mutable captures must
+## root in a local of the current call frame.
+def ck_lookup_local(name: str) -> Binding:
+    let mut si = len(c_scopes) - 1
+    while si >= 1:
+        let sc = c_scopes[si]
+        let mut i = len(sc) - 1
+        while i >= 0:
+            let b = sc[i]
+            if len(b.name) == len(name) and b.name == name:
+                return b
+            i = i - 1
+        si = si - 1
+    return nil
+
+def ck_mut_reset():
+    c_mutlams = {}
+    c_mutnext = 0
+    c_mutbinds = {}
+    c_mutbinduses = {}
+    c_mutcapuses = []
+    c_mutcapnames = {}
+    c_lamcaps = []
+
+## A mutable closure is frozen from its creation to the last use of the
+## closure value; any direct use of a captured root in between is E0501.
+def ck_mut_finish():
+    for mid in sort(c_mutlams.keys()):
+        let lam = c_mutlams[mid]
+        let mut lastl = lam.line
+        let mut lastc = lam.col
+        if lam.bind != "" and c_mutbinduses.has(lam.bind):
+            for u in c_mutbinduses[lam.bind]:
+                if u.line > lastl or (u.line == lastl and u.col > lastc):
+                    lastl = u.line
+                    lastc = u.col
+        for u in c_mutcapuses:
+            if not ck_in_list(lam.caps, u.a):
+                continue
+            let after = u.line > lam.line or (u.line == lam.line and u.col > lam.col)
+            let before = u.line < lastl or (u.line == lastl and u.col < lastc)
+            if after and before:
+                ck_err("E0501", "cannot use `" + u.a + "` while a mutable closure capturing it is alive", u.line, u.col)
+
+## Does this expression tree hold a mutable closure value (or a name
+## bound to one) anywhere but in the callee position of a call?
+def ck_mutlam_probe(e: Node) -> bool:
+    if e == nil:
+        return false
+    let tag = e.tag
+    if tag == "fnexpr":
+        return e.i1 != 0 and c_mutlams.has(e.i1)
+    if tag == "var":
+        if e.b1:
+            return false
+        return c_mutbinds.has(e.s1)
+    if tag == "call":
+        if e.x.tag == "var":
+            let nm = e.x.s1
+            if c_mutbinds.has(nm):
+                for a in e.xs:
+                    if ck_mutlam_probe(a):
+                        return true
+                return false
+            if nm != "spawn" and ck_in_list(CK_BUILTINS, nm):
+                return false
+        if ck_mutlam_probe(e.x):
+            return true
+        for a in e.xs:
+            if ck_mutlam_probe(a):
+                return true
+        return false
+    let mut found = ck_mutlam_probe(e.x)
+    if not found:
+        found = ck_mutlam_probe(e.y)
+    if not found:
+        for a in e.xs:
+            if ck_mutlam_probe(a):
+                found = true
+                break
+    if not found:
+        for pr in e.ps:
+            if ck_mutlam_probe(pr.k) or ck_mutlam_probe(pr.v):
+                found = true
+                break
+    return found
+
+## Uses of capture roots and closure bindings, for the frozen window.
+def ck_mut_use(name: str, line: int, col: int):
+    if c_mutnext == 0:
+        return
+    if c_lamdepth >= 1 and c_lamdepth <= len(c_lamcaps) and ck_in_list(c_lamcaps[c_lamdepth - 1], name):
+        return
+    if c_mutbinds.has(name):
+        if c_lamdepth > 0:
+            let lam = c_mutlams[c_mutbinds[name]]
+            if c_lamdepth > lam.lamdepth:
+                ck_err("E0500", "a mutable closure cannot be captured by an inner closure", line, col)
+                return
+        push(c_mutbinduses[name], mk_pair(name, "", false, line, col))
+        return
+    if c_mutcapnames.has(name):
+        push(c_mutcapuses, mk_pair(name, "", false, line, col))
 
 def ck_join_ptypes_sig(params: list[Pair], ret: str) -> str:
     let mut ptypes: list[str] = []
@@ -2174,6 +2336,7 @@ def ck_collect_method(sname: str, sd: StructDef, m: Node):
     push(sd.methods, mk_methsig(mname, ptypes, ck_res_lengths(m.s2), self_mut, m))
 
 def ck_fn(d: Node):
+    ck_mut_reset()
     if d.b1:
         ck_const_sig(d)
         ck_const_check_body(d)
@@ -2194,6 +2357,7 @@ def ck_fn(d: Node):
     ck_declare_c_tps(d.tps, d.line, d.col)
     for s in d.xs:
         ck_stmt(s)
+    ck_mut_finish()
     ck_unused()
     pop(c_scopes)
     if c_ret != "" and c_ret != "nil" and c_retc == 0:
@@ -2204,6 +2368,7 @@ def ck_fn(d: Node):
 def ck_method(sname: str, m: MethSig):
     let d = m.d
     let sd = ck_find_struct(sname)
+    ck_mut_reset()
     c_fn = true
     c_ret = m.ret
     c_retc = 0
@@ -2230,6 +2395,7 @@ def ck_method(sname: str, m: MethSig):
     ck_declare_c_tps(sd.tps, d.line, d.col)
     for s in d.xs:
         ck_stmt(s)
+    ck_mut_finish()
     ck_unused()
     pop(c_scopes)
     if c_ret != "" and c_ret != "nil" and c_retc == 0:
@@ -2424,6 +2590,12 @@ def ck_cond(node: Node):
 
 def ck_let(node: Node):
     let mut t = ck_expr(node.x)
+    if node.x.tag == "fnexpr" and node.x.i1 != 0 and c_mutlams.has(node.x.i1):
+        c_mutlams[node.x.i1].bind = node.s1
+        c_mutbinds[node.s1] = node.x.i1
+        c_mutbinduses[node.s1] = []
+    elif ck_mutlam_probe(node.x):
+        ck_err("E0500", "a mutable closure cannot escape its function: only a direct binding or an immediate call may hold it", node.x.line, node.x.col)
     let mut ann = node.s2
     if ann != "":
         if not ck_valid_type(ann):
@@ -3075,6 +3247,12 @@ def ck_assign(node: Node):
             ck_err("E0384", "cannot assign to `" + target.s1 + "`, as it is not declared as mutable", target.line, target.col)
         if ck_has_stack(node.y) and e.kind != "stack":
             ck_err("E0628", "a stack buffer cannot be stored: only a binding of the same function may hold it", node.y.line, node.y.col)
+        if node.y.tag == "fnexpr" and node.y.i1 != 0 and c_mutlams.has(node.y.i1):
+            c_mutlams[node.y.i1].bind = target.s1
+            c_mutbinds[target.s1] = node.y.i1
+            c_mutbinduses[target.s1] = []
+        elif ck_mutlam_probe(node.y):
+            ck_err("E0500", "a mutable closure cannot escape its function: only a direct binding or an immediate call may hold it", node.y.line, node.y.col)
         let rt = ck_expr(node.y)
         if rt != e.ty and rt != "list[_]" and rt != "dict[_,_]" and not ck_fit(e.ty, node.y) and not ck_fit_array(e.ty, node.y) and not ck_slice_fit(e.ty, rt) and not ck_result_wild(e.ty, rt) and not ck_nil_or_wild_ptr(e.ty, rt) and not ck_nil_into(e.ty, rt):
             ck_err("E0308", "mismatched types: expected `" + e.ty + "`, found `" + rt + "`", target.line, target.col)
@@ -3178,6 +3356,8 @@ def ck_return(node: Node):
             ck_err("E0308", "mismatched types: expected `" + c_ret + "`, found `nil`", node.line, node.col)
         return
     let t = ck_expr(node.x)
+    if ck_mutlam_probe(node.x):
+        ck_err("E0500", "a mutable closure cannot escape its function: it cannot be returned", node.x.line, node.x.col)
     if c_ret == "":
         ck_err("E0308", "this function has no return type, so it cannot return a value", node.line, node.col)
     elif t != c_ret and t != "list[_]" and t != "dict[_,_]" and not ck_fit(c_ret, node.x) and not ck_fit_array(c_ret, node.x) and not ck_slice_fit(c_ret, t) and not ck_result_wild(c_ret, t) and not ck_nil_or_wild_ptr(c_ret, t) and not ck_nil_into(c_ret, t):
@@ -3229,6 +3409,15 @@ def ck_forpair(node: Node):
     pop(c_scopes)
 
 def ck_expr(node: Node) -> str:
+    let t = ck_expr_inner(node)
+    if c_mutnext > 0:
+        let tag = node.tag
+        if tag == "call" or tag == "list" or tag == "dict" or tag == "slit" or tag == "index" or tag == "field" or tag == "question":
+            if ck_mutlam_probe(node):
+                ck_err("E0500", "a mutable closure cannot escape its function: only a direct binding or an immediate call may hold it", node.line, node.col)
+    return t
+
+def ck_expr_inner(node: Node) -> str:
     let tag = node.tag
     let mut t = "nil"
     if tag == "mac":
@@ -3285,6 +3474,7 @@ def ck_expr(node: Node) -> str:
             else:
                 e.uses = e.uses + 1
                 t = e.ty
+                ck_mut_use(node.s1, node.line, node.col)
     elif tag == "list":
         t = ck_list(node)
     elif tag == "dict":
@@ -4300,6 +4490,7 @@ def ck_call(node: Node) -> str:
         let mut v = ck_lookup(name)
         if v != nil and ck_is_fn(v.ty):
             v.uses = v.uses + 1
+            ck_mut_use(name, fnode.line, fnode.col)
             return ck_check_fnval(v.ty, args, pos)
         if v != nil:
             if v.kind == "module":

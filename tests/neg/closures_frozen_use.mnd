@@ -1,0 +1,8 @@
+def main():
+    let mut t = 0
+    let f = fn(by: int) -> int capture &mut t:
+        t = t + by
+        return t
+    print(t)
+    print(f(1))
+main()

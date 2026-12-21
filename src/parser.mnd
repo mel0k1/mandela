@@ -959,8 +959,20 @@ def p_fnexpr() -> Node:
     let mut ret = ""
     if p_eat("op", "->") != nil:
         ret = p_type()
+    let mut caps: list[str] = []
+    if p_at("kw", "capture"):
+        p_next()
+        while true:
+            p_expect("op", "&", "`&`")
+            p_expect("kw", "mut", "`mut`")
+            let cn = p_expect("id", "", "a capture name")
+            push(caps, cn.val)
+            if p_eat("op", ",") == nil:
+                break
     let body = p_block()
-    return mk_fnexpr(params, ret, body, t.line, t.col)
+    let mut n = mk_fnexpr(params, ret, body, t.line, t.col)
+    n.tps = caps
+    return n
 
 def p_postfix() -> Node:
     let mut e = p_atom()

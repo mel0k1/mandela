@@ -378,7 +378,8 @@ let adder = fn(x: int) -> int: return x + 10
   value, at the moment of creation. Later changes to the originals are not
   visible through the closure. Assigning to a captured variable inside the
   lambda is `E0384`; assigning to a field of a captured receiver is `E0384`
-  too.
+  too. A lambda that must mutate the original instead borrows it with an
+  explicit `capture &mut x` clause; the borrow rules live in §34.
 - Global variables are read live, not captured. Top-level functions are
   called directly and are not captured.
 - A function value that is called with the wrong number of arguments panics
@@ -2280,3 +2281,39 @@ Exhaustiveness counts guards conservatively: a guarded arm never
 covers its pattern, so a match whose arms all carry guards needs an
 explicit `case _:` (E0004 lists the missing variants otherwise).
 Match bindings are immutable inside the arm, as without a guard.
+
+## 34. Mutable closure captures (v1.49)
+
+A lambda may borrow locals of the enclosing function for mutation:
+`fn(x: int) -> int capture &mut total:`. The `capture` clause follows
+the return type and lists the captured roots, each `&mut name`; only
+plain mutable variables and parameters of the current call frame
+qualify — globals, stack buffers and immutable bindings are rejected
+(E0598, E0628 and E0596 respectively, matching the `&mut T` rules of
+§2.3), and capturing a root that a closure of the same function
+already borrows is `E0499`. Inside the lambda a captured name reads
+and writes the original variable directly: scalar rebinding, list and
+dict rebinding and field writes are all visible to the caller the
+moment the lambda runs. A closure without a `capture` clause captures
+by value as before, and the two capture styles may coexist in one
+program.
+
+The borrow lives from the closure's creation to the last textual use
+of the closure value in its function. Within that window the captured
+roots are frozen: reading, writing or re-capturing them directly
+outside the closure is `E0501`, and a nested lambda may neither
+capture nor call a mutable closure (`E0500`). After the last use of
+the closure the variables are ordinary locals again. A mutable
+closure cannot leave its function: a `return` of it or of a value
+containing it, storing it in a field, element or global, passing it
+to a user-defined function, or spawning it is `E0500`. Two shapes are
+always legal: a direct binding (`let f = fn ... capture &mut x:`)
+followed by calls of `f`, and an immediate call. Built-ins that run
+their callback before returning (`map`, `filter`, `sort`) may also
+receive a mutable closure, since the call frame stays alive.
+
+At run time the borrow is a pointer: the native emitter stores the
+address of the local in the closure environment, the interpreter
+stores a reference to the variable's slot, and the stack-lifetime
+rule is what keeps both sound — escape analysis happens entirely in
+the checker, and the compiled code adds no checks.

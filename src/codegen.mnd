@@ -401,6 +401,9 @@ let mut cg_lay: dict[str, str] = {}
 let mut cg_unions: list[str] = []
 let mut cg_struct_order: list[str] = []
 let mut cg_lam_n = 0
+## Names taken by reference (`capture &mut x`) in the lambda being
+## scanned; they must not end up in the by-value capture set.
+let mut cg_need_skip: dict[str, bool] = {}
 let mut cg_lam_queue: list[list[str]] = []
 let mut cg_fn_arity: dict[str, int] = {}
 let mut cg_enums: list[str] = []
@@ -1751,6 +1754,12 @@ def cg_setcopy(bound: dict[str, bool]) -> dict[str, bool]:
         out[k] = true
     return out
 
+def cg_setcopy_from_list(names: list[str]) -> dict[str, bool]:
+    let mut out: dict[str, bool] = {}
+    for nm in names:
+        out[nm] = true
+    return out
+
 def cg_need_stmts(stmts: list[Node], bound: dict[str, bool], out: dict[str, bool]):
     for s in stmts:
         cg_need_stmt(s, bound, out)
@@ -1797,7 +1806,7 @@ def cg_need_expr(e: Node, bound: dict[str, bool], out: dict[str, bool]):
         return
     let t = e.tag
     if t == "var":
-        if not bound.has(e.s1):
+        if not bound.has(e.s1) and not cg_need_skip.has(e.s1):
             out[e.s1] = true
     elif t == "bin":
         cg_need_expr(e.x, bound, out)
@@ -1840,7 +1849,17 @@ def cg_gen_fnexpr(node: Node) -> str:
     let pbound: dict[str, bool] = {}
     for p in params:
         pbound[p.a] = true
+    let mut mutcaps: list[str] = []
+    if len(node.tps) > 0:
+        cg_need_skip = cg_setcopy_from_list(node.tps)
+        for cn in node.tps:
+            let cv = cg_lookup_scope(cn)
+            if cv == "":
+                cg_die("mutable capture `" + cn + "` has no enclosing binding")
+            push(mutcaps, cn + " " + cv)
     cg_need_stmts(body, pbound, need)
+    if len(node.tps) > 0:
+        cg_need_skip = {}
     let mut caps: list[str] = []
     let mut capnames: list[str] = []
     for nm in sort(need.keys()):
@@ -1848,6 +1867,7 @@ def cg_gen_fnexpr(node: Node) -> str:
         if cv != "":
             push(caps, nm + " " + cv)
             push(capnames, nm)
+    let ncaps = len(caps) + len(mutcaps)
     push(cg_protos, "static MndValue " + cname + "(void *, int64_t, const MndValue *);")
     let lam_body: list[str] = []
     push(cg_lam_queue, lam_body)
@@ -1860,12 +1880,16 @@ def cg_gen_fnexpr(node: Node) -> str:
         i = i + 1
     push(lam_body, "static MndValue " + cname + "(void *mnd_cl, int64_t n, const MndValue *args) {")
     push(lam_body, "    (void)n;")
-    if len(caps) > 0:
-        push(lam_body, "    const MndValue *cl_v = (const MndValue *)mnd_cl;")
+    if ncaps > 0:
+        push(lam_body, "    MndValue **cl_r = (MndValue **)mnd_cl;")
         let mut ci = 0
         for cap in caps:
             let cp = split(cap, " ")
-            cg_declare_expr(cp[0], "cl_v[" + str(ci) + "]")
+            cg_declare_expr(cp[0], "(*cl_r[" + str(ci) + "])")
+            ci = ci + 1
+        for cap in mutcaps:
+            let cp = split(cap, " ")
+            cg_declare_expr(cp[0], "(*cl_r[" + str(ci) + "])")
             ci = ci + 1
     else:
         push(lam_body, "    (void)mnd_cl;")
@@ -1884,15 +1908,19 @@ def cg_gen_fnexpr(node: Node) -> str:
     cg_fn_defers = saved_defers
     cg_pop_scope()
     let k = len(params)
-    if len(caps) == 0:
+    if ncaps == 0:
         return "mnd_fn_val(" + cname + ", NULL, " + str(k) + ")"
-    let mut parts: list[str] = ["({ MndValue *cl_e = mnd_alloc(sizeof(MndValue) * " + str(len(caps)) + ");"]
+    let mut parts: list[str] = ["({ MndValue **cl_e = mnd_alloc(sizeof(MndValue *) * " + str(ncaps) + ");"]
     let mut ci = 0
     for cap in caps:
         let cp = split(cap, " ")
-        push(parts, " cl_e[" + str(ci) + "] = " + cg_val_of(cp[1]) + ";")
+        push(parts, " cl_e[" + str(ci) + "] = mnd_box(" + cg_val_of(cp[1]) + ");")
         ci = ci + 1
-    push(parts, " mnd_fn_val(" + cname + ", cl_e, " + str(len(caps)) + "); })")
+    for cap in mutcaps:
+        let cp = split(cap, " ")
+        push(parts, " cl_e[" + str(ci) + "] = &" + cg_val_of(cp[1]) + ";")
+        ci = ci + 1
+    push(parts, " mnd_fn_val(" + cname + ", cl_e, " + str(k) + "); })")
     return cg_join(parts, "")
 
 

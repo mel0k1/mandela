@@ -1,0 +1,68 @@
+## v1.49 closures: mutable captures.
+##
+## A `capture &mut x` closure borrows locals of the enclosing function:
+## writes through the closure are visible outside, the captured variable
+## is frozen from the closure creation to the last use of the closure
+## value, and escape attempts are rejected in tests/neg.
+
+def counter_after_two_bumps(by: int) -> int:
+    let mut total = 0
+    let add = fn(x: int) -> int capture &mut total:
+        total = total + x
+        return total
+    add(by)
+    add(by)
+    return total
+
+def main():
+    let mut count = 0
+    let bump = fn(by: int) -> int capture &mut count:
+        count = count + by
+        return count
+    bump(2)
+    bump(3)
+    bump(10)
+    print(count)
+
+    let mut a = 0
+    let mut b = 0
+    let two = fn(x: int) -> int capture &mut a, &mut b:
+        a = a + x
+        b = b + x * 2
+        return a + b
+    print(two(1))
+    print(two(2))
+    print(a + b)
+
+    ## mutable capture of a handle: rebinding is visible outside
+    let mut items = [1, 2, 3]
+    let reset = fn() -> int capture &mut items:
+        let n = len(items)
+        items = []
+        return n
+    print(reset())
+    print(items)
+    push(items, 9)
+    print(len(items))
+
+    ## mutable capture through a builtin callback
+    let mut seen = 0
+    let nums = [1, 2, 3, 4]
+    let note = fn(x: int) -> bool capture &mut seen:
+        seen = seen + 1
+        return x % 2 == 0
+    let evens = map(nums, note)
+    print(evens)
+    print(seen)
+
+    ## after the last use of the closure the variable is free again
+    let mut c = 5
+    let get = fn() -> int capture &mut c: return c
+    print(get())
+    c = c + 1
+    print(c)
+
+    ## a closure that never leaves its own frame
+    print(counter_after_two_bumps(4))
+
+main()

@@ -1,0 +1,1 @@
+error[E0500]: a mutable closure cannot escape its function: it cannot be returned

@@ -6,6 +6,7 @@ let LX_KW_BY_LEN: dict[int, list[str]] = {2: ["if", "in", "as", "or"],
                                           4: ["elif", "else", "true", "from", "case", "enum"],
                                           5: ["while", "false", "break", "match", "defer", "union", "const", "macro"],
                                           6: ["return", "struct", "unsafe", "import", "export"],
+                                          7: ["capture"],
                                           8: ["continue"]}
 
 ##! Lexer: turns source text into a flat token stream. Indentation

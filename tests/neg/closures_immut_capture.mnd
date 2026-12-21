@@ -1,0 +1,5 @@
+def main():
+    let c = 0
+    let f = fn() -> int capture &mut c: return c
+    print(f())
+main()
