@@ -1,0 +1,200 @@
+##! UTC calendar arithmetic over epoch seconds: days-to-date
+##! conversion (Howard Hinnant's civil algorithms), ISO-8601
+##! formatting and checked parsing, month lengths and human-readable
+##! durations. Everything is pure integer math on UTC days — no
+##! time-zone rules, no leap seconds. Both engines produce identical
+##! strings for identical inputs.
+
+## A calendar date in the proleptic Gregorian (UTC civil) calendar.
+struct Civil:
+    year: int
+    month: int
+    day: int
+
+## Floor division: rounds toward negative infinity, unlike the `/`
+## operator, which rounds toward zero. Correct for negative operands.
+def fdiv(a: int, b: int) -> int:
+    let mut q = a / b
+    let r = a % b
+    if r != 0 and ((r < 0 and b > 0) or (r > 0 and b < 0)):
+        q = q - 1
+    return q
+
+## Floor remainder: the missing companion of `fdiv`; the result is
+## always in [0, b) for b > 0.
+def fmod(a: int, b: int) -> int:
+    return a - fdiv(a, b) * b
+
+## Days since 1970-01-01 for a civil date. Month and day may be out
+## of range 1..12 / 1..31 only in the documented proleptic sense:
+## the algorithm still yields a consistent day number.
+def days_from_civil(y: int, m: int, d: int) -> int:
+    let mut yy = y
+    if m <= 2:
+        yy = yy - 1
+    let era = fdiv(yy, 400)
+    let yoe = yy - era * 400
+    let mp = fmod(m - 3, 12)
+    let doy = (153 * mp + 2) / 5 + d - 1
+    let doe = yoe * 365 + fdiv(yoe, 4) - fdiv(yoe, 100) + doy
+    return era * 146097 + doe - 719468
+
+## The civil date for a day number (0 = 1970-01-01). Works for
+## negative day numbers too.
+def civil_from_days(z: int) -> Civil:
+    let zz = z + 719468
+    let era = fdiv(zz, 146097)
+    let doe = zz - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let mut y = yoe + era * 400
+    let doy = doe - (365 * yoe + fdiv(yoe, 4) - fdiv(yoe, 100))
+    let mp = fdiv(5 * doy + 2, 153)
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let mut m = 0
+    if mp < 10:
+        m = mp + 3
+    else:
+        m = mp - 9
+    if m <= 2:
+        y = y + 1
+    return Civil{year: y, month: m, day: d}
+
+## True for Gregorian leap years.
+def is_leap(y: int) -> bool:
+    return(y % 4 == 0 and y % 100 != 0) or y % 400 == 0
+
+## Number of days in a month.
+def days_in_month(y: int, m: int) -> int:
+    if m == 2:
+        if is_leap(y):
+            return 29
+        return 28
+    if m == 4 or m == 6 or m == 9 or m == 11:
+        return 30
+    return 31
+
+## Zero-pads n to two digits; wider numbers are printed as they are.
+def pad2(n: int) -> str:
+    if n < 10:
+        return "0" + str(n)
+    return str(n)
+
+## Zero-pads a year to four digits; years outside 0..9999 print as
+## they are (ISO 8601 allows the expanded form).
+def pad_year(y: int) -> str:
+    if y >= 0 and y <= 9999:
+        if y < 10:
+            return "000" + str(y)
+        if y < 100:
+            return "00" + str(y)
+        if y < 1000:
+            return "0" + str(y)
+    return str(y)
+
+## The UTC date of an epoch second, `YYYY-MM-DD`. The time of day
+## part is truncated away.
+def iso_from_epoch(secs: int) -> str:
+    let days = fdiv(secs, 86400)
+    let c = civil_from_days(days)
+    return pad_year(c.year) + "-" + pad2(c.month) + "-" + pad2(c.day)
+
+## The UTC date and time of an epoch second, `YYYY-MM-DDTHH:MM:SSZ`.
+def iso_full_from_epoch(secs: int) -> str:
+    let days = fdiv(secs, 86400)
+    let sod = secs - days * 86400
+    let h = sod / 3600
+    let mi = (sod % 3600) / 60
+    let s = sod % 60
+    return iso_from_epoch(secs) + "T" + pad2(h) + ":" + pad2(mi) + ":" + pad2(s) + "Z"
+
+## Reads exactly n ASCII digits starting at position i; the first
+## non-digit or a short string is an error.
+def tf_digits(s: str, i: int, n: int) -> Result[int, str]:
+    if i + n > len(s):
+        return Err("timefmt: string too short for the date fields")
+    let mut v = 0
+    let mut k = i
+    while k < i + n:
+        let c = ord(s[k])
+        if c < 48 or c > 57:
+            return Err("timefmt: expected a digit, found `" + s[k] + "`")
+        v = v * 10 + (c - 48)
+        k = k + 1
+    return Ok(v)
+
+## Parses `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SS` and the same with a
+## trailing `Z` into an epoch second (UTC). Validates the month, the
+## day against the month's length, and the time fields.
+def iso_to_epoch(s: str) -> Result[int, str]:
+    if len(s) != 10 and len(s) != 19 and len(s) != 20:
+        return Err("timefmt: unsupported format: `YYYY-MM-DD[THH:MM:SS[Z]]`")
+    let mv = tf_digits(s, 5, 2)
+    let mut m = 0
+    match mv:
+        case Ok(v):
+            m = v
+        case Err(e):
+            return Err(e)
+    let dv = tf_digits(s, 8, 2)
+    let mut d = 0
+    match dv:
+        case Ok(v):
+            d = v
+        case Err(e):
+            return Err(e)
+    let yv = tf_digits(s, 0, 4)
+    let mut y = 0
+    match yv:
+        case Ok(v):
+            y = v
+        case Err(e):
+            return Err(e)
+    if s[4] != "-" or s[7] != "-":
+        return Err("timefmt: expected dashes in `YYYY-MM-DD`")
+    if m < 1 or m > 12:
+        return Err("timefmt: month out of range")
+    if d < 1 or d > days_in_month(y, m):
+        return Err("timefmt: day out of range for the month")
+    let mut epoch = days_from_civil(y, m, d) * 86400
+    if len(s) > 10:
+        if s[10] != "T" or s[13] != ":" or s[16] != ":":
+            return Err("timefmt: expected `THH:MM:SS` after the date")
+        let hv = tf_digits(s, 11, 2)
+        let mut h = 0
+        match hv:
+            case Ok(v):
+                h = v
+            case Err(e):
+                return Err(e)
+        let miv = tf_digits(s, 14, 2)
+        let mut mi = 0
+        match miv:
+            case Ok(v):
+                mi = v
+            case Err(e):
+                return Err(e)
+        let sv = tf_digits(s, 17, 2)
+        let mut sec = 0
+        match sv:
+            case Ok(v):
+                sec = v
+            case Err(e):
+                return Err(e)
+        if len(s) == 20 and s[19] != "Z":
+            return Err("timefmt: the time zone suffix must be `Z`")
+        if h > 23 or mi > 59 or sec > 59:
+            return Err("timefmt: time out of range")
+        epoch = epoch + h * 3600 + mi * 60 + sec
+    return Ok(epoch)
+
+## Human-readable duration: `1d 01:01:01`, or just `01:01:01` when
+## the days part is zero. Negative durations get a leading minus.
+def duration_hms(secs: int) -> str:
+    if secs < 0:
+        return "-" + duration_hms(-secs)
+    let d = secs / 86400
+    let rem = secs % 86400
+    let core = pad2(rem / 3600) + ":" + pad2((rem % 3600) / 60) + ":" + pad2(rem % 60)
+    if d == 0:
+        return core
+    return str(d) + "d " + core

@@ -1178,6 +1178,7 @@ Fixed notation holds for magnitudes below `1e16`, scientific notation from
 | `fatal(msg)` | str -> never | Prints `msg` to stderr, exit code 1. |
 | `exit(code)` | int -> never | Terminates with `code`. |
 | `abs(x)` | int -> int, f64 -> f64, f32 -> f32 | Absolute value. |
+| `min(a, b)` / `max(a, b)` | two numbers of one type (int, a fixed-width integer, f64 or f32) -> same | Both arguments are always evaluated. Two integer constants fold at check time. If either argument is NaN, the result is the second argument (the `a <= b` / `a >= b` branch order). Mixing numeric types is `E0308`. |
 | `Ok(v)` | T -> Result[T, E] | Success constructor; see §14. |
 | `Err(e)` | E -> Result[T, E] | Failure constructor; see §14. |
 | `map(l, f)` | list[T], fn(T) -> U -> list[U] | New list of transformed elements. |
@@ -2325,3 +2326,56 @@ address of the local in the closure environment, the interpreter
 stores a reference to the variable's slot, and the stack-lifetime
 rule is what keeps both sound — escape analysis happens entirely in
 the checker, and the compiled code adds no checks.
+
+## 35. The first additive release: new built-ins, stdlib modules and `fmt --check` (v2.1.0)
+
+The first release under the frozen core (`COMPAT.md`): no syntax or
+semantics of §1–34 changed, everything below is additive.
+
+### 35.1 `min` and `max`
+
+`min(a, b)` and `max(a, b)` take two numbers of the same type — `int`, a
+fixed-width integer, `f64` or `f32` — and return that type; the value keeps
+its fixed-width tag. Both arguments are always evaluated (they are ordinary
+calls, not short-circuiting forms). Two integer constants fold at check
+time. Mixing numeric types is `E0308`; both engines implement the same
+branch order, so an all-NaN pair produces the second argument on both.
+
+### 35.2 stdlib: `random`, `mathx`, `timefmt`
+
+Three new stdlib modules, written in Mandela over the existing built-ins
+and verified on both engines with byte-identical output:
+
+- `random` — deterministic pseudo-random numbers: the MINSTD Lehmer
+  generator (`state = state * 48271 mod 2147483647`), `rng_new`,
+  `rng_next`, `rng_range`, `rng_next_float`, `rng_choice`,
+  `rng_shuffle`. The sequence depends only on the seed, so both engines
+  and every platform produce the same numbers; it is not a cryptographic
+  generator.
+- `mathx` — `gcd`, `lcm`, `is_prime`, `sqrt_int` (exact floor root by
+  binary search), `clamp`, and the aggregates `sum`, `mean`, `median`,
+  `variance`, `stddev` over `list[int]`.
+- `timefmt` — UTC civil calendar arithmetic over epoch seconds (Howard
+  Hinnant's algorithms): `days_from_civil`, `civil_from_days`,
+  `days_in_month`, `is_leap`, ISO-8601 formatting (`iso_from_epoch`,
+  `iso_full_from_epoch`), checked parsing (`iso_to_epoch`, returning
+  `Result[int, str]`) and `duration_hms`. No time-zone rules, no leap
+  seconds.
+
+Two checker facts confirmed and now documented: accessing fields of an
+imported struct requires importing the struct itself with `from`
+(`import m` + `c.field` is `E0609`), and a generic call through a module
+needs explicit type arguments (`rng_shuffle[str](r, xs)`), as recorded
+in §4.1.
+
+### 35.3 `fmt --check`
+
+`mandela fmt --check <file.mnd> ...` verifies that the files are already
+in the canonical format without writing anything: formatted files pass
+silently (exit 0), a file that `fmt` would change is reported as
+`fmt: <file> is not formatted` and the command exits 1 — the
+CI-friendly mode. The formatter's spacing rules were also fixed in this
+release: a binary operator before a parenthesized operand keeps its
+space (`lo + (hi - lo + 1) / 2`), and `-` after a closing bracket is
+recognized as binary (`f64(x) - mu`), so `fmt` no longer rewrites such
+lines into tighter, wrong-looking forms.

@@ -3544,6 +3544,24 @@ static MndValue mnd_bi_abs(MndValue v) {
     return mnd_nil_v();
 }
 
+static MndValue mnd_bi_min(MndValue a, MndValue b) {
+    if (a.tag == MND_INT || a.tag == MND_U64) return a.u.i <= b.u.i ? a : b;
+    if (a.tag == MND_FLOAT || a.tag == MND_F32) return a.u.f <= b.u.f ? a : b;
+    char msg[192];
+    snprintf(msg, sizeof(msg), "min() expects two numbers of the same type");
+    mnd_panic(msg);
+    return mnd_nil_v();
+}
+
+static MndValue mnd_bi_max(MndValue a, MndValue b) {
+    if (a.tag == MND_INT || a.tag == MND_U64) return a.u.i >= b.u.i ? a : b;
+    if (a.tag == MND_FLOAT || a.tag == MND_F32) return a.u.f >= b.u.f ? a : b;
+    char msg[192];
+    snprintf(msg, sizeof(msg), "max() expects two numbers of the same type");
+    mnd_panic(msg);
+    return mnd_nil_v();
+}
+
 static MndValue mnd_bi_sqrt(MndValue v) {
     double d = mnd_f64_arg(v, "sqrt()");
     return mnd_f64_v(d < 0.0 ? (double)NAN : sqrt(d));
@@ -4804,7 +4822,7 @@ class CodeGen:
             "bytes_get": "mnd_bi_bytes_get", "bytes_set": "mnd_bi_bytes_set",
             "str_to_bytes": "mnd_bi_str_to_bytes", "bytes_to_str": "mnd_bi_bytes_to_str",
             "read_chunk": "mnd_bi_read_chunk", "write_stdout": "mnd_bi_write_stdout",
-            "abs": "mnd_bi_abs", "sqrt": "mnd_bi_sqrt", "floor": "mnd_bi_floor",
+            "abs": "mnd_bi_abs", "min": "mnd_bi_min", "max": "mnd_bi_max", "sqrt": "mnd_bi_sqrt", "floor": "mnd_bi_floor",
             "ceil": "mnd_bi_ceil", "round": "mnd_bi_round", "pow": "mnd_bi_pow",
         }
         if name == "spawn":

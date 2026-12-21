@@ -44,13 +44,21 @@ def fm_space(pk: str, pv: str, ck: str, cv: str, p_un: bool) -> bool:
         if cv == ")" or cv == "]" or cv == "}" or cv == "," or cv == ":" or cv == "." or cv == "@" or cv == "!":
             return false
         if cv == "(":
+            if pk == "op" and (pv == ")" or pv == "]" or pv == "}" or pv == "("):
+                return false
+            if pk == "op":
+                return true
+            if pk == "kw" and (pv == "and" or pv == "or" or pv == "not"):
+                return true
             return false
         if cv == "[":
-            if pk == "id" or (pk == "op" and (pv == ")" or pv == "]")):
+            if pk == "id" or (pk == "op" and (pv == ")" or pv == "]" or pv == "(")):
                 return false
             return true
         if cv == "{":
             if pk == "id":
+                return false
+            if pk == "op" and (pv == ")" or pv == "]" or pv == "}"):
                 return false
             return true
     if pk == "op":
@@ -129,7 +137,7 @@ def fmt_source(text: str) -> str:
                 bd = bd - 1
         prev_un = false
         if t.kind == "op" and (t.val == "-" or t.val == "!"):
-            if prev_kind == "" or prev_kind == "op" or prev_kind == "(" or prev_kind == "[" or prev_kind == "{" or prev_kind == "," or prev_kind == "kw":
+            if prev_kind == "" or prev_kind == "," or prev_kind == "kw" or (prev_kind == "op" and prev_val != ")" and prev_val != "]" and prev_val != "}"):
                 prev_un = true
         prev_kind = t.kind
         prev_val = t.val
@@ -151,16 +159,29 @@ def fmt_source(text: str) -> str:
                     bl = bl + 1
             k2 = k2 + 1
         pend = []
+        while len(out) > 0 and (substr(out, len(out) - 1, 1) == " " or substr(out, len(out) - 1, 1) == "\t"):
+            out = substr(out, 0, len(out) - 1)
+        while len(out) > 1 and substr(out, len(out) - 1, 1) == "\n" and substr(out, len(out) - 2, 1) == "\n":
+            out = substr(out, 0, len(out) - 1)
+        return out
+    while len(out) > 0 and (substr(out, len(out) - 1, 1) == " " or substr(out, len(out) - 1, 1) == "\t"):
+        out = substr(out, 0, len(out) - 1)
+    while len(out) > 1 and substr(out, len(out) - 1, 1) == "\n" and substr(out, len(out) - 2, 1) == "\n":
+        out = substr(out, 0, len(out) - 1)
+    if len(out) > 0 and substr(out, len(out) - 1, 1) == "\n":
         return out
     return out + "\n"
 
 def fm_cli(a: list[str]):
     let mut inplace = false
+    let mut check = false
     let mut files: list[str] = []
     let mut i = 1
     while i < len(a):
         if a[i] == "-w":
             inplace = true
+        elif a[i] == "--check":
+            check = true
         elif a[i] == "--":
             let mut j = i + 1
             while j < len(a):
@@ -173,10 +194,20 @@ def fm_cli(a: list[str]):
             push(files, a[i])
         i = i + 1
     if len(files) == 0:
+        if check:
+            fatal("usage: mandela fmt --check <file.mnd> ...")
         fatal("usage: mandela fmt [-w] <file.mnd> ...")
+    let mut bad = 0
     for f in files:
-        let out = fmt_source(read_file(f))
-        if inplace:
+        let text = read_file(f)
+        let out = fmt_source(text)
+        if check:
+            if out != text:
+                print("fmt: `" + f + "` is not formatted")
+                bad = bad + 1
+        elif inplace:
             write_file(f, out)
         else:
             write_stdout(out)
+    if check and bad > 0:
+        exit(1)

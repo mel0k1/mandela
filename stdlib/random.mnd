@@ -1,0 +1,56 @@
+##! Deterministic pseudo-random numbers: the MINSTD Lehmer generator
+##! (state = state * 48271 mod 2147483647, Park-Miller). The sequence
+##! depends only on the seed, so both engines and every platform
+##! produce identical numbers — the module is suitable for tests,
+##! simulations and shuffling. It is a quality-of-service generator,
+##! not a cryptographic one.
+
+## Generator state. Treat `state` as an implementation detail;
+## create generators with `rng_new`.
+struct Rng:
+    state: int
+
+## Creates a generator from a seed. Seeds outside [1, 2147483646]
+## map onto that range deterministically: every seed yields a valid,
+## reproducible stream.
+def rng_new(seed: int) -> Rng:
+    let mut s = seed % 2147483647
+    if s <= 0:
+        s = s + 2147483646
+    if s == 0:
+        s = 1
+    return Rng{state: s}
+
+## Advances the generator and returns a raw uniform value in
+## [1, 2147483646]. The multiplication fits in 64 bits because the
+## state is bounded by 2^31 - 1.
+def rng_next(r: Rng) -> int:
+    r.state = (r.state * 48271) % 2147483647
+    return r.state
+
+## Uniform integer in [lo, hi). Panics when the range is empty.
+def rng_range(r: Rng, lo: int, hi: int) -> int:
+    if hi <= lo:
+        fatal("random: empty range: lo >= hi")
+    return lo + rng_next(r) % (hi - lo)
+
+## Uniform float in [0.0, 1.0), derived from a raw draw by scaling.
+def rng_next_float(r: Rng) -> f64:
+    return f64(rng_next(r)) / 2147483646.0
+
+## Returns a random element of xs. Panics on an empty list.
+def rng_choice[T](r: Rng, xs: list[T]) -> T:
+    if len(xs) == 0:
+        fatal("random: choice from an empty list")
+    return xs[rng_range(r, 0, len(xs))]
+
+## Shuffles xs in place with Fisher-Yates: for i from len(xs)-1 down
+## to 1, swaps xs[i] with a random element among xs[0..i].
+def rng_shuffle[T](r: Rng, xs: list[T]):
+    let mut i = len(xs) - 1
+    while i > 0:
+        let j = rng_range(r, 0, i + 1)
+        let tmp = xs[i]
+        xs[i] = xs[j]
+        xs[j] = tmp
+        i = i - 1

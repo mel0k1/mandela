@@ -1,0 +1,21 @@
+import mathx
+
+def main():
+    print(mathx.gcd(48, 36))
+    print(mathx.gcd(-48, 36))
+    print(mathx.lcm(4, 6))
+    print(mathx.is_prime(97))
+    print(mathx.is_prime(1))
+    print(mathx.is_prime(1000000007))
+    print(mathx.sqrt_int(999999999999))
+    print(mathx.sqrt_int(0))
+    print(mathx.clamp(15, 0, 10))
+    let xs: list[int] = [4, 1, 7, 2, 9]
+    print(mathx.sum(xs))
+    print(mathx.mean(xs))
+    print(mathx.median(xs))
+    print(mathx.median([1, 2, 3, 4]))
+    print(mathx.variance([1, 2, 3, 4]))
+    print(mathx.stddev([0, 0, 0]))
+
+main()

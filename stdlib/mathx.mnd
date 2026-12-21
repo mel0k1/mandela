@@ -1,0 +1,106 @@
+##! Integer and statistics helpers built on the language built-ins:
+##! gcd and lcm, primality, an exact integer square root, clamping,
+##! and the common aggregates over `list[int]` — sum, mean, median,
+##! variance, standard deviation. All functions are pure except the
+##! documented panics on invalid arguments.
+
+## Greatest common divisor of two integers; gcd of any value with 0
+## is the other value's absolute value. Result is never negative.
+def gcd(a: int, b: int) -> int:
+    let mut x = abs(a)
+    let mut y = abs(b)
+    while y != 0:
+        let t = x % y
+        x = y
+        y = t
+    return x
+
+## Least common multiple. The product a / gcd(a, b) * b must fit in
+## 64 bits; the function does not detect overflow.
+def lcm(a: int, b: int) -> int:
+    if a == 0 or b == 0:
+        return 0
+    return abs(a) / gcd(a, b) * abs(b)
+
+## Primality by trial division up to the integer square root.
+## Values below 2 are not prime.
+def is_prime(n: int) -> bool:
+    if n < 2:
+        return false
+    if n < 4:
+        return true
+    if n % 2 == 0:
+        return false
+    let mut d = 3
+    while d * d <= n:
+        if n % d == 0:
+            return false
+        d = d + 2
+    return true
+
+## Floor of the square root of a non-negative integer, exact for the
+## whole 64-bit range: binary search instead of the floating-point
+## sqrt, which rounds. Panics on a negative argument.
+def sqrt_int(n: int) -> int:
+    if n < 0:
+        fatal("mathx: sqrt_int of a negative number")
+    let mut lo = 0
+    let mut hi = 3037000499
+    while lo < hi:
+        let mid = lo + (hi - lo + 1) / 2
+        if mid <= n / mid:
+            lo = mid
+        else:
+            hi = mid - 1
+    return lo
+
+## Clamps x into [lo, hi]. Panics when lo > hi.
+def clamp(x: int, lo: int, hi: int) -> int:
+    if lo > hi:
+        fatal("mathx: clamp bounds are crossed")
+    if x < lo:
+        return lo
+    if x > hi:
+        return hi
+    return x
+
+## Sum of a list of integers; the empty list sums to 0.
+def sum(xs: list[int]) -> int:
+    let mut acc = 0
+    for x in xs:
+        acc = acc + x
+    return acc
+
+## Arithmetic mean. Panics on an empty list.
+def mean(xs: list[int]) -> f64:
+    if len(xs) == 0:
+        fatal("mathx: mean of an empty list")
+    return f64(sum(xs)) / f64(len(xs))
+
+## Population variance. Panics on an empty list.
+def variance(xs: list[int]) -> f64:
+    if len(xs) == 0:
+        fatal("mathx: variance of an empty list")
+    let mu = mean(xs)
+    let mut acc = 0.0
+    for x in xs:
+        let d = f64(x) - mu
+        acc = acc + d * d
+    return acc / f64(len(xs))
+
+## Population standard deviation.
+def stddev(xs: list[int]) -> f64:
+    return sqrt(variance(xs))
+
+## Median: the middle element of the sorted values for odd lengths,
+## the mean of the two middle elements for even lengths. The input
+## list is not modified (`sort` returns a fresh sorted list).
+## Panics on an empty list.
+def median(xs: list[int]) -> f64:
+    if len(xs) == 0:
+        fatal("mathx: median of an empty list")
+    let ys = sort(xs)
+    let n = len(ys)
+    if n % 2 == 1:
+        return f64(ys[n / 2])
+    return(f64(ys[n / 2 - 1]) + f64(ys[n / 2])) / 2.0

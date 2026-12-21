@@ -1637,6 +1637,10 @@ def cg_gen_call(node: Node) -> str:
         return "({ " + pre + " mnd_bi_spawn(" + str(len(es)) + ", (const MndValue[]){" + cg_join(na, ", ") + "}); })"
     if name == "abs":
         return cg_wrap_ty(node.ty, cg_calln("mnd_bi_abs", es))
+    if name == "min":
+        return cg_wrap_ty(node.ty, cg_calln("mnd_bi_min", es))
+    if name == "max":
+        return cg_wrap_ty(node.ty, cg_calln("mnd_bi_max", es))
     if name == "stack_alloc":
         
         

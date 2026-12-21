@@ -1,0 +1,1 @@
+error[E0308]: min() expects two numbers of the same type, found `int` and `f64`

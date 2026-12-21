@@ -10,7 +10,7 @@ English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 [![CI](https://github.com/mel0k1/mandela/actions/workflows/ci.yml/badge.svg)](https://github.com/mel0k1/mandela/actions/workflows/ci.yml)
-[![Stage](https://img.shields.io/badge/stage-v2.0%20core--frozen-blue.svg)]()
+[![Stage](https://img.shields.io/badge/stage-v2.1%20additive-blue.svg)]()
 [![Tests](https://img.shields.io/badge/tests-592%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
@@ -502,7 +502,8 @@ The full plan to 2.0 with a state audit and acceptance criteria —
 | v1.48 | Core: dictionary pairs `for (k, v) in d` and `case pat if cond` guards; fixes: checker skip mode and live interpreter globals |
 | v1.49 | Closures: `capture &mut x`, checker escape analysis, frozen captured variables |
 | v1.50 | Release engineering: CI matrix, `make bench`, reproducible archives with MANIFEST.sha256 |
-| v2.0 | Stabilization: core freeze, SPEC audit (fixed `or`, imported methods, mixed int/float), semver, COMPAT.md, MIGRATION.md |
+| v2.0 | Stabilization: core freeze, SPEC audit, semver, COMPAT.md, MIGRATION.md |
+| v2.1 | Additions: `min`/`max`, stdlib `random`/`mathx`/`timefmt`, `fmt --check`, formatter spacing fixes |
 
 ## Development
 
@@ -515,6 +516,7 @@ make bench       # timings: self-build, reference compile, both engines;
                  # results in bench/results.txt, compared against bench/baseline.txt
 make bench-baseline  # freeze current numbers as the comparison base
 make release     # dist/ archive with MANIFEST.sha256 and a checksum file
+mandela fmt --check a.mnd b.mnd  # format check without writing: exit 1 if off-canon
 ```
 
 ```bash

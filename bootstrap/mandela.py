@@ -2798,6 +2798,11 @@ def format_value(v, nested=False):
         return "<arena>"
     return str(v)
 
+def _num_pair(args, name):
+    if len(args) != 2:
+        raise Panic("%s() takes exactly 2 arguments but %d were given" % (name, len(args)))
+    return args[0], args[1]
+
 def one_arg(args, name):
     if len(args) != 1:
         raise Panic("%s takes exactly 1 argument but %d were given" % (name, len(args)))
@@ -2948,6 +2953,36 @@ def bi_abs(args, ip):
     if is_f64(v):
         return abs(v)
     raise Panic("expected `int`, `f64`, `f32` or a fixed-width integer in abs(), found `%s`" % type_name(v))
+
+def bi_min(args, ip):
+    a, b = _num_pair(args, "min()")
+    if is_int(a) and is_int(b):
+        w = fi_of(a)
+        r = a if a <= b else b
+        if w is not None:
+            return fi_wrap(r, w)
+        return wrap64(r)
+    if isinstance(a, F32) and isinstance(b, F32):
+        return F32(a if a <= b else b)
+    if is_f64(a) and is_f64(b):
+        return a if a <= b else b
+    raise Panic("min() expects two numbers of the same type, found `%s` and `%s`"
+                % (type_name(a), type_name(b)))
+
+def bi_max(args, ip):
+    a, b = _num_pair(args, "max()")
+    if is_int(a) and is_int(b):
+        w = fi_of(a)
+        r = a if a >= b else b
+        if w is not None:
+            return fi_wrap(r, w)
+        return wrap64(r)
+    if isinstance(a, F32) and isinstance(b, F32):
+        return F32(a if a >= b else b)
+    if is_f64(a) and is_f64(b):
+        return a if a >= b else b
+    raise Panic("max() expects two numbers of the same type, found `%s` and `%s`"
+                % (type_name(a), type_name(b)))
 
 def bi_sqrt(args, ip):
     v = one_arg(args, "sqrt()")
@@ -3479,7 +3514,7 @@ BUILTINS = {
     "alloc_new": bi_alloc_new, "alloc_alloc": bi_alloc_alloc,
     "alloc_reset": bi_alloc_reset, "alloc_free": bi_alloc_free,
     "alloc_total": bi_alloc_total, "union_active": bi_union_active,
-    "abs": bi_abs, "sqrt": bi_sqrt, "floor": bi_floor, "ceil": bi_ceil,
+    "abs": bi_abs, "min": bi_min, "max": bi_max, "sqrt": bi_sqrt, "floor": bi_floor, "ceil": bi_ceil,
     "round": bi_round, "pow": bi_pow,
     "map": bi_map, "filter": bi_filter, "sort": bi_sort,
     "spawn": bi_spawn, "join": bi_join,

@@ -1,0 +1,21 @@
+import random
+
+def main():
+    let mut r = random.rng_new(42)
+    print(random.rng_next(r))
+    print(random.rng_next(r))
+    print(random.rng_next_float(r))
+    print(random.rng_range(r, 10, 20))
+    let mut s = random.rng_new(7)
+    let mut xs: list[str] = ["a", "b", "c", "d", "e"]
+    random.rng_shuffle[str](s, xs)
+    let mut joined = ""
+    for w in xs:
+        joined = joined + w
+    print(joined)
+    let nums: list[int] = [3, 1, 4, 1, 5]
+    print(random.rng_choice[int](s, nums))
+    let zero = random.rng_new(0)
+    print(random.rng_next(zero))
+
+main()

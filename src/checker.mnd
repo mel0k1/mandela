@@ -65,7 +65,7 @@ let CK_BUILTINS = ["print", "eprint", "len", "str", "int", "f64", "chr", "ord",
                    "push", "pop", "split", "substr", "read_file", "write_file",
                    "file_exists", "dir_exists", "args", "fatal", "exit", "range",
                    "alloc", "arena_new", "arena_alloc", "arena_free", "ptr_len",
-                   "is_null", "abs", "sqrt", "floor", "ceil", "round", "pow",
+                   "is_null", "abs", "min", "max", "sqrt", "floor", "ceil", "round", "pow",
                    "map", "filter", "sort", "Ok", "Err", "Result",
                    "spawn", "join", "mutex_new", "mutex_lock", "mutex_unlock",
                    "atomic_new", "atomic_add", "atomic_get", "atomic_set",
@@ -2863,7 +2863,7 @@ def ck_const_check_expr(e: Node):
     if t == "call":
         if e.x.tag == "var":
             let nm = e.x.s1
-            if nm != "len" and nm != "ord" and nm != "chr" and nm != "abs" and nm != "str":
+            if nm != "len" and nm != "ord" and nm != "chr" and nm != "abs" and nm != "min" and nm != "max" and nm != "str":
                 let f = ck_find_fn(nm)
                 if f == nil or not f.b1:
                     ck_err("E0641", "only `const` functions can be called in a `const` function, found `" + nm + "`", e.line, e.col)
@@ -3085,6 +3085,18 @@ def ck_const_call(node: Node, depth: int) -> str:
             if x < 0:
                 return "i" + str(-x)
             return "i" + str(x)
+        return ""
+    if name == "min" or name == "max":
+        if len(vals) == 2 and vals[0][0] == "i" and vals[1][0] == "i":
+            let x = ck_cvi(vals[0])
+            let y = ck_cvi(vals[1])
+            if name == "min":
+                if x < y:
+                    return "i" + str(x)
+                return "i" + str(y)
+            if x > y:
+                return "i" + str(x)
+            return "i" + str(y)
         return ""
     if name == "str":
         if len(vals) == 1:
@@ -4023,6 +4035,13 @@ def ck_call(node: Node) -> str:
         if t != "int" and t != "f64" and t != "f32" and not ck_is_width(t):
             ck_err("E0308", "expected `int`, `f64`, `f32` or a fixed-width integer, found `" + t + "`", pos[0], pos[1])
         return t
+    if name == "min" or name == "max":
+        ck_arity(2, n, pos)
+        let t1 = ck_expr(args[0])
+        let t2 = ck_expr(args[1])
+        if t1 != t2 or (t1 != "int" and t1 != "f64" and t1 != "f32" and not ck_is_width(t1)):
+            ck_err("E0308", name + "() expects two numbers of the same type, found `" + t1 + "` and `" + t2 + "`", pos[0], pos[1])
+        return t1
     if name == "f32":
         ck_arity(1, n, pos)
         let t = ck_expr(args[0])

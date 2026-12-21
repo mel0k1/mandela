@@ -788,12 +788,34 @@ if "$ROOT/bin/mandela" doc "$ROOT/stdlib/collections.mnd" | grep -qF '### `heap_
    && "$ROOT/bin/mandela" doc "$ROOT/stdlib/json.mnd" | grep -qF '### `json_parse(s: str) -> Result[JsonVal,str]`' \
    && "$ROOT/bin/mandela" doc "$ROOT/stdlib/encoding.mnd" | grep -qF '### `b64_decode(s: str) -> Result[list[int],str]`' \
    && "$ROOT/bin/mandela" doc "$ROOT/stdlib/csv.mnd" | grep -qF '### `csv_emit(rows: list[list[str]], sep: str) -> str`' \
+   && "$ROOT/bin/mandela" doc "$ROOT/stdlib/random.mnd" | grep -qF '### `rng_next(r: Rng) -> int`' \
+   && "$ROOT/bin/mandela" doc "$ROOT/stdlib/mathx.mnd" | grep -qF '### `sqrt_int(n: int) -> int`' \
+   && "$ROOT/bin/mandela" doc "$ROOT/stdlib/timefmt.mnd" | grep -qF '### `iso_to_epoch(s: str) -> Result[int,str]`' \
    && "$ROOT/bin/mandela" doc "$ROOT/stdlib" | grep -q "# module strings"; then
     pass=$((pass + 1))
 else
     fail=$((fail + 1))
     echo "FAIL doc (stdlib): library reference incomplete"
 fi
+
+## fmt --check (v2.1.0): formatted files pass silently, a misformatted
+## copy is rejected with exit 1.
+tmpfmt="$(mktemp /tmp/mandela_fmtchk.XXXXXX.mnd)"
+printf 'def main():\n  print(1)\n\nmain()\n' > "$tmpfmt"
+if "$ROOT/bin/mandela" fmt --check "$tmpfmt" >/dev/null 2>&1; then
+    fail=$((fail + 1))
+    echo "FAIL fmt --check: misformatted file accepted"
+else
+    pass=$((pass + 1))
+fi
+"$ROOT/bin/mandela" fmt -w "$tmpfmt" >/dev/null 2>&1
+if "$ROOT/bin/mandela" fmt --check "$tmpfmt" >/dev/null 2>&1; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL fmt --check: freshly formatted file rejected"
+fi
+rm -f "$tmpfmt"
 
 tr_out="$("$ROOT/bin/mandela" test "$ROOT/tests/tooling" 2>&1)"
 tr_rc=$?
