@@ -1,4 +1,4 @@
-from ast import Token, Node, Pair, mk_program, mk_import, mk_from, mk_struct, mk_union, mk_def, mk_unsafe, mk_break, mk_continue, mk_let, mk_return, mk_assign, mk_expr, mk_branch, mk_block, mk_if, mk_while, mk_for, mk_num, mk_fnum, mk_strn, mk_bool, mk_nilnode, mk_var, mk_list, mk_dict, mk_slit, mk_call, mk_index, mk_field, mk_bin, mk_un, mk_pair, mk_kv, mk_pairv, mk_fnexpr, mk_enum, mk_evar_node, mk_match, mk_case, mk_pat_lit, mk_pat_variant, mk_pat_bind, mk_pat_wild, mk_node, mk_extern
+from ast import Token, Node, Pair, mk_program, mk_import, mk_from, mk_struct, mk_union, mk_def, mk_unsafe, mk_break, mk_continue, mk_let, mk_return, mk_assign, mk_expr, mk_branch, mk_block, mk_if, mk_while, mk_for, mk_num, mk_fnum, mk_strn, mk_bool, mk_nilnode, mk_var, mk_list, mk_dict, mk_slit, mk_call, mk_index, mk_field, mk_bin, mk_un, mk_pair, mk_kv, mk_pairv, mk_fnexpr, mk_enum, mk_evar_node, mk_match, mk_forpair, mk_case, mk_pat_lit, mk_pat_variant, mk_pat_bind, mk_pat_wild, mk_node, mk_extern
 import lexer
 
 let P_CACHE: dict[str, Node] = {}
@@ -590,8 +590,11 @@ def p_match() -> Node:
             die_parse("unexpected end of file: unclosed `match`", nt.line, nt.col)
         let ct = p_expect("kw", "case", "`case`")
         let pat = p_pattern()
+        let mut cond: Node = nil
+        if p_eat("kw", "if") != nil:
+            cond = p_expr()
         let body = p_block()
-        push(cases, mk_case(pat, body, ct.line, ct.col))
+        push(cases, mk_case(pat, cond, body, ct.line, ct.col))
     return mk_match(subj, cases, t.line, t.col)
 
 def p_enum() -> Node:
@@ -782,6 +785,15 @@ def p_while() -> Node:
 
 def p_for() -> Node:
     let t = p_next()
+    if p_eat("op", "(") != nil:
+        let k = p_expect("id", "", "a key variable name")
+        p_expect("op", ",", "`,` between the pair names")
+        let v = p_expect("id", "", "a value variable name")
+        p_expect("op", ")", "`)`")
+        p_expect("kw", "in", "`in`")
+        let iter = p_expr()
+        let body = p_block()
+        return mk_forpair(k.val, v.val, iter, body, t.line, t.col)
     let name = p_expect("id", "", "a loop variable name")
     p_expect("kw", "in", "`in`")
     let iter = p_expr()

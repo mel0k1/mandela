@@ -387,9 +387,19 @@ def mk_match(subj: Node, cases: list[Node], line: int, col: int) -> Node:
     n.xs = cases
     return n
 
-def mk_case(pat: Node, body: list[Node], line: int, col: int) -> Node:
+def mk_case(pat: Node, cond: Node, body: list[Node], line: int, col: int) -> Node:
     let mut n = mk_node("case", line, col)
     n.x = pat
+    n.y = cond
+    n.xs = body
+    return n
+
+def mk_forpair(k: str, v: str, iter: Node, body: list[Node], line: int,
+               col: int) -> Node:
+    let mut n = mk_node("forpair", line, col)
+    n.s1 = k
+    n.s2 = v
+    n.x = iter
     n.xs = body
     return n
 

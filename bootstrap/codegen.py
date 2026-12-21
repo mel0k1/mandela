@@ -4116,6 +4116,8 @@ class CodeGen:
             out.append("}")
         elif tag == "for":
             self.gen_for(node, out)
+        elif tag == "forpair":
+            self.gen_forpair(node, out)
         elif tag == "unsafe":
             out.append("{")
             self.push_scope()
@@ -5037,20 +5039,49 @@ class CodeGen:
     def gen_match(self, node, out):
         subject, cases = node[1], node[2]
         tmp = self.newtmp()
-        out.append("({ MndValue %s = %s;" % (tmp, self.expr(subject)))
-        opener = "    if"
+        mt = self.newtmp()
+        out.append("({ MndValue %s = %s; int64_t %s = 0;"
+                   % (tmp, self.expr(subject), mt))
         for c in cases:
-            pat, body = c[1], c[2]
-            out.append("    %s (%s) {" % (opener, self.pat_cond(pat, tmp)))
-            opener = "} else if"
+            pat, body, guard = c[1], c[2], c[3]
+            out.append("    if (!%s && (%s)) {" % (mt, self.pat_cond(pat, tmp)))
             self.push_scope()
             self.pat_binds(pat, tmp, out)
-            for s in body:
-                self.stmt(s, out)
+            if guard is None:
+                for s in body:
+                    self.stmt(s, out)
+                out.append("        %s = 1;" % mt)
+            else:
+                out.append("        if (mnd_truthy(%s)) {" % self.expr(guard))
+                for s in body:
+                    self.stmt(s, out)
+                out.append("            %s = 1;" % mt)
+                out.append("        }")
             self.pop_scope()
-        out.append("    } else {")
+            out.append("    }")
+        out.append("    if (!%s) {" % mt)
         out.append('        mnd_panic("match: no arm matched the value");')
         out.append("    } });")
+
+    def gen_forpair(self, node, out):
+        k, v, it, body = node[1], node[2], node[3], node[4]
+        dv = self.newtmp()
+        out.append("{")
+        out.append("MndValue %s = %s;" % (dv, self.expr(it)))
+        out.append("MndDict *dd%s = %s.u.d;" % (dv, dv))
+        out.append("for (int64_t fi = 0; fi < dd%s->nent; fi += 1) {" % dv)
+        out.append("    MndEntry *fe = &dd%s->entries[fi];" % dv)
+        out.append("    if (!fe->used) continue;")
+        self.push_scope()
+        kc = self.declare(k)
+        vc = self.declare(v)
+        out.append("MndValue %s = fe->key;" % kc)
+        out.append("MndValue %s = fe->val;" % vc)
+        for s in body:
+            self.stmt(s, out)
+        self.pop_scope()
+        out.append("}")
+        out.append("}")
 
     def need_stmts(self, stmts, bound, out):
         for s in stmts:
@@ -5082,6 +5113,9 @@ class CodeGen:
         elif t == "for":
             self.need_expr(s[2], bound, out)
             self.need_stmts(s[3], bound | {s[1]}, out)
+        elif t == "forpair":
+            self.need_expr(s[3], bound, out)
+            self.need_stmts(s[4], bound | {s[1], s[2]}, out)
         elif t == "unsafe":
             self.need_stmts(s[1], bound, out)
 

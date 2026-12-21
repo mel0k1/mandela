@@ -2259,3 +2259,24 @@ module, a const, a function, a field, a local and a string method;
 definition from a constructor, an annotation, a local, module
 members and a string method (which has no file and answers null);
 completion for all three contexts and the null case.
+
+## 33. Dictionary pairs and match guards (v1.48)
+
+A `for` binding may name two variables: `for (k, v) in d` iterates a
+dictionary in insertion order, binding `k` to the key and `v` to the
+value of each entry. The iterable must be a dictionary — anything
+else is E0277; the loop variables are immutable loopvars. `break`
+and `continue` behave as in every loop. The interpreter, the
+compiled runtimes and both C emitters agree on order and semantics;
+the direct machine-code backend rejects pair iteration with a clear
+error (it does not model dictionaries yet).
+
+A match arm may carry a guard: `case pat if cond:`. The pattern
+binds first, then `cond` is evaluated in the arm's binding scope
+and must be `bool` (E0308 otherwise); a false guard falls through
+to the next arm, and a subject with no arm whose pattern matched
+and whose guard held panics with "no arm matched the value".
+Exhaustiveness counts guards conservatively: a guarded arm never
+covers its pattern, so a match whose arms all carry guards needs an
+explicit `case _:` (E0004 lists the missing variants otherwise).
+Match bindings are immutable inside the arm, as without a guard.

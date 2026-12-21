@@ -1671,6 +1671,12 @@ def ck_load_unit(dotted: str, path: str, line: int, col: int) -> ModRec:
     let e0 = len(c_errs)
     if ck_in_list(c_skip, path):
         ck_collect_items(ast.xs)
+        # Skipped modules were fully verified in an earlier run; their
+        # top-level lets and consts still need binding, or every
+        # qualified and from-imported access to their globals breaks.
+        for it in ast.xs:
+            if it.tag == "let" or it.tag == "const":
+                ck_stmt(it)
         let wf = ck_skip_warnfile(path)
         if wf != "":
             if file_exists(wf):
@@ -2300,20 +2306,25 @@ def ck_match(node: Node):
     let mut res_err = false
     for c in node.xs:
         let binds = ck_check_pat(c.x, st)
-        if c.x.s1 == "wild" or c.x.s1 == "bind":
-            has_catch = true
-        elif c.x.s1 == "variant" and ed_subj == nil and c.x.x.s1 == "Result":
-            if c.x.s2 == "Ok":
-                res_ok = true
-            elif c.x.s2 == "Err":
-                res_err = true
-        elif c.x.s1 == "variant" and ed_subj != nil:
-            let vi = ck_enum_var_index(ed_subj, c.x.s2)
-            if vi >= 0 and not ck_in_list_int(covered, vi):
-                push(covered, vi)
+        # A guarded arm matches only when its condition holds, so it
+        # never counts toward exhaustiveness.
+        if c.y == nil:
+            if c.x.s1 == "wild" or c.x.s1 == "bind":
+                has_catch = true
+            elif c.x.s1 == "variant" and ed_subj == nil and c.x.x.s1 == "Result":
+                if c.x.s2 == "Ok":
+                    res_ok = true
+                elif c.x.s2 == "Err":
+                    res_err = true
+            elif c.x.s1 == "variant" and ed_subj != nil:
+                let vi = ck_enum_var_index(ed_subj, c.x.s2)
+                if vi >= 0 and not ck_in_list_int(covered, vi):
+                    push(covered, vi)
         push(c_scopes, [])
         for b in binds:
             ck_declare(b.a, b.b, false, "pattern", c.line, c.col)
+        if c.y != nil:
+            ck_cond(c.y)
         for s in c.xs:
             ck_stmt(s)
         pop(c_scopes)
@@ -2390,6 +2401,8 @@ def ck_stmt(node: Node):
         c_loop = c_loop - 1
     elif tag == "for":
         ck_for(node)
+    elif tag == "forpair":
+        ck_forpair(node)
     elif tag == "unsafe":
         c_unsafe = c_unsafe + 1
         push(c_scopes, [])
@@ -3193,6 +3206,22 @@ def ck_for(node: Node):
     else:
         ck_err("E0277", "`" + vt + "` is not an iterator", iter.line, iter.col)
         ck_declare(node.s1, "int", false, "loopvar", node.line, node.col)
+    c_loop = c_loop + 1
+    for s in node.xs:
+        ck_stmt(s)
+    c_loop = c_loop - 1
+    pop(c_scopes)
+
+def ck_forpair(node: Node):
+    let iter = node.x
+    let vt = ck_expr(iter)
+    push(c_scopes, [])
+    if substr(vt, 0, 5) == "dict[":
+        let kv = ck_dict_kv(vt)
+        ck_declare(node.s1, kv[0], false, "loopvar", node.line, node.col)
+        ck_declare(node.s2, kv[1], false, "loopvar", node.line, node.col)
+    else:
+        ck_err("E0277", "`" + vt + "` is not a dict; `for (k, v)` iterates dictionaries", iter.line, iter.col)
     c_loop = c_loop + 1
     for s in node.xs:
         ck_stmt(s)

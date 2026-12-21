@@ -873,6 +873,21 @@ def bi_atomic_set(args, ip):
         args[0].v = args[1]
     return None
 
+class ModRef:
+    """Live view of a module-level let/const: reads resolve through
+    the owning module's environment, so rebinding the global in its
+    own functions is visible to qualified and from-imported access,
+    matching the compiled runtimes."""
+    __slots__ = ("env", "name")
+
+    def __init__(self, env, name):
+        self.env = env
+        self.name = name
+
+    def get(self):
+        return self.env.vars[self.name]
+
+
 class MModule:
     __slots__ = ("name", "path", "env", "members")
 
@@ -881,6 +896,12 @@ class MModule:
         self.path = path
         self.env = None
         self.members = {}
+
+
+def modref_val(v):
+    if isinstance(v, ModRef):
+        return v.get()
+    return v
 
 KEYWORDS = {
     "def", "return", "if", "elif", "else", "while", "for", "in", "let",
@@ -1660,8 +1681,11 @@ class Parser:
                                    nt[2], nt[3])
             ct = self.expect("kw", "case", "`case`")
             pat = self.parse_pattern()
+            guard = None
+            if self.eat("kw", "if"):
+                guard = self.parse_expr()
             body = self.parse_block()
-            cases.append(["case", pat, body, ct[2], ct[3]])
+            cases.append(["case", pat, body, guard, ct[2], ct[3]])
         return ["match", subj, cases, t[2], t[3]]
 
     def parse_enum(self):
@@ -1847,6 +1871,15 @@ class Parser:
 
     def parse_for(self):
         t = self.next()
+        if self.eat("op", "("):
+            k = self.expect("id", None, "a key variable name")
+            self.expect("op", ",", "`,` between the pair names")
+            v = self.expect("id", None, "a value variable name")
+            self.expect("op", ")", "`)`")
+            self.expect("kw", "in", "`in`")
+            it = self.parse_expr()
+            body = self.parse_block()
+            return ["forpair", k[1], v[1], it, body, t[2], t[3]]
         name = self.expect("id", None, "a loop variable name")
         self.expect("kw", "in", "`in`")
         it = self.parse_expr()
@@ -3585,9 +3618,11 @@ class Interp:
                 if item[0] not in ("def", "extern", "struct", "union", "enum",
                                    "import", "from", "macrodef"):
                     self.exec_stmt(item, menv)
+            letnames = set(item[1] for item in ast[1]
+                           if item[0] in ("let", "const"))
             for k, v in menv.vars.items():
                 if k not in mod.members:
-                    mod.members[k] = v
+                    mod.members[k] = ModRef(menv, k) if k in letnames else v
         finally:
             self.loading.pop()
             self.cur_dir.pop()
@@ -3665,6 +3700,8 @@ class Interp:
                     continue
         elif tag == "for":
             self.exec_for(node, env)
+        elif tag == "forpair":
+            self.exec_forpair(node, env)
         elif tag == "unsafe":
             self.unsafe_depth += 1
             try:
@@ -3710,6 +3747,8 @@ class Interp:
                 if self.try_match(c[1], subject, binds, env):
                     fenv = Env(env)
                     fenv.vars.update(binds)
+                    if c[3] is not None and not self.eval(c[3], fenv):
+                        continue
                     self.exec_block(c[2], fenv)
                     return
             raise Panic("match: no arm matched the value")
@@ -3767,6 +3806,22 @@ class Interp:
             benv.vars[node[1]] = x
             try:
                 self.exec_block(node[3], benv)
+            except BreakEx:
+                break
+            except ContinueEx:
+                continue
+
+    def exec_forpair(self, node, env):
+        it = self.eval(node[3], env)
+        if not isinstance(it, MndDict):
+            raise Panic("`%s` is not a dict; `for (k, v)` iterates dictionaries"
+                        % type_name(it))
+        for k, v in list(it.d.items()):
+            benv = Env(env)
+            benv.vars[node[1]] = k
+            benv.vars[node[2]] = v
+            try:
+                self.exec_block(node[4], benv)
             except BreakEx:
                 break
             except ContinueEx:
@@ -3898,12 +3953,12 @@ class Interp:
                 while root.parent is not None:
                     root = root.parent
                 if name in root.vars:
-                    return root.vars[name]
+                    return modref_val(root.vars[name])
                 raise Panic("undefined variable '%s'" % name)
             scope = env
             while scope is not None:
                 if name in scope.vars:
-                    return scope.vars[name]
+                    return modref_val(scope.vars[name])
                 scope = scope.parent
             raise Panic("undefined variable '%s'" % name)
         if tag == "list":
@@ -4253,7 +4308,7 @@ class Interp:
             raise Panic("no field `%s` on type `%s`" % (name, base.sd.name))
         if isinstance(base, MModule):
             if name in base.members:
-                return base.members[name]
+                return modref_val(base.members[name])
             raise Panic("no member `%s` in module `%s`" % (name, base.name))
         raise Panic("no field `%s` on type `%s`" % (name, type_name(base)))
 

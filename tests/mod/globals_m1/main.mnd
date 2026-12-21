@@ -1,0 +1,11 @@
+import m1
+
+m1.bump()
+m1.bump()
+print(m1.g)
+print(m1.step)
+print(m1.get())
+def again() -> int:
+    m1.bump()
+    return m1.g - 11
+print(again())

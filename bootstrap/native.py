@@ -36,6 +36,7 @@ UNSUPPORTED_STMT = {
     "struct": "`struct` definitions",
     "enum": "`enum` definitions",
     "match": "`match` statements",
+    "forpair": "`for (k, v) in` statements",
     "unsafe": "`unsafe` blocks",
     "import": "module imports",
     "from": "module imports",

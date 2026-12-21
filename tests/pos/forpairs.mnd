@@ -1,0 +1,58 @@
+let scores: dict[str, int] = {"ann": 3, "bob": 5, "cid": 3}
+let mut total = 0
+for (name, sc) in scores:
+    total = total + sc
+print(total)
+for (k, v) in scores:
+    if v == 5:
+        print("five:" + k)
+    else:
+        print(k + "=" + str(v))
+enum State:
+    on(level: int)
+    off
+
+def mk(n: int) -> State:
+    if n > 3:
+        return State.on(n)
+    return State.off
+
+def klass(n: int) -> Result[int, str]:
+    if n > 0:
+        return Ok(n)
+    return Err("neg")
+
+let s = mk(7)
+match s:
+    case State.on(n) if n > 5:
+        print("hot")
+    case State.on(n):
+        print("warm")
+    case State.off:
+        print("off")
+match s:
+    case State.on(n) if n > 100:
+        print("impossible")
+    case State.on(n) if n > 0:
+        print("positive")
+    case State.off:
+        print("zero")
+    case _:
+        print("any")
+let r = klass(4)
+match r:
+    case Ok(v):
+        print("ok")
+    case Err(m) if m == "neg":
+        print("bad")
+    case Err(m):
+        print("err")
+let mut picked = ""
+for (k, v) in scores:
+    if k == "bob":
+        picked = k
+        break
+print(picked)
+for (k, v) in scores:
+    continue
+print("done")

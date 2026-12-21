@@ -825,6 +825,61 @@ else
     echo "FAIL lsp leg: $lsp_out"
 fi
 
+# regression: qualified and from-imported module globals must survive
+# skip-file checking -- the launcher's warm check cache re-checks a
+# program with its already-verified modules skipped, and their
+# top-level lets and consts still have to bind (v1.48 core fix)
+gs_dir="$(mktemp -d /tmp/mandela_skipreg.XXXXXX)"
+cat > "$gs_dir/lib.mnd" <<'GS_EOF'
+##! Counter module for the skip-file regression leg.
+let mut g: int = 5
+
+def bump():
+    g = g + 1
+GS_EOF
+cat > "$gs_dir/prog.mnd" <<'GS_EOF'
+import lib
+from lib import g, bump
+
+bump()
+print(lib.g)
+print(g)
+GS_EOF
+sk1="$(sha256sum "$gs_dir/lib.mnd" | awk '{print $1}')"
+printf '%s|%s\n' "$gs_dir/lib.mnd" "$sk1" > "$gs_dir/skipf.txt"
+gs_rc=0
+gs_out="$(cd "$gs_dir" && "$ROOT/bin/mandela" check prog.mnd --skip-file "$gs_dir/skipf.txt" --report 2>&1)" || gs_rc=1
+if printf '%s\n' "$gs_out" | grep -q "error\["; then gs_rc=1; fi
+(cd "$gs_dir" && "$ROOT/bin/mandela" check prog.mnd --skip-file "$gs_dir/skipf.txt" >/dev/null 2>&1) || gs_rc=1
+(cd "$gs_dir" && "$ROOT/bin/mandela" check prog.mnd >/dev/null 2>&1) || gs_rc=1
+# warm the launcher's check cache, then re-check through it: the
+# second pass runs with the module skipped
+(cd "$gs_dir" && "$ROOT/bin/mandela" check prog.mnd >/dev/null 2>&1) || gs_rc=1
+if [ "$gs_rc" -eq 0 ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL skip-file globals leg"
+    printf '%s\n' "$gs_out"
+fi
+rm -rf "$gs_dir"
+
+# regression: module globals read through qualified and from-imported
+# views must be live in both engines (v1.48 core fix)
+lg_out="$("$ROOT/bin/mandela" run "$ROOT/tests/mod/globals_m1/main.mnd" 2>&1)"
+lg_exp="$(cat "$ROOT/tests/mod/globals_m1/out")"
+lg_rc=0
+[ "$lg_out" = "$lg_exp" ] || lg_rc=1
+lg_out="$(MANDALA_BOOTSTRAP=1 "$ROOT/bin/mandela" run "$ROOT/tests/mod/globals_m1/main.mnd" 2>&1)"
+[ "$lg_out" = "$lg_exp" ] || lg_rc=1
+if [ "$lg_rc" -eq 0 ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL live module globals leg"
+    printf '%s\n' "$lg_out"
+fi
+
 if out="$("$ROOT/bin/mandela" version 2>&1)" && printf '%s' "$out" | grep -qE "Mandela v[0-9]+\.[0-9]+"; then
     pass=$((pass + 1))
 else

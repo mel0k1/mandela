@@ -1,0 +1,9 @@
+##! Counter module used by the qualified-globals regression leg.
+let mut g: int = 5
+let step: int = 2
+
+def bump():
+    g = g + step
+
+def get() -> int:
+    return g

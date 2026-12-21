@@ -50,7 +50,7 @@ native_bin() {
 }
 
 usage() {
-    echo "Mandela v1.47"
+    echo "Mandela v1.48"
     echo "usage: mandela <run|check|build|deps|lex|ast|doc|version> <file.mnd> [args...]"
     echo "       mandela doc <file.mnd|dir> [-o out.md]"
     echo "       mandela build <file.mnd> [-o out] [--emit c|asm|bin|lib] [--static] [--minsize] [--debug]"
@@ -84,7 +84,7 @@ cache_key() {
     nb_sha="$(file_sha "$NB")"
     cc_id="$(stat -c '%n %s %Y' "$(command -v "$CC_BIN")" 2>/dev/null || echo "cc-unknown")"
     {
-        echo "mandela-cache-v2"
+        echo "mandela-cache-v3"
         "$NB" version
         echo "nb-sha $nb_sha"
         echo "cc $cc_id"
@@ -422,7 +422,7 @@ wrapper_check() {
                 block="${block}module $d"$'\n'"sha $(file_sha "$d")"$'\n'
             done <<< "$(printf '%s\n' ${TC[$m]} | LC_ALL=C sort)"
             paths+=("$m")
-            keys+=("$(printf 'mandela-check-v2\nnb %s\nmodule %s\nsha %s\n%s' "$nb_sha" "$m" "$hm" "$block" | sha256sum | awk '{print $1}')")
+            keys+=("$(printf 'mandela-check-v3\nnb %s\nmodule %s\nsha %s\n%s' "$nb_sha" "$m" "$hm" "$block" | sha256sum | awk '{print $1}')")
             if [ -f "$CACHE_DIR/check/${keys[${#keys[@]}-1]}" ]; then
                 skipped+=(1)
                 skipn=$((skipn + 1))

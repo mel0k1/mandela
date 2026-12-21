@@ -735,6 +735,8 @@ def cg_stmt(node: Node, out: list[str]):
         cg_gen_if(node, out)
     elif tag == "match":
         cg_gen_match(node, out)
+    elif tag == "forpair":
+        cg_gen_forpair(node, out)
     elif tag == "while":
         push(out, "while (mnd_truthy(" + cg_expr(node.x) + ")) {")
         cg_push_scope()
@@ -919,19 +921,47 @@ def cg_gen_match(node: Node, out: list[str]):
     let subject = node.x
     let cases = node.xs
     let tmp = cg_newtmp()
-    push(out, "({ MndValue " + tmp + " = " + cg_expr(subject) + ";")
-    let mut opener = "    if"
+    let mt = cg_newtmp()
+    push(out, "({ MndValue " + tmp + " = " + cg_expr(subject) + "; int64_t " + mt + " = 0;")
     for c in cases:
-        push(out, "    " + opener + " (" + cg_pat_cond(c.x, tmp) + ") {")
-        opener = "} else if"
+        push(out, "    if (!" + mt + " && (" + cg_pat_cond(c.x, tmp) + ")) {")
         cg_push_scope()
         cg_pat_binds(c.x, tmp, out)
-        for s in c.xs:
-            cg_stmt(s, out)
+        if c.y != nil:
+            push(out, "        if (mnd_truthy(" + cg_expr(c.y) + ")) {")
+            for s in c.xs:
+                cg_stmt(s, out)
+            push(out, "            " + mt + " = 1;")
+            push(out, "        }")
+        else:
+            for s in c.xs:
+                cg_stmt(s, out)
+            push(out, "        " + mt + " = 1;")
         cg_pop_scope()
-    push(out, "    } else {")
+        push(out, "    }")
+    push(out, "    if (!" + mt + ") {")
     push(out, "        mnd_panic(\"match: no arm matched the value\");")
     push(out, "    } });")
+
+
+def cg_gen_forpair(node: Node, out: list[str]):
+    let dv = cg_newtmp()
+    push(out, "{")
+    push(out, "MndValue " + dv + " = " + cg_expr(node.x) + ";")
+    push(out, "MndDict *dd" + dv + " = " + dv + ".u.d;")
+    push(out, "for (int64_t fi = 0; fi < dd" + dv + "->nent; fi += 1) {")
+    push(out, "    MndEntry *fe = &dd" + dv + "->entries[fi];")
+    push(out, "    if (!fe->used) continue;")
+    cg_push_scope()
+    let kc = cg_declare(node.s1)
+    let vc = cg_declare(node.s2)
+    push(out, "MndValue " + kc + " = fe->key;")
+    push(out, "MndValue " + vc + " = fe->val;")
+    for s in node.xs:
+        cg_stmt(s, out)
+    cg_pop_scope()
+    push(out, "}")
+    push(out, "}")
 
 
 def cg_temps(exprs: list[str]) -> str:
@@ -1753,6 +1783,12 @@ def cg_need_stmt(s: Node, bound: dict[str, bool], out: dict[str, bool]):
         let b2 = cg_setcopy(bound)
         b2[s.s1] = true
         cg_need_stmts(s.xs, b2, out)
+    elif t == "forpair":
+        cg_need_expr(s.x, bound, out)
+        let b3 = cg_setcopy(bound)
+        b3[s.s1] = true
+        b3[s.s2] = true
+        cg_need_stmts(s.xs, b3, out)
     elif t == "unsafe":
         cg_need_stmts(s.xs, bound, out)
 

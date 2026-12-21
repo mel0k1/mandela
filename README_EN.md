@@ -9,7 +9,7 @@
 English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![Stage](https://img.shields.io/badge/stage-v1.47%20lsp-orange.svg)]()
+[![Stage](https://img.shields.io/badge/stage-v1.48%20core-orange.svg)]()
 [![Tests](https://img.shields.io/badge/tests-572%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
@@ -419,6 +419,13 @@ Toolchain:
   `encoding` (base64 and hex both ways over int bytes) and `csv`
   (RFC 4180 quoting, embedded newlines, custom delimiter) - pure
   Mandela, byte-identical on both engines
+- Core v1.48: `for (k, v) in d` - dictionary pair iteration in
+  insertion order (interpreter and both runtimes); match guards -
+  `case pat if cond` run after binding, exhaustiveness counted
+  conservatively; checker fix: skip-file mode (warm check cache) now
+  binds top-level module lets, so qualified/from-imported global
+  access no longer breaks; interpreter fix: module globals are live
+  (snapshot -> ModRef), parity with the compiled runtimes
 - LSP round two (v1.47): `textDocument/hover` (signature plus the `##`
   doc from docgen), `textDocument/definition` (to local and module
   declarations across the workspace) and `textDocument/completion`
@@ -491,6 +498,7 @@ The full plan to 2.0 with a state audit and acceptance criteria —
 | v1.45 | Standard library: `collections` (sets, stack, queue, heaps, stable sorts, list helpers) and `strings` (join, reverse, padding, strip, checked number parsing, lines and words) |
 | v1.46 | Text formats: `json` (parser/emitter over the JsonVal enum, errors with offsets), `encoding` (base64/hex both ways) and `csv` (RFC 4180 quoting with a custom delimiter) |
 | v1.47 | LSP round two: hover with `##` docs, workspace-wide definition, completion (modules, structs, strings) |
+| v1.48 | Core: dictionary pairs `for (k, v) in d` and `case pat if cond` guards; fixes: checker skip mode and live interpreter globals |
 | v2.0 | Stabilization: core freeze, extension audit, cross-version compatibility guarantees |
 
 ## Development
