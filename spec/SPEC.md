@@ -2379,3 +2379,37 @@ release: a binary operator before a parenthesized operand keeps its
 space (`lo + (hi - lo + 1) / 2`), and `-` after a closing bracket is
 recognized as binary (`f64(x) - mu`), so `fmt` no longer rewrites such
 lines into tighter, wrong-looking forms.
+
+## 36. CLI argument parsing and leveled logging (v2.2.0)
+
+The second additive release under the frozen core: two new stdlib
+modules, no changes to the syntax or semantics of §1–35.
+
+### 36.1 stdlib `argparse`
+
+`argparse` turns a `list[str]` (typically `args()` output without the
+program name) into an `Args` value: `args_parse(argv, value_flags)`
+returns `Result[Args, str]`. Options named in `value_flags` consume a
+following value (`-o out`, `--out out`) or an `=value` part
+(`-o=out`, `--out=out`); other `-x`/`--xxx` tokens become switches;
+`--` stops option parsing; everything after it, and bare `-`, is
+positional. The last occurrence of an option wins. Errors: an option
+that needs a value at end of input (`args: option ... needs a value`)
+and unknown tokens (`args: unknown option ...`). The accessors are
+`args_flag(a, name, default)`, `args_switch(a, name)`,
+`args_positional(a, i)` and `args_positional_count(a)`. The module is
+named `argparse` (not `args`) because an import binding may not
+shadow the `args()` built-in — `import args` is `E0252`.
+
+### 36.2 stdlib `log`
+
+`log` is leveled logging to stderr: level constants `LOG_DEBUG`,
+`LOG_INFO`, `LOG_WARN`, `LOG_ERROR`, `LOG_OFF` (an int order, 0..4);
+a `Logger` holds a minimum level and an optional prefix;
+`log_new`, `log_set_level`, `log_set_prefix`, and the emitters
+`log_log` plus the `log_debug`/`log_info`/`log_warn`/`log_error`
+wrappers. `log_line(level, msg)` is the pure formatter, producing
+`[LEVEL] msg`; it panics on an unknown level. There are no
+timestamps: two engines emit byte-identical stderr, which the test
+legs rely on — log legs therefore use `eprint` output only, so the
+merged stdout/stderr capture stays order-deterministic.

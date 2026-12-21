@@ -504,6 +504,7 @@ The full plan to 2.0 with a state audit and acceptance criteria —
 | v1.50 | Release engineering: CI matrix, `make bench`, reproducible archives with MANIFEST.sha256 |
 | v2.0 | Stabilization: core freeze, SPEC audit, semver, COMPAT.md, MIGRATION.md |
 | v2.1 | Additions: `min`/`max`, stdlib `random`/`mathx`/`timefmt`, `fmt --check`, formatter spacing fixes |
+| v2.2 | stdlib `argparse` (CLI parser) and `log` (leveled logging, no timestamps) |
 
 ## Development
 

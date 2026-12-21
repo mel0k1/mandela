@@ -1,0 +1,67 @@
+##! Leveled logging: a logger with a minimum level and an optional
+##! prefix, a pure `log_line` formatter and `eprint`-based emission.
+##! Messages at or above the configured level go to stderr. No
+##! timestamps: the output is deterministic and byte-identical on
+##! both engines, which is what the test legs rely on.
+
+const LOG_DEBUG: int = 0
+const LOG_INFO: int = 1
+const LOG_WARN: int = 2
+const LOG_ERROR: int = 3
+const LOG_OFF: int = 4
+
+## A logger: emits messages whose level is >= `min_level`.
+## Levels above LOG_ERROR silence everything.
+struct Logger:
+    min_level: int
+    prefix: str
+
+## A logger emitting from `min_level` upwards, no prefix.
+def log_new(min_level: int) -> Logger:
+    return Logger{min_level: min_level, prefix: ""}
+
+## Changes the minimum level after construction.
+def log_set_level(l: Logger, level: int):
+    l.min_level = level
+
+## Sets a prefix printed as `prefix: msg` after the level tag.
+def log_set_prefix(l: Logger, prefix: str):
+    l.prefix = prefix
+
+## The canonical one-line form, `[LEVEL] msg`. Panics on an unknown
+## level; LOG_OFF (or any value above LOG_ERROR) has no line form.
+def log_line(level: int, msg: str) -> str:
+    let mut tag = ""
+    if level == LOG_DEBUG:
+        tag = "DEBUG"
+    elif level == LOG_INFO:
+        tag = "INFO"
+    elif level == LOG_WARN:
+        tag = "WARN"
+    elif level == LOG_ERROR:
+        tag = "ERROR"
+    else:
+        fatal("log: unknown level " + str(level))
+    return "[" + tag + "] " + msg
+
+## Emits `msg` to stderr when `level` is at or above the logger's
+## minimum; silent otherwise. `level` must be a valid level.
+def log_log(l: Logger, level: int, msg: str):
+    if level >= l.min_level:
+        let mut full = msg
+        if l.prefix != "":
+            full = l.prefix + ": " + msg
+        eprint(log_line(level, full))
+
+## Convenience wrappers over `log_log` for the four real levels.
+def log_debug(l: Logger, msg: str):
+    log_log(l, LOG_DEBUG, msg)
+
+def log_info(l: Logger, msg: str):
+    log_log(l, LOG_INFO, msg)
+
+def log_warn(l: Logger, msg: str):
+    log_log(l, LOG_WARN, msg)
+
+def log_error(l: Logger, msg: str):
+    log_log(l, LOG_ERROR, msg)

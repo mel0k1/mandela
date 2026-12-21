@@ -1,0 +1,18 @@
+import log
+
+def main():
+    let mut l = log.log_new(log.LOG_INFO)
+    log.log_debug(l, "hidden")
+    log.log_info(l, "starting")
+    log.log_warn(l, "low disk")
+    log.log_error(l, "bad input")
+    log.log_set_level(l, log.LOG_WARN)
+    log.log_info(l, "hidden again")
+    log.log_warn(l, "still visible")
+    log.log_set_prefix(l, "srv")
+    log.log_error(l, "boom")
+    log.log_set_level(l, log.LOG_DEBUG)
+    log.log_debug(l, "fine detail")
+    eprint(log.log_line(log.LOG_INFO, "direct line"))
+
+main()

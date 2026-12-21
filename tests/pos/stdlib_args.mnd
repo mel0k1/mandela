@@ -1,0 +1,41 @@
+import argparse
+
+def main():
+    let vfs: list[str] = ["-o", "--out", "--level"]
+    match argparse.args_parse(["build", "-o", "x.c", "--level=3", "-v", "--", "-not-a-flag", "in.src"], vfs):
+        case Ok(a):
+            print(argparse.args_flag(a, "-o", "none"))
+            print(argparse.args_flag(a, "--level", "0"))
+            print(argparse.args_flag(a, "--missing", "dflt"))
+            if argparse.args_switch(a, "-v"):
+                print("verbose on")
+            if argparse.args_switch(a, "--force"):
+                print("force on")
+            print(argparse.args_positional_count(a))
+            print(argparse.args_positional(a, 0))
+            print(argparse.args_positional(a, 1))
+        case Err(e):
+            print("ERR " + e)
+    match argparse.args_parse(["run", "--level"], vfs):
+        case Ok(a):
+            print("ok")
+        case Err(e):
+            print("ERR " + e)
+    match argparse.args_parse(["run", "-o=x.c"], vfs):
+        case Ok(a):
+            print(argparse.args_flag(a, "-o", "none"))
+        case Err(e):
+            print("ERR " + e)
+    match argparse.args_parse(["run", "--out=final.bin", "a.src", "b.src"], vfs):
+        case Ok(a):
+            print(argparse.args_flag(a, "--out", "none"))
+            print(argparse.args_positional_count(a))
+        case Err(e):
+            print("ERR " + e)
+    match argparse.args_parse(["run", "-vv"], vfs):
+        case Ok(a):
+            print("ok")
+        case Err(e):
+            print("ERR " + e)
+
+main()

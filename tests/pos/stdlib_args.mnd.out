@@ -1,0 +1,12 @@
+x.c
+3
+dflt
+verbose on
+3
+build
+-not-a-flag
+ERR args: option `--level` needs a value
+x.c
+final.bin
+3
+ERR args: unknown option `-vv`

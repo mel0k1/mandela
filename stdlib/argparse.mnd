@@ -1,0 +1,105 @@
+##! Command-line argument parsing over a `list[str]`: options that
+##! take values (`-o out`, `--out=out`), boolean switches (`-v`,
+##! `--force`) and positional arguments in order. `--` stops option
+##! parsing; everything after it is positional. Pure: nothing is read
+##! from the environment, the caller passes `args()` output or any
+##! argument list.
+
+## Parsed command line. Option names and their values are stored in
+## parallel lists (last occurrence wins), switches are the boolean
+## options that appeared, positionals keep their input order.
+struct Args:
+    flag_names: list[str]
+    flag_vals: list[str]
+    switches: list[str]
+    positionals: list[str]
+
+## An empty parse result.
+def args_new() -> Args:
+    let mut f: list[str] = []
+    let mut v: list[str] = []
+    let mut s: list[str] = []
+    let mut p: list[str] = []
+    return Args{flag_names: f, flag_vals: v, switches: s, positionals: p}
+
+## Parses `argv` (without the program name). `value_flags` lists the
+## option names that consume a following value (`-o out`,
+## `--out out`) or an `=value` part (`-o=out`, `--out=out`). Returns
+## `Err` when a value flag is last with no value, or on unknown
+## options (`-vv` and other combined or misspelled tokens).
+def args_parse(argv: list[str], value_flags: list[str]) -> Result[Args, str]:
+    let mut out = args_new()
+    let mut i = 0
+    let mut only_positional = false
+    while i < len(argv):
+        let t = argv[i]
+        i = i + 1
+        if only_positional:
+            push(out.positionals, t)
+            continue
+        if t == "--":
+            only_positional = true
+            continue
+        if len(t) < 2 or t[0] != "-":
+            push(out.positionals, t)
+            continue
+        if args_in_list(value_flags, t):
+            if i >= len(argv):
+                return Err("args: option `" + t + "` needs a value")
+            push(out.flag_names, t)
+            push(out.flag_vals, argv[i])
+            i = i + 1
+            continue
+        let eq = args_index_of(t, "=")
+        if eq >= 0:
+            let name = substr(t, 0, eq)
+            if not args_in_list(value_flags, name):
+                return Err("args: unknown option `" + name + "`")
+            push(out.flag_names, name)
+            push(out.flag_vals, substr(t, eq + 1, len(t) - eq - 1))
+            continue
+        if len(t) > 2:
+            return Err("args: unknown option `" + t + "`")
+        push(out.switches, t)
+    return Ok(out)
+
+## True when `s` is one of the list elements.
+def args_in_list(xs: list[str], s: str) -> bool:
+    for x in xs:
+        if x == s:
+            return true
+    return false
+
+## Position of the first `c` in `s`, or -1 when absent.
+def args_index_of(s: str, c: str) -> int:
+    let mut i = 0
+    while i < len(s):
+        if s[i] == c:
+            return i
+        i = i + 1
+    return -1
+
+## The value of option `name` (as written on the command line, `-o`
+## or `--out`), or `default` when the option did not appear. The
+## last occurrence wins.
+def args_flag(a: Args, name: str, default: str) -> str:
+    let mut i = len(a.flag_names) - 1
+    while i >= 0:
+        if a.flag_names[i] == name:
+            return a.flag_vals[i]
+        i = i - 1
+    return default
+
+## True when the boolean switch `name` appeared on the command line.
+def args_switch(a: Args, name: str) -> bool:
+    return args_in_list(a.switches, name)
+
+## Number of positional arguments.
+def args_positional_count(a: Args) -> int:
+    return len(a.positionals)
+
+## The i-th positional argument. Panics when out of range.
+def args_positional(a: Args, i: int) -> str:
+    if i < 0 or i >= len(a.positionals):
+        fatal("args: no positional argument #" + str(i))
+    return a.positionals[i]

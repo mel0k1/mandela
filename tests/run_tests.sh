@@ -791,6 +791,8 @@ if "$ROOT/bin/mandela" doc "$ROOT/stdlib/collections.mnd" | grep -qF '### `heap_
    && "$ROOT/bin/mandela" doc "$ROOT/stdlib/random.mnd" | grep -qF '### `rng_next(r: Rng) -> int`' \
    && "$ROOT/bin/mandela" doc "$ROOT/stdlib/mathx.mnd" | grep -qF '### `sqrt_int(n: int) -> int`' \
    && "$ROOT/bin/mandela" doc "$ROOT/stdlib/timefmt.mnd" | grep -qF '### `iso_to_epoch(s: str) -> Result[int,str]`' \
+   && "$ROOT/bin/mandela" doc "$ROOT/stdlib/argparse.mnd" | grep -qF '### `args_parse(argv: list[str], value_flags: list[str]) -> Result[Args,str]`' \
+   && "$ROOT/bin/mandela" doc "$ROOT/stdlib/log.mnd" | grep -qF '### `log_line(level: int, msg: str) -> str`' \
    && "$ROOT/bin/mandela" doc "$ROOT/stdlib" | grep -q "# module strings"; then
     pass=$((pass + 1))
 else

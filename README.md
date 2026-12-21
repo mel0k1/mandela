@@ -507,6 +507,7 @@ print(shout!("mandela"))
 | v1.50 | Релизная инженерия: CI-матрица, `make bench`, воспроизводимые архивы с MANIFEST.sha256 |
 | v2.0 | Стабилизация: заморозка ядра, аудит SPEC, семвер, COMPAT.md, MIGRATION.md |
 | v2.1 | Надстройки: `min`/`max`, stdlib `random`/`mathx`/`timefmt`, `fmt --check`, фиксы пробелов форматтера |
+| v2.2 | stdlib `argparse` (CLI-парсер) и `log` (уровневый лог без таймстампов) |
 
 ## Разработка
 
