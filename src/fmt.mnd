@@ -2,24 +2,38 @@ import lexer
 from ast import Token
 
 def fm_escape(s: str) -> str:
-    let mut out = ""
+    let mut parts: list[str] = []
     let mut i = 0
     while i < len(s):
         let ch = substr(s, i, 1)
         if ch == "\\":
-            out = out + "\\\\"
+            push(parts, "\\\\")
         elif ch == "\"":
-            out = out + "\\\""
+            push(parts, "\\\"")
         elif ch == "\n":
-            out = out + "\\n"
+            push(parts, "\\n")
         elif ch == "\t":
-            out = out + "\\t"
+            push(parts, "\\t")
         elif ch == "\r":
-            out = out + "\\r"
+            push(parts, "\\r")
         else:
-            out = out + ch
+            push(parts, ch)
         i = i + 1
-    return out
+    return fm_join(parts)
+
+def fm_join(parts: list[str]) -> str:
+    if len(parts) == 0:
+        return ""
+    while len(parts) > 1:
+        let mut merged: list[str] = []
+        let mut i = 0
+        while i + 1 < len(parts):
+            push(merged, parts[i] + parts[i + 1])
+            i = i + 2
+        if i < len(parts):
+            push(merged, parts[i])
+        parts = merged
+    return parts[0]
 
 def fm_tok_text(t: Token) -> str:
     if t.kind == "str":
@@ -68,7 +82,7 @@ def fm_space(pk: str, pv: str, ck: str, cv: str, p_un: bool) -> bool:
 
 def fmt_source(text: str) -> str:
     let toks = lexer.lex(text)
-    let mut out = ""
+    let mut parts: list[str] = []
     let mut depth = 0
     let mut bd = 0
     let mut pend: list[str] = []
@@ -106,30 +120,30 @@ def fmt_source(text: str) -> str:
             if k == 0:
                 if not first:
                     if v != "":
-                        out = out + " " + v + "\n"
+                        push(parts, " " + v + "\n")
                     else:
-                        out = out + "\n"
+                        push(parts, "\n")
                     broke = true
                 elif v != "":
-                    out = out + fm_indent(ind) + v + "\n"
+                    push(parts, fm_indent(ind) + v + "\n")
                     broke = true
             else:
                 if v != "":
-                    out = out + fm_indent(ind) + v + "\n"
+                    push(parts, fm_indent(ind) + v + "\n")
                     broke = true
                 else:
                     if blanks < 1:
-                        out = out + "\n"
+                        push(parts, "\n")
                         blanks = blanks + 1
                         broke = true
             k = k + 1
         pend = []
         if broke or first:
-            out = out + fm_indent(ind)
+            push(parts, fm_indent(ind))
         if not first and prev_kind != "" and prev_kind != "nl":
             if fm_space(prev_kind, prev_val, t.kind, t.val, prev_un):
-                out = out + " "
-        out = out + fm_tok_text(t)
+                push(parts, " ")
+        push(parts, fm_tok_text(t))
         if t.kind == "op" and (t.val == "(" or t.val == "[" or t.val == "{"):
             bd = bd + 1
         if t.kind == "op" and (t.val == ")" or t.val == "]" or t.val == "}"):
@@ -144,26 +158,22 @@ def fmt_source(text: str) -> str:
         first = false
     if len(pend) > 0:
         if pend[0] != "":
-            out = out + " " + pend[0] + "\n"
+            push(parts, " " + pend[0] + "\n")
         else:
-            out = out + "\n"
+            push(parts, "\n")
         let mut k2 = 1
         let mut bl = 0
         while k2 < len(pend):
             let v2 = pend[k2]
             if v2 != "":
-                out = out + fm_indent(depth) + v2 + "\n"
+                push(parts, fm_indent(depth) + v2 + "\n")
             else:
                 if bl < 1:
-                    out = out + "\n"
+                    push(parts, "\n")
                     bl = bl + 1
             k2 = k2 + 1
         pend = []
-        while len(out) > 0 and (substr(out, len(out) - 1, 1) == " " or substr(out, len(out) - 1, 1) == "\t"):
-            out = substr(out, 0, len(out) - 1)
-        while len(out) > 1 and substr(out, len(out) - 1, 1) == "\n" and substr(out, len(out) - 2, 1) == "\n":
-            out = substr(out, 0, len(out) - 1)
-        return out
+    let mut out = fm_join(parts)
     while len(out) > 0 and (substr(out, len(out) - 1, 1) == " " or substr(out, len(out) - 1, 1) == "\t"):
         out = substr(out, 0, len(out) - 1)
     while len(out) > 1 and substr(out, len(out) - 1, 1) == "\n" and substr(out, len(out) - 2, 1) == "\n":
