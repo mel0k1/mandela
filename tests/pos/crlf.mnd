@@ -1,0 +1,6 @@
+##! CRLF line endings are accepted: a carriage return before the
+##! newline is stripped by the lexer, so the same file compiles
+##! under Unix and Windows editors.
+def sq(n: int) -> int:
+    return n * n
+print(sq(7))

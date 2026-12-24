@@ -19,6 +19,9 @@ Source files are UTF-8 text with the `.mnd` extension. Statements are separated
 by newlines; blocks are defined by indentation (4 spaces per level is
 conventional, any consistent width is accepted). Tabs count as 4 columns.
 Blank lines and comment-only lines carry no indentation significance.
+A `\r\n` sequence is treated as a newline: the carriage return is stripped
+before the line is tokenized, so files edited with Windows line endings
+compile exactly like files with bare `\n`.
 
 ### 1.2 Comments
 

@@ -265,13 +265,18 @@ def lx_line(st: LexState, content: str, basecol: int):
             st.cm = ""
 
 ## Tokenize a whole source file; dies on unterminated strings,
-## bad escapes and broken indentation.
+## bad escapes and broken indentation. A carriage return before
+## a newline is stripped, so CRLF files tokenize like LF ones.
 def lex(text: str) -> list[Token]:
     let lines = split(text, "\n")
     let mut st = LexState{toks: [], indents: [0], depth: 0, line: 0, cm: ""}
     let mut i = 0
     while i < len(lines):
-        let si = lx_strip_indent(lines[i])
+        let mut raw = lines[i]
+        let rn = len(raw)
+        if rn > 0 and raw[rn - 1] == "\r":
+            raw = substr(raw, 0, rn - 1)
+        let si = lx_strip_indent(raw)
         i = i + 1
         st.line = st.line + 1
         let content = si.rest

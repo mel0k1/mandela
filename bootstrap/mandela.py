@@ -939,6 +939,8 @@ def tokenize(src):
     pend_cm = ""
     for idx, raw in enumerate(lines):
         ln = idx + 1
+        if raw.endswith("\r"):
+            raw = raw[:-1]
         content, wchars, width = strip_indent(raw)
         if content == "" or content.startswith("#"):
             if depth == 0:
