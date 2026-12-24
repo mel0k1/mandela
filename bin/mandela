@@ -50,7 +50,7 @@ native_bin() {
 }
 
 usage() {
-    echo "Mandela v1.48"
+    echo "Mandela"
     echo "usage: mandela <run|check|build|deps|lex|ast|doc|version> <file.mnd> [args...]"
     echo "       mandela doc <file.mnd|dir> [-o out.md]"
     echo "       mandela build <file.mnd> [-o out] [--emit c|asm|bin|lib] [--static] [--minsize] [--debug]"
