@@ -10,8 +10,8 @@
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 [![CI](https://github.com/mel0k1/mandela/actions/workflows/ci.yml/badge.svg)](https://github.com/mel0k1/mandela/actions/workflows/ci.yml)
-[![Stage](https://img.shields.io/badge/stage-v2.3%20format%20wrap-blue.svg)]()
-[![Tests](https://img.shields.io/badge/tests-624%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v2.4%20doc%20index-blue.svg)]()
+[![Tests](https://img.shields.io/badge/tests-625%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -178,14 +178,13 @@ C-сигнатуры, `--emit lib` строит разделяемую библ�
 
 | Версия | План |
 | --- | --- |
-| v2.4 | `doc`: сводный индекс каталога с навигацией |
 | v2.5 | stdlib: `toml`, `path`, `iter`, `chan`, `proptest`; раннер: фильтры, `--last` |
 | v3.0 | Кандидаты-мажор: методы сквозь импорты, структурная конкуренция, `@derive`, инкрементальный чекер, Windows/wasm32, пакетный индекс |
 
 ## Разработка
 
 ```bash
-make test        # 624 лега: позитивные (два движка), негативные, паники,
+make test        # 625 лега: позитивные (два движка), негативные, паники,
                  # модули, тулчейн, цели, паритет движков, самосборка
 make reference   # питон-хостинг обязан выдать тот же C, что и нативный компилятор
 make bench       # замеры: самосборка, компиляция эталона, оба движка

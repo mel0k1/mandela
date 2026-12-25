@@ -10,8 +10,8 @@ English | [Русский](README.md)
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 [![CI](https://github.com/mel0k1/mandela/actions/workflows/ci.yml/badge.svg)](https://github.com/mel0k1/mandela/actions/workflows/ci.yml)
-[![Stage](https://img.shields.io/badge/stage-v2.3%20format%20wrap-blue.svg)]()
-[![Tests](https://img.shields.io/badge/tests-624%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v2.4%20doc%20index-blue.svg)]()
+[![Tests](https://img.shields.io/badge/tests-625%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -179,14 +179,13 @@ after that, only add-ons.
 
 | Version | Plan |
 | --- | --- |
-| v2.4 | `doc`: directory summary index with navigation |
 | v2.5 | stdlib: `toml`, `path`, `iter`, `chan`, `proptest`; runner: name filters, `--last` |
 | v3.0 | Major candidates: methods across imports, structured concurrency, `@derive`, incremental checker, Windows/wasm32, package index |
 
 ## Development
 
 ```bash
-make test        # 624 legs: positive (two engines), negative, panics,
+make test        # 625 legs: positive (two engines), negative, panics,
                  # modules, toolchain, targets, engine parity, self-build
 make reference   # the Python host must emit the same C as the native compiler
 make bench       # timings: self-build, reference compile, both engines

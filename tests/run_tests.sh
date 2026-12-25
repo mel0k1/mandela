@@ -806,6 +806,25 @@ else
     echo "FAIL doc (stdlib): library reference incomplete"
 fi
 
+## doc dir index (v2.4.0): the summary carries module and declaration
+## anchors, two runs are byte-identical, links match generated headings.
+doc_idx1="$(mktemp)"
+doc_idx2="$(mktemp)"
+"$ROOT/bin/mandela" doc "$ROOT/stdlib" -o "$doc_idx1" >/dev/null 2>&1
+"$ROOT/bin/mandela" doc "$ROOT/stdlib" -o "$doc_idx2" >/dev/null 2>&1
+if grep -qF 'Contents:' "$doc_idx1" \
+   && grep -qFe '- [`json`](#module-json)' "$doc_idx1" \
+   && grep -qFe '- [`struct Args`](#struct-args)' "$doc_idx1" \
+   && grep -qFe '- [`json_parse(s: str) -> Result[JsonVal,str]`](#json_parses-str---resultjsonvalstr)' "$doc_idx1" \
+   && grep -qF '# module json' "$doc_idx1" \
+   && cmp -s "$doc_idx1" "$doc_idx2"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL doc (dir index): contents list missing, anchor wrong, or nondeterministic"
+fi
+rm -f "$doc_idx1" "$doc_idx2"
+
 ## fmt --check (v2.1.0): formatted files pass silently, a misformatted
 ## copy is rejected with exit 1.
 tmpfmt="$(mktemp /tmp/mandela_fmtchk.XXXXXX.mnd)"

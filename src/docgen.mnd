@@ -283,16 +283,107 @@ def dg_file_md(path: str) -> str:
 def dg_ends_with(s: str, tail: str) -> bool:
     return len(s) >= len(tail) and substr(s, len(s) - len(tail), len(tail)) == tail
 
-def dg_dir_md(path: str) -> str:
-    let names = list_dir(path)
+def dg_lower(c: str) -> str:
+    let o = ord(c)
+    if o >= 65 and o <= 90:
+        return chr(o + 32)
+    return c
+
+def dg_concat(parts: list[str]) -> str:
     let mut out = ""
+    let mut i = 0
+    while i < len(parts):
+        out = out + parts[i]
+        i = i + 1
+    return out
+
+## Anchor slug of a heading, GitHub rules: backticks dropped, lowercase,
+## letters, digits, underscore and hyphen kept, spaces become hyphens.
+def dg_slug(text: str) -> str:
+    let n = len(text)
+    let mut parts: list[str] = []
+    let mut i = 0
+    while i < n:
+        let c = dg_lower(text[i])
+        let o = ord(c)
+        if c == "`":
+            i = i + 1
+            continue
+        if (o >= 97 and o <= 122) or (o >= 48 and o <= 57) or c == "_" or c == "-":
+            push(parts, c)
+        elif c == " ":
+            push(parts, "-")
+        i = i + 1
+    return dg_concat(parts)
+
+def dg_next_slug(seen: dict[str, int], raw: str) -> str:
+    let base = dg_slug(raw)
+    if not seen.has(base):
+        seen[base] = 1
+        return base
+    let k = seen[base]
+    seen[base] = k + 1
+    return base + "-" + str(k)
+
+def dg_decl_heading(line: str) -> str:
+    if not dg_starts(line, "### `"):
+        return ""
+    return substr(line, 5, len(line) - 6)
+
+def dg_dir_md(path: str) -> str:
+    let names = sort(list_dir(path))
+    let mut picked: list[str] = []
     for n in names:
         if dg_ends_with(n, ".mnd") and n != "__init__.mnd":
-            if out != "":
-                out = out + "\n---\n\n"
-            out = out + dg_file_md(path + "/" + n)
-    if out == "":
+            push(picked, n)
+    if len(picked) == 0:
         fatal("doc: no .mnd files in `" + path + "`")
+    let mut seen: dict[str, int] = {}
+    let mut mods: list[str] = []
+    let mut modslugs: list[str] = []
+    let mut declslugs: list[list[str]] = []
+    let mut decltexts: list[list[str]] = []
+    let mut sections: list[str] = []
+    for n in picked:
+        let sec = dg_file_md(path + "/" + n)
+        let base = substr(n, 0, len(n) - 4)
+        push(mods, base)
+        push(modslugs, dg_next_slug(seen, "module " + base))
+        let mut ds: list[str] = []
+        let mut ts: list[str] = []
+        for ln in split(sec, "\n"):
+            let head = dg_decl_heading(ln)
+            if head != "":
+                push(ds, dg_next_slug(seen, head))
+                push(ts, head)
+        push(declslugs, ds)
+        push(decltexts, ts)
+        push(sections, sec)
+    let mut dname = path
+    while dg_ends_with(dname, "/"):
+        dname = substr(dname, 0, len(dname) - 1)
+    let mut slash = dname.find_from("/", 0)
+    while slash >= 0:
+        dname = substr(dname, slash + 1, len(dname) - slash - 1)
+        slash = dname.find_from("/", slash + 1)
+    let mut toc = "# " + dname + "\n\nContents:\n\n"
+    let mut i = 0
+    while i < len(mods):
+        toc = toc + "- [`" + mods[i] + "`](#" + modslugs[i] + ")\n"
+        let mut d = 0
+        while d < len(declslugs[i]):
+            toc = toc + "  - [`" + decltexts[i][d] + "`](#" + declslugs[i][d] + ")\n"
+            d = d + 1
+        i = i + 1
+    let mut out = ""
+    i = 0
+    while i < len(sections):
+        if i == 0:
+            out = out + toc + "\n---\n\n"
+        else:
+            out = out + "\n---\n\n"
+        out = out + sections[i]
+        i = i + 1
     return out
 
 def dg_generate(path: str) -> str:
