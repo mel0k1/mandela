@@ -1,0 +1,23 @@
+false
+4950
+100
+0
+true
+3
+3
+false
+[0, 1, 2, -1, -1, -1, -1, -1, -1, -1]
+0
+Result.Err("empty")
+true
+true
+false
+Result.Ok(1)
+false
+Result.Err("closed")
+false
+["first", "second", "third"]
+false
+Result.Err("closed")
+5
+closed

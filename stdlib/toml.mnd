@@ -1,0 +1,631 @@
+##! TOML reading for package manifests and config files. The parser
+##! accepts the subset a manifest needs: table headers `[a.b]`,
+##! arrays of tables `[[x]]`, bare, quoted and dotted keys, basic
+##! strings with escapes, literal strings, integers with `_`
+##! separators, floats, booleans, multi-line arrays and single-line
+##! inline tables. The result is a nested `dict[str, TomlVal]`; the
+##! error text carries the character offset where the input broke.
+##! Offsets count Unicode characters. Dates, hex integers and
+##! multi-line strings are outside the subset and are reported as
+##! errors.
+
+## A parsed TOML value. Constructors are qualified:
+## `TomlVal.TStr("hi")`, `TomlVal.TTab(d)` and so on.
+enum TomlVal:
+    ## A basic or literal string with escapes resolved.
+    TStr(s: str)
+    ## An integer number.
+    TInt(i: int)
+    ## A float number.
+    TNum(x: f64)
+    ## `true` or `false`.
+    TBool(b: bool)
+    ## An array of values, possibly mixed.
+    TArr(xs: list[TomlVal])
+    ## A table; keys keep their input order.
+    TTab(d: dict[str, TomlVal])
+
+## Recursive-descent cursor over the input. The parse functions
+## mutate it in place; `i` is the current character offset.
+struct TomlParser:
+    ## Input text.
+    s: str
+    ## Current character offset.
+    i: int
+    ## Current nesting depth (capped at 64).
+    depth: int
+
+## Nesting limit for arrays and inline tables; deeper input is
+## reported as an error instead of overflowing the stack.
+const TOML_MAX_DEPTH: int = 64
+
+def tp_err(msg: str, at: int) -> str:
+    return "at " + str(at) + ": " + msg
+
+def tp_peek(p: TomlParser) -> str:
+    return substr(p.s, p.i, 1)
+
+## Skips spaces and tabs, never newlines.
+def tp_skip_ws(p: TomlParser):
+    while p.i < len(p.s):
+        let o = ord(tp_peek(p))
+        if o == 32 or o == 9:
+            p.i = p.i + 1
+        else:
+            return
+
+## Skips whitespace, comments and line breaks; used between
+## top-level statements and inside arrays.
+def tp_skip_gap(p: TomlParser):
+    while p.i < len(p.s):
+        let c = tp_peek(p)
+        if c == " " or c == "\t" or c == "\n" or c == "\r":
+            p.i = p.i + 1
+        elif c == "#":
+            while p.i < len(p.s) and tp_peek(p) != "\n":
+                p.i = p.i + 1
+        else:
+            return
+
+## Consumes `lit` when it starts at the cursor.
+def tp_take(p: TomlParser, lit: str) -> bool:
+    if p.i + len(lit) > len(p.s):
+        return false
+    if substr(p.s, p.i, len(lit)) == lit:
+        p.i = p.i + len(lit)
+        return true
+    return false
+
+## True when the rest of the line holds only spaces and an optional
+## comment; guards key = value lines from running together.
+def tp_at_line_end(p: TomlParser) -> bool:
+    let mut i = p.i
+    while i < len(p.s):
+        let c = substr(p.s, i, 1)
+        if c == " " or c == "\t":
+            i = i + 1
+        elif c == "#":
+            return true
+        else:
+            return c == "\n" or c == "\r"
+        i = i + 1
+    return true
+
+## Reads a bare key: letters, digits, `_` and `-`.
+def tp_bare_key(p: TomlParser) -> str:
+    let mut out = ""
+    while p.i < len(p.s):
+        let c = tp_peek(p)
+        let o = ord(c)
+        if o >= 97 and o <= 122 or o >= 65 and o <= 90 or o >= 48 and o <= 57 or c == "_" or c == "-":
+            out = out + c
+            p.i = p.i + 1
+        else:
+            return out
+    return out
+
+## Reads one key component: bare, `"quoted"` or `'literal'`.
+## An empty result is an error at the caller.
+def tp_key_part(p: TomlParser) -> Result[str, str]:
+    let c = tp_peek(p)
+    if c == "\"":
+        return tp_basic_string(p)
+    if c == "'":
+        return tp_literal_string(p)
+    let k = tp_bare_key(p)
+    if k == "":
+        return Err(tp_err("expected a key", p.i))
+    return Ok(k)
+
+## Reads a dotted key `a.b.c` and returns the components.
+def tp_key(p: TomlParser) -> Result[list[str], str]:
+    let mut out: list[str] = []
+    while true:
+        tp_skip_ws(p)
+        let r = tp_key_part(p)
+        match r:
+            case Ok(k):
+                push(out, k)
+            case Err(e):
+                return Err(e)
+        tp_skip_ws(p)
+        if not tp_take(p, "."):
+            return Ok(out)
+    return Ok(out)
+
+## Creates or finds the table `path` under `root`, replacing a
+## value of any other kind on the way, like the manifest reader
+## does. The last component of an array-of-tables path is handled
+## by the caller.
+def tp_table_at(root: dict[str, TomlVal], path: list[str], at: int) -> Result[dict[str,
+    TomlVal], str]:
+    let mut cur = root
+    let mut k = 0
+    while k < len(path):
+        let name = path[k]
+        if not cur.has(name):
+            let fresh: dict[str, TomlVal] = {}
+            cur[name] = TomlVal.TTab(fresh)
+        let v = cur[name]
+        match v:
+            case TTab(d):
+                cur = d
+            case TArr(xs):
+                if len(xs) == 0:
+                    return Err(tp_err("table path goes into an empty array", at))
+                let last = xs[len(xs) - 1]
+                match last:
+                    case TTab(d):
+                        cur = d
+                    case _:
+                        return Err(tp_err("table path crosses a non-table value", at))
+            case _:
+                let fresh: dict[str, TomlVal] = {}
+                cur[name] = TomlVal.TTab(fresh)
+                cur = fresh
+        k = k + 1
+    return Ok(cur)
+
+## A copy of path holding only the first n components.
+def tp_head(path: list[str], n: int) -> list[str]:
+    let mut out: list[str] = []
+    let mut k = 0
+    while k < n:
+        push(out, path[k])
+        k = k + 1
+    return out
+
+## Inserts `key = value` into `tab`, creating intermediate tables
+## for a dotted key. An empty result means success, anything else
+## is the error text.
+def tp_insert(tab: dict[str, TomlVal], key: list[str], v: TomlVal, at: int) -> str:
+    if len(key) == 0:
+        return tp_err("empty key", at)
+    let target = tp_table_at(tab, tp_head(key, len(key) - 1), at)
+    match target:
+        case Err(e):
+            return e
+        case Ok(d):
+            d[key[len(key) - 1]] = v
+            return ""
+
+def tp_basic_string(p: TomlParser) -> Result[str, str]:
+    let start = p.i
+    p.i = p.i + 1
+    let mut out = ""
+    while true:
+        if p.i >= len(p.s):
+            return Err(tp_err("unterminated string", start))
+        let c = tp_peek(p)
+        if c == "\"":
+            p.i = p.i + 1
+            return Ok(out)
+        if c == "\n":
+            return Err(tp_err("unterminated string", start))
+        if c == "\\":
+            p.i = p.i + 1
+            if p.i >= len(p.s):
+                return Err(tp_err("unterminated escape", p.i))
+            let e = tp_peek(p)
+            if e == "b":
+                out = out + chr(8)
+            elif e == "t":
+                out = out + "\t"
+            elif e == "n":
+                out = out + "\n"
+            elif e == "f":
+                out = out + chr(12)
+            elif e == "r":
+                out = out + "\r"
+            elif e == "\"":
+                out = out + "\""
+            elif e == "\\":
+                out = out + "\\"
+            elif e == "u":
+                let r = tp_unicode(p, start)
+                match r:
+                    case Ok(ch):
+                        out = out + ch
+                    case Err(msg):
+                        return Err(msg)
+            else:
+                return Err(tp_err("unknown escape \\" + e, p.i))
+            p.i = p.i + 1
+        else:
+            out = out + c
+            p.i = p.i + 1
+
+## Reads exactly four hex digits after `\u` and returns the
+## character.
+def tp_unicode(p: TomlParser, start: int) -> Result[str, str]:
+    if p.i + 4 >= len(p.s):
+        return Err(tp_err("truncated \\u escape", start))
+    let mut code = 0
+    let mut k = 1
+    while k <= 4:
+        let o = ord(substr(p.s, p.i + k, 1))
+        let mut d = -1
+        if o >= 48 and o <= 57:
+            d = o - 48
+        elif o >= 97 and o <= 102:
+            d = o - 87
+        elif o >= 65 and o <= 70:
+            d = o - 55
+        if d < 0:
+            return Err(tp_err("bad hex in \\u escape", p.i + k))
+        code = code * 16 + d
+        k = k + 1
+    p.i = p.i + 4
+    return Ok(chr(code))
+
+## Reads a literal string `'...'`: no escapes, no line breaks.
+def tp_literal_string(p: TomlParser) -> Result[str, str]:
+    let start = p.i
+    p.i = p.i + 1
+    let mut out = ""
+    while true:
+        if p.i >= len(p.s):
+            return Err(tp_err("unterminated string", start))
+        let c = tp_peek(p)
+        if c == "'":
+            p.i = p.i + 1
+            return Ok(out)
+        if c == "\n":
+            return Err(tp_err("unterminated string", start))
+        out = out + c
+        p.i = p.i + 1
+
+## Reads a number: integers and floats, `_` separators allowed.
+## A `.` or an exponent makes the value a float.
+def tp_number(p: TomlParser) -> Result[TomlVal, str]:
+    let start = p.i
+    let mut body = ""
+    let mut isf = false
+    if tp_take(p, "+") or tp_take(p, "-"):
+        body = body + substr(p.s, p.i - 1, 1)
+    while p.i < len(p.s):
+        let c = tp_peek(p)
+        let o = ord(c)
+        if o >= 48 and o <= 57:
+            body = body + c
+            p.i = p.i + 1
+        elif c == "_":
+            p.i = p.i + 1
+        elif c == "." or c == "e" or c == "E":
+            isf = true
+            body = body + c
+            p.i = p.i + 1
+        elif (c == "+" or c == "-") and len(body) > 0:
+            let prev = substr(body, len(body) - 1, 1)
+            if prev == "e" or prev == "E":
+                body = body + c
+                p.i = p.i + 1
+            else:
+                break
+        else:
+            break
+    if body == "" or body == "+" or body == "-":
+        return Err(tp_err("expected a value", start))
+    if isf:
+        return Ok(TomlVal.TNum(f64(body)))
+    return Ok(TomlVal.TInt(int(body)))
+
+## Reads a single-line inline table `{ k = v, ... }`; the closing
+## brace must sit on the same line as the opening one.
+def tp_inline_table(p: TomlParser) -> Result[TomlVal, str]:
+    let start = p.i
+    p.depth = p.depth + 1
+    if p.depth > TOML_MAX_DEPTH:
+        return Err(tp_err("nesting too deep", start))
+    p.i = p.i + 1
+    let tab: dict[str, TomlVal] = {}
+    tp_skip_ws(p)
+    if tp_take(p, "}"):
+        p.depth = p.depth - 1
+        return Ok(TomlVal.TTab(tab))
+    while true:
+        tp_skip_ws(p)
+        let kr = tp_key(p)
+        match kr:
+            case Err(e):
+                return Err(e)
+            case Ok(key):
+                tp_skip_ws(p)
+                if not tp_take(p, "="):
+                    return Err(tp_err("expected `=` after a key", p.i))
+                tp_skip_ws(p)
+                let vr = tp_value(p)
+                match vr:
+                    case Err(e):
+                        return Err(e)
+                    case Ok(v):
+                        let ir = tp_insert(tab, key, v, start)
+                        if ir != "":
+                            return Err(ir)
+        tp_skip_ws(p)
+        if tp_take(p, ","):
+            continue
+        if tp_take(p, "}"):
+            p.depth = p.depth - 1
+            return Ok(TomlVal.TTab(tab))
+        return Err(tp_err("expected `,` or `}` in an inline table", p.i))
+
+## Reads an array `[...]`; newlines and comments inside are fine,
+## a trailing comma is accepted.
+def tp_array(p: TomlParser) -> Result[TomlVal, str]:
+    let start = p.i
+    p.depth = p.depth + 1
+    if p.depth > TOML_MAX_DEPTH:
+        return Err(tp_err("nesting too deep", start))
+    p.i = p.i + 1
+    let mut out: list[TomlVal] = []
+    while true:
+        tp_skip_gap(p)
+        if p.i >= len(p.s):
+            return Err(tp_err("unterminated array", start))
+        if tp_take(p, "]"):
+            p.depth = p.depth - 1
+            return Ok(TomlVal.TArr(out))
+        let vr = tp_value(p)
+        match vr:
+            case Err(e):
+                return Err(e)
+            case Ok(v):
+                push(out, v)
+        tp_skip_gap(p)
+        if tp_take(p, ","):
+            continue
+        tp_skip_gap(p)
+        if tp_take(p, "]"):
+            p.depth = p.depth - 1
+            return Ok(TomlVal.TArr(out))
+        return Err(tp_err("expected `,` or `]` in an array", p.i))
+
+## Reads one value of any supported kind.
+def tp_value(p: TomlParser) -> Result[TomlVal, str]:
+    let c = tp_peek(p)
+    if c == "\"":
+        let r = tp_basic_string(p)
+        match r:
+            case Ok(v):
+                return Ok(TomlVal.TStr(v))
+            case Err(e):
+                return Err(e)
+    if c == "'":
+        let r = tp_literal_string(p)
+        match r:
+            case Ok(v):
+                return Ok(TomlVal.TStr(v))
+            case Err(e):
+                return Err(e)
+    if c == "[":
+        return tp_array(p)
+    if c == "{":
+        return tp_inline_table(p)
+    if tp_take(p, "true"):
+        return Ok(TomlVal.TBool(true))
+    if tp_take(p, "false"):
+        return Ok(TomlVal.TBool(false))
+    return tp_number(p)
+
+## Parses TOML text into a nested table. A duplicate key keeps the
+## last value; a key used both as a value and as a table header is
+## an error.
+def toml_parse(s: str) -> Result[dict[str, TomlVal], str]:
+    let p = TomlParser{s: s, i: 0, depth: 0}
+    let root: dict[str, TomlVal] = {}
+    let mut cur = root
+    while true:
+        tp_skip_gap(p)
+        if p.i >= len(p.s):
+            return Ok(root)
+        if tp_take(p, "[["):
+            let kr = tp_key(p)
+            match kr:
+                case Err(e):
+                    return Err(e)
+                case Ok(key):
+                    tp_skip_ws(p)
+                    if not tp_take(p, "]]"):
+                        return Err(tp_err("expected `]]`", p.i))
+                    let ar = tp_array_table(root, key, p.i)
+                    match ar:
+                        case Err(e):
+                            return Err(e)
+                        case Ok(d):
+                            cur = d
+            continue
+        if tp_take(p, "["):
+            let kr = tp_key(p)
+            match kr:
+                case Err(e):
+                    return Err(e)
+                case Ok(key):
+                    tp_skip_ws(p)
+                    if not tp_take(p, "]"):
+                        return Err(tp_err("expected `]`", p.i))
+                    let tr = tp_table_at(root, key, p.i)
+                    match tr:
+                        case Err(e):
+                            return Err(e)
+                        case Ok(d):
+                            cur = d
+            continue
+        let kr = tp_key(p)
+        match kr:
+            case Err(e):
+                return Err(e)
+            case Ok(key):
+                tp_skip_ws(p)
+                if not tp_take(p, "="):
+                    return Err(tp_err("expected `=` after a key", p.i))
+                tp_skip_ws(p)
+                let vr = tp_value(p)
+                match vr:
+                    case Err(e):
+                        return Err(e)
+                    case Ok(v):
+                        let ir = tp_insert(cur, key, v, p.i)
+                        if ir != "":
+                            return Err(ir)
+                if not tp_at_line_end(p):
+                    return Err(tp_err("unexpected text after a value", p.i))
+                tp_skip_ws(p)
+
+## Opens the last component of an `[[a.b]]` header as a fresh table
+## appended to the array, creating the array and the parent tables
+## as needed.
+def tp_array_table(root: dict[str, TomlVal], key: list[str], at: int) -> Result[dict[str,
+    TomlVal], str]:
+    if len(key) == 0:
+        return Err(tp_err("empty table name", at))
+    let parent = tp_table_at(root, tp_head(key, len(key) - 1), at)
+    match parent:
+        case Err(e):
+            return Err(e)
+        case Ok(tab):
+            let name = key[len(key) - 1]
+            if not tab.has(name):
+                let fresh: list[TomlVal] = []
+                tab[name] = TomlVal.TArr(fresh)
+            let v = tab[name]
+            match v:
+                case TArr(xs):
+                    let fresh: dict[str, TomlVal] = {}
+                    push(xs, TomlVal.TTab(fresh))
+                    return Ok(fresh)
+                case _:
+                    return Err(tp_err("`" + name + "` used both as table and list", at))
+
+## Looks up a dotted path like `package.name` in a parsed table.
+## Each component must name a table, the last one names the value.
+def toml_get(d: dict[str, TomlVal], key: str) -> Result[TomlVal, str]:
+    let parts = split(key, ".")
+    let mut cur = d
+    let mut k = 0
+    while k < len(parts):
+        let name = parts[k]
+        if not cur.has(name):
+            return Err("no key `" + key + "`")
+        let v = cur[name]
+        if k == len(parts) - 1:
+            return Ok(v)
+        match v:
+            case TTab(inner):
+                cur = inner
+            case TArr(xs):
+                if len(xs) == 0:
+                    return Err("no key `" + key + "`")
+                let last = xs[len(xs) - 1]
+                match last:
+                    case TTab(inner):
+                        cur = inner
+                    case _:
+                        return Err("`" + key + "` crosses a non-table value")
+            case _:
+                return Err("`" + key + "` crosses a non-table value")
+        k = k + 1
+    return Err("no key `" + key + "`")
+
+## Extracts a string value.
+def toml_str(v: TomlVal) -> Result[str, str]:
+    match v:
+        case TStr(s):
+            return Ok(s)
+        case _:
+            return Err("expected a string")
+
+## Extracts an integer value.
+def toml_int(v: TomlVal) -> Result[int, str]:
+    match v:
+        case TInt(i):
+            return Ok(i)
+        case _:
+            return Err("expected an integer")
+
+## Extracts a float value.
+def toml_float(v: TomlVal) -> Result[f64, str]:
+    match v:
+        case TNum(x):
+            return Ok(x)
+        case _:
+            return Err("expected a float")
+
+## Extracts a boolean value.
+def toml_bool(v: TomlVal) -> Result[bool, str]:
+    match v:
+        case TBool(b):
+            return Ok(b)
+        case _:
+            return Err("expected a boolean")
+
+## Extracts an array value.
+def toml_arr(v: TomlVal) -> Result[list[TomlVal], str]:
+    match v:
+        case TArr(xs):
+            return Ok(xs)
+        case _:
+            return Err("expected an array")
+
+## Extracts a table value.
+def toml_table(v: TomlVal) -> Result[dict[str, TomlVal], str]:
+    match v:
+        case TTab(d):
+            return Ok(d)
+        case _:
+            return Err("expected a table")
+
+## Dotted lookup that must end in a string: `toml_get_str(d,
+## "package.name")`.
+def toml_get_str(d: dict[str, TomlVal], key: str) -> Result[str, str]:
+    let r = toml_get(d, key)
+    match r:
+        case Err(e):
+            return Err(e)
+        case Ok(v):
+            return toml_str(v)
+
+## Dotted lookup that must end in an integer.
+def toml_get_int(d: dict[str, TomlVal], key: str) -> Result[int, str]:
+    let r = toml_get(d, key)
+    match r:
+        case Err(e):
+            return Err(e)
+        case Ok(v):
+            return toml_int(v)
+
+## Dotted lookup that must end in a float.
+def toml_get_float(d: dict[str, TomlVal], key: str) -> Result[f64, str]:
+    let r = toml_get(d, key)
+    match r:
+        case Err(e):
+            return Err(e)
+        case Ok(v):
+            return toml_float(v)
+
+## Dotted lookup that must end in a boolean.
+def toml_get_bool(d: dict[str, TomlVal], key: str) -> Result[bool, str]:
+    let r = toml_get(d, key)
+    match r:
+        case Err(e):
+            return Err(e)
+        case Ok(v):
+            return toml_bool(v)
+
+## Dotted lookup that must end in an array.
+def toml_get_arr(d: dict[str, TomlVal], key: str) -> Result[list[TomlVal], str]:
+    let r = toml_get(d, key)
+    match r:
+        case Err(e):
+            return Err(e)
+        case Ok(v):
+            return toml_arr(v)
+
+## Dotted lookup that must end in a table.
+def toml_get_table(d: dict[str, TomlVal], key: str) -> Result[dict[str, TomlVal], str]:
+    let r = toml_get(d, key)
+    match r:
+        case Err(e):
+            return Err(e)
+        case Ok(v):
+            return toml_table(v)

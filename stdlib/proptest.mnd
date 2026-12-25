@@ -1,0 +1,202 @@
+##! Property-based tests over the deterministic MINSTD generator:
+##! a property receives generated inputs from a seed and must hold
+##! for all of them. When it fails, the module shrinks the
+##! counterexample - removing list elements and halving numbers
+##! toward zero - and reports the smaller input that still fails.
+##! Everything is plain integer math over the seeded stream, so the
+##! same seed gives the same inputs, the same shrink and the same
+##! report on both engines and every platform.
+
+from random import rng_new, rng_range, rng_choice
+
+## Outcome of one property run.
+struct PropRes:
+    ## Property name as given by the caller.
+    name: str
+    ## True when every run passed.
+    ok: bool
+    ## Seed the property ran with.
+    seed: int
+    ## Number of runs attempted.
+    runs: int
+    ## Number of the failing run, -1 when all passed.
+    fail_run: int
+    ## Smallest failing input found by the shrink, formatted.
+    input: str
+
+## One halving step toward zero: the sign survives, the magnitude
+## halves. Magnitude-based, so it never divides a negative value
+## and stays identical on both engines.
+def prop_half(x: int) -> int:
+    let m = abs(x)
+    let h = m / 2
+    if x < 0:
+        return -h
+    return h
+
+## Shrinks a failing integer: halves toward zero while the property
+## keeps failing, then walks back by one while it still fails.
+## Returns the smallest failing value found.
+def prop_shrink_int(f: fn(int) -> bool, x: int) -> int:
+    let mut best = x
+    while best != 0:
+        let cand = prop_half(best)
+        if f(cand):
+            break
+        best = cand
+    while best != 0:
+        let mut step = 1
+        if best < 0:
+            step = -1
+        if f(best - step):
+            break
+        best = best - step
+    return best
+
+## A copy of xs without the element at `i`.
+def prop_drop_at(xs: list[int], i: int) -> list[int]:
+    let mut out: list[int] = []
+    let mut k = 0
+    while k < len(xs):
+        if k != i:
+            push(out, xs[k])
+        k = k + 1
+    return out
+
+## A copy of xs with the element at `i` replaced by `v`.
+def prop_set_at(xs: list[int], i: int, v: int) -> list[int]:
+    let mut out: list[int] = []
+    let mut k = 0
+    while k < len(xs):
+        if k == i:
+            push(out, v)
+        else:
+            push(out, xs[k])
+        k = k + 1
+    return out
+
+## Shrinks a failing list of integers: first removes elements while
+## the property keeps failing, then halves each element toward
+## zero the same way.
+def prop_shrink_list(f: fn(list[int]) -> bool, xs: list[int]) -> list[int]:
+    let mut cur = xs
+    let mut changed = true
+    while changed:
+        changed = false
+        let mut i = 0
+        while i < len(cur):
+            let cand = prop_drop_at(cur, i)
+            if f(cand):
+                i = i + 1
+            else:
+                cur = cand
+                changed = true
+    let mut vi = 0
+    while vi < len(cur):
+        let mut v = cur[vi]
+        while v != 0:
+            let cand_v = prop_half(v)
+            let cand = prop_set_at(cur, vi, cand_v)
+            if f(cand):
+                break
+            v = cand_v
+            cur = cand
+        vi = vi + 1
+    return cur
+
+## A copy of s without the character at `i`.
+def prop_drop_char(s: str, i: int) -> str:
+    let mut out = ""
+    let mut k = 0
+    while k < len(s):
+        if k != i:
+            out = out + substr(s, k, 1)
+        k = k + 1
+    return out
+
+## Shrinks a failing string by removing characters while the
+## property keeps failing.
+def prop_shrink_str(f: fn(str) -> bool, s: str) -> str:
+    let mut cur = s
+    let mut changed = true
+    while changed:
+        changed = false
+        let mut i = 0
+        while i < len(cur):
+            let cand = prop_drop_char(cur, i)
+            if f(cand):
+                i = i + 1
+            else:
+                cur = cand
+                changed = true
+    return cur
+
+## Runs `f` over `runs` generated integers in [-1024, 1024]. On the
+## first failure the input is shrunk and the result carries it;
+## every run of the same seed touches the same inputs.
+def prop_int(name: str, seed: int, runs: int, f: fn(int) -> bool) -> PropRes:
+    let r = rng_new(seed)
+    let mut k = 0
+    while k < runs:
+        let x = rng_range(r, -1024, 1025)
+        if not f(x):
+            let small = prop_shrink_int(f, x)
+            return PropRes{name: name, ok: false, seed: seed, runs: runs, fail_run: k + 1,
+                input: str(small)}
+        k = k + 1
+    return PropRes{name: name, ok: true, seed: seed, runs: runs, fail_run: -1, input: ""}
+
+## Runs `f` over `runs` generated lists: length 0..8, elements in
+## [-100, 100]. Failing lists shrink to the smallest still-failing
+## form the shrink can reach.
+def prop_list_int(name: str, seed: int, runs: int, f: fn(list[int]) -> bool) -> PropRes:
+    let r = rng_new(seed)
+    let mut k = 0
+    while k < runs:
+        let n = rng_range(r, 0, 9)
+        let mut xs: list[int] = []
+        let mut i = 0
+        while i < n:
+            push(xs, rng_range(r, -100, 101))
+            i = i + 1
+        if not f(xs):
+            let small = prop_shrink_list(f, xs)
+            return PropRes{name: name, ok: false, seed: seed, runs: runs, fail_run: k + 1,
+                input: str(small)}
+        k = k + 1
+    return PropRes{name: name, ok: true, seed: seed, runs: runs, fail_run: -1, input: ""}
+
+## Runs `f` over `runs` generated strings: length 0..12 over the
+## two-letter alphabet `a`/`b`. Failing strings shrink by
+## character removal.
+def prop_str(name: str, seed: int, runs: int, f: fn(str) -> bool) -> PropRes:
+    let r = rng_new(seed)
+    let mut k = 0
+    while k < runs:
+        let n = rng_range(r, 0, 13)
+        let mut s = ""
+        let mut i = 0
+        while i < n:
+            s = s + rng_choice[str](r, ["a", "b"])
+            i = i + 1
+        if not f(s):
+            let small = prop_shrink_str(f, s)
+            return PropRes{name: name, ok: false, seed: seed, runs: runs, fail_run: k + 1,
+                input: "\"" + small + "\""}
+        k = k + 1
+    return PropRes{name: name, ok: true, seed: seed, runs: runs, fail_run: -1, input: ""}
+
+## One ready-to-print line: `ok <name>` or
+## `FAIL <name>: run N, seed S, input X`.
+def prop_line(r: PropRes) -> str:
+    if r.ok:
+        return "ok " + r.name
+    return "FAIL " + r.name + ": run " + str(r.fail_run) + ", seed " + str(
+        r.seed) + ", input " + r.input
+
+## True when every result in the list passed.
+def prop_all_ok(rs: list[PropRes]) -> bool:
+    for r in rs:
+        if not r.ok:
+            return false
+    return true

@@ -1,0 +1,153 @@
+##! Lexical path handling over strings and lists: join, split,
+##! normalize and convert between absolute and relative forms.
+##! Nothing touches the file system, so every function is
+##! deterministic and identical on both engines. The separator is
+##! always `/`; Windows drive letters are treated as ordinary
+##! components.
+
+## True when the path starts with `/`.
+def path_is_abs(p: str) -> bool:
+    return len(p) > 0 and substr(p, 0, 1) == "/"
+
+## Splits a path into components; empty components from repeated
+## or trailing slashes are dropped, so `a//b/` splits into
+## `[a, b]`. An absolute path keeps no empty first component.
+def path_split(p: str) -> list[str]:
+    let mut out: list[str] = []
+    for part in split(p, "/"):
+        if part != "":
+            push(out, part)
+    return out
+
+## Joins components with `/`, skipping empty ones; an absolute
+## component starts a new absolute path. `path_join(["a", "b"])`
+## is `a/b`, `path_join(["a", "/b"])` is `/b`.
+def path_join(parts: list[str]) -> str:
+    let mut out = ""
+    let mut abs = false
+    for part in parts:
+        if part == "":
+            continue
+        if path_is_abs(part):
+            out = part
+            abs = true
+        elif out == "":
+            out = part
+        else:
+            out = out + "/" + part
+    if abs and not path_is_abs(out):
+        out = "/" + out
+    return out
+
+## Collapses repeated slashes and `.` components; `..` removes the
+## previous component. Leading `..` on a relative path and `..`
+## after the root of an absolute path are kept, because there is
+## nothing above them to remove.
+def path_norm(p: str) -> str:
+    let parts = path_split(p)
+    let mut out: list[str] = []
+    for part in parts:
+        if part == ".":
+            continue
+        if part == "..":
+            if len(out) > 0 and out[len(out) - 1] != "..":
+                pop(out)
+            elif path_is_abs(p):
+                continue
+            else:
+                push(out, part)
+        else:
+            push(out, part)
+    let joined = path_join(out)
+    if path_is_abs(p) and joined != "" and not path_is_abs(joined):
+        return "/" + joined
+    return joined
+
+## Last component of a path: `a/b/c.txt` gives `c.txt`, `a/b/`
+## gives `b`, a bare file name gives itself.
+def path_base(p: str) -> str:
+    let parts = path_split(p)
+    if len(parts) == 0:
+        return ""
+    return parts[len(parts) - 1]
+
+## Everything before the last component: `a/b/c.txt` gives `a/b`.
+## A file with no directory gives `.`.
+def path_dir(p: str) -> str:
+    let parts = path_split(p)
+    let mut n = len(parts) - 1
+    if n < 0:
+        return "."
+    let mut out: list[str] = []
+    let mut i = 0
+    while i < n:
+        push(out, parts[i])
+        i = i + 1
+    let joined = path_join(out)
+    if path_is_abs(p):
+        if joined == "":
+            return "/"
+        return joined
+    if joined == "":
+        return "."
+    return joined
+
+## Offset of the last dot in the base name, or -1 when the base
+## name has no dot or starts with one (`.hidden`).
+def path_dot(p: str) -> int:
+    let base = path_base(p)
+    let mut i = len(base) - 1
+    while i > 0:
+        if substr(base, i, 1) == ".":
+            return i
+        i = i - 1
+    return -1
+
+## Extension without the dot: `a/c.tar.gz` gives `gz`. A base name
+## that starts with a dot (`.hidden`) or has no dot counts as no
+## extension and gives an empty string.
+def path_ext(p: str) -> str:
+    let i = path_dot(p)
+    if i < 0:
+        return ""
+    let base = path_base(p)
+    return substr(base, i + 1, len(base) - i - 1)
+
+## Base name without the extension: `a/c.tar.gz` gives `c.tar`.
+def path_stem(p: str) -> str:
+    let i = path_dot(p)
+    let base = path_base(p)
+    if i < 0:
+        return base
+    return substr(base, 0, i)
+
+## Turns `p` into an absolute form against the base directory:
+## a relative path is joined with `base` and normalized, an
+## absolute path is only normalized. Both arguments are plain
+## strings; no file system access happens.
+def path_abs(p: str, base: str) -> str:
+    if path_is_abs(p):
+        return path_norm(p)
+    return path_norm(path_join([base, p]))
+
+## Relative path from `base` to `p`, computed on components: the
+## shared prefix is dropped and one `..` is emitted per remaining
+## base component. Works for absolute and relative inputs alike;
+## when both are mixed, the result stays lexical.
+def path_rel(p: str, base: str) -> str:
+    let a = path_split(path_norm(p))
+    let b = path_split(path_norm(base))
+    let mut common = 0
+    while common < len(a) and common < len(b) and a[common] == b[common]:
+        common = common + 1
+    let mut out: list[str] = []
+    let mut i = common
+    while i < len(b):
+        push(out, "..")
+        i = i + 1
+    while common < len(a):
+        push(out, a[common])
+        common = common + 1
+    if len(out) == 0:
+        return "."
+    return path_join(out)

@@ -1,0 +1,36 @@
+import iter
+
+def main():
+    let xs = [1, 2, 3, 4, 5]
+    print(iter.iter_map_int(xs, fn(x: int) -> int: return x * x))
+    print(iter.iter_filter_int(xs, fn(x: int) -> bool: return x % 2 == 1))
+    print(iter.iter_reduce_int(xs, 0, fn(a: int, b: int) -> int: return a + b))
+    print(iter.iter_reduce_int(xs, 1, fn(a: int, b: int) -> int: return a * b))
+    print(iter.iter_reduce_int([], 7, fn(a: int, b: int) -> int: return a + b))
+    let acc: list[str] = []
+    iter.iter_each_int(xs, fn(x: int) -> nil: push(acc, "v" + str(x)))
+    print(acc)
+    let words: list[str] = ["alpha", "beta", "long-word"]
+    print(iter.iter_map_str(words, fn(s: str) -> str: return s.upper()))
+    print(iter.iter_filter_str(words, fn(s: str) -> bool: return len(s) > 5))
+    print(iter.iter_reduce_str(words, "", fn(a: str, b: str) -> str: return a + "|" + b))
+    let flags: list[str] = []
+    iter.iter_each_str(words, fn(s: str) -> nil: push(flags, str(len(s))))
+    print(flags)
+    let rates = [0.5, 1.5, 2.5]
+    print(iter.iter_map_f64(rates, fn(x: f64) -> f64: return x * 2.0))
+    print(iter.iter_filter_f64(rates, fn(x: f64) -> bool: return x > 1.0))
+    print(iter.iter_reduce_f64(rates, 0.0, fn(a: f64, b: f64) -> f64: return a + b))
+    print(iter.iter_take[int](xs, 2))
+    print(iter.iter_take[int](xs, 0))
+    print(iter.iter_take[int](xs, 99))
+    print(iter.iter_drop[int](xs, 2))
+    print(iter.iter_drop[int](xs, 0))
+    print(iter.iter_drop[int](xs, 99))
+    print(iter.iter_chunks[int](xs, 2))
+    print(iter.iter_chunks[int](xs, 99))
+    print(iter.iter_chunks[str](words, 2))
+    print(iter.iter_flat[int]([ [1, 2], [], [3, 4, 5]]))
+    print(iter.iter_flat[str](iter.iter_chunks[str](words, 2)))
+
+main()

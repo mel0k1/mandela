@@ -1,0 +1,53 @@
+import proptest
+
+def nonzero(x: int) -> bool:
+    return x != 0
+
+def under100(x: int) -> bool:
+    return x < 100
+
+def even(x: int) -> bool:
+    return x % 2 == 0
+
+def no_neg(xs: list[int]) -> bool:
+    for x in xs:
+        if x < 0:
+            return false
+    return true
+
+def sorted_asc(xs: list[int]) -> bool:
+    let mut i = 1
+    while i < len(xs):
+        if xs[i] < xs[i - 1]:
+            return false
+        i = i + 1
+    return true
+
+def no_b(s: str) -> bool:
+    return not s.contains("b")
+
+def main():
+    let r1 = proptest.prop_int("nonzero", 42, 200, fn(x: int) -> bool: return nonzero(x))
+    print(proptest.prop_line(r1))
+    let r2 = proptest.prop_int("under100", 42, 200, fn(x: int) -> bool: return under100(x))
+    print(proptest.prop_line(r2))
+    let r3 = proptest.prop_int("even", 7, 50, fn(x: int) -> bool: return even(x))
+    print(proptest.prop_line(r3))
+    let r4 = proptest.prop_list_int("no-neg", 42, 100, fn(xs: list[int]) -> bool: return no_neg(xs))
+    print(proptest.prop_line(r4))
+    let r5 = proptest.prop_list_int("sorted", 42, 100, fn(xs: list[
+        int]) -> bool: return sorted_asc(xs))
+    print(proptest.prop_line(r5))
+    let r6 = proptest.prop_str("no-b", 42, 100, fn(s: str) -> bool: return no_b(s))
+    print(proptest.prop_line(r6))
+    print(proptest.prop_all_ok([r1, r2, r3, r4, r5, r6]))
+    print(proptest.prop_all_ok([r1, r2]))
+    let r7 = proptest.prop_int("under100", 42, 200, fn(x: int) -> bool: return under100(x))
+    print(proptest.prop_line(r7))
+    print(proptest.prop_line(r7) == proptest.prop_line(r2))
+    let r8 = proptest.prop_int("under100", 43, 200, fn(x: int) -> bool: return under100(x))
+    print(proptest.prop_line(r8))
+    let r9 = proptest.prop_int("nonzero", 1, 1, fn(x: int) -> bool: return nonzero(x))
+    print(proptest.prop_line(r9))
+
+main()

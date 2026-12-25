@@ -1,0 +1,120 @@
+##! List iteration as free functions over the builtins: `map`,
+##! `filter`, `reduce` and `each` come in `int`, `str` and `f64`
+##! flavors because function-typed parameters do not substitute
+##! inside generic code yet (SPEC §30, lifting it is a v3.0
+##! language item). `take`, `drop`, `chunks` and `flat` carry no
+##! function parameters and are generic. Every function returns a
+##! new list and never mutates the input; counts outside the list
+##! length are clamped.
+
+## Applies `f` to every element and collects the results in order.
+def iter_map_int(xs: list[int], f: fn(int) -> int) -> list[int]:
+    return map(xs, f)
+
+## Keeps the elements for which `f` returns true, order preserved.
+def iter_filter_int(xs: list[int], f: fn(int) -> bool) -> list[int]:
+    return filter(xs, f)
+
+## Folds xs left to right: acc starts at `init`, each element
+## updates it with `f(acc, x)`. An empty list returns `init`.
+def iter_reduce_int(xs: list[int], init: int, f: fn(int, int) -> int) -> int:
+    let mut acc = init
+    for x in xs:
+        acc = f(acc, x)
+    return acc
+
+## Calls `f` for every element; meant for side effects like
+## appending to a shared list. Returns nil.
+def iter_each_int(xs: list[int], f: fn(int) -> nil) -> nil:
+    for x in xs:
+        f(x)
+    return
+
+## Applies `f` to every element of a string list.
+def iter_map_str(xs: list[str], f: fn(str) -> str) -> list[str]:
+    return map(xs, f)
+
+## Keeps the string elements for which `f` returns true.
+def iter_filter_str(xs: list[str], f: fn(str) -> bool) -> list[str]:
+    return filter(xs, f)
+
+## Folds a string list left to right.
+def iter_reduce_str(xs: list[str], init: str, f: fn(str, str) -> str) -> str:
+    let mut acc = init
+    for x in xs:
+        acc = f(acc, x)
+    return acc
+
+## Calls `f` for every string element.
+def iter_each_str(xs: list[str], f: fn(str) -> nil) -> nil:
+    for x in xs:
+        f(x)
+    return
+
+## Applies `f` to every element of a float list.
+def iter_map_f64(xs: list[f64], f: fn(f64) -> f64) -> list[f64]:
+    return map(xs, f)
+
+## Keeps the float elements for which `f` returns true.
+def iter_filter_f64(xs: list[f64], f: fn(f64) -> bool) -> list[f64]:
+    return filter(xs, f)
+
+## Folds a float list left to right.
+def iter_reduce_f64(xs: list[f64], init: f64, f: fn(f64, f64) -> f64) -> f64:
+    let mut acc = init
+    for x in xs:
+        acc = f(acc, x)
+    return acc
+
+## Calls `f` for every float element.
+def iter_each_f64(xs: list[f64], f: fn(f64) -> nil) -> nil:
+    for x in xs:
+        f(x)
+    return
+
+## First `n` elements; more than the length yields the whole list,
+## zero or less yields an empty list.
+def iter_take[T](xs: list[T], n: int) -> list[T]:
+    let mut out: list[T] = []
+    let mut i = 0
+    while i < n and i < len(xs):
+        push(out, xs[i])
+        i = i + 1
+    return out
+
+## Everything after the first `n` elements; more than the length
+## yields an empty list, zero or less yields the whole list.
+def iter_drop[T](xs: list[T], n: int) -> list[T]:
+    let mut out: list[T] = []
+    let mut i = n
+    if i < 0:
+        i = 0
+    while i < len(xs):
+        push(out, xs[i])
+        i = i + 1
+    return out
+
+## Splits xs into chunks of `n` elements; the last chunk carries
+## the remainder. `n` below one is an error.
+def iter_chunks[T](xs: list[T], n: int) -> list[list[T]]:
+    if n < 1:
+        fatal("iter: chunk size must be positive")
+    let mut out: list[list[T]] = []
+    let mut i = 0
+    while i < len(xs):
+        let mut part: list[T] = []
+        let mut k = 0
+        while k < n and i + k < len(xs):
+            push(part, xs[i + k])
+            k = k + 1
+        push(out, part)
+        i = i + n
+    return out
+
+## Concatenates a list of lists in order.
+def iter_flat[T](xs: list[list[T]]) -> list[T]:
+    let mut out: list[T] = []
+    for part in xs:
+        for x in part:
+            push(out, x)
+    return out

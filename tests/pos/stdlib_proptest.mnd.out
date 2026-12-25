@@ -1,0 +1,12 @@
+ok nonzero
+FAIL under100: run 2, seed 42, input 100
+FAIL even: run 1, seed 7, input 837
+FAIL no-neg: run 1, seed 42, input [-1]
+FAIL sorted: run 1, seed 42, input [0, -1]
+FAIL no-b: run 1, seed 42, input "b"
+false
+false
+FAIL under100: run 2, seed 42, input 100
+true
+FAIL under100: run 3, seed 43, input 100
+ok nonzero

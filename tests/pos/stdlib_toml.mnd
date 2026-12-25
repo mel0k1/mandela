@@ -1,0 +1,130 @@
+import toml
+from toml import TomlVal
+
+const L1: str = "# manifest\n[package]\nname = \"demo\"\nversion = \"1.2.0\"\nrate = 0.5\nuse_x = true\nlim = 1_000\nneg = -7\n"
+const L2: str = "flags = [1, 2, 3]\nempty = []\nmulti = [\n    \"a\",\n    \"b\",\n]\nnested = [\"x\", [\"y\", 2]]\ninline = { a = 1, b = \"two\" }\n\n"
+const L3: str = "[dependencies.jsonkit]\nversion = \"^1.2\"\ngit = \"ssh\"\n\n[dependencies.other]\nversion = \"0.1.0\"\n\n"
+const L4: str = "[[targets]]\nname = \"a\"\n\n[[targets]]\nname = \"b\"\n"
+
+def read(d: dict[str, TomlVal]) -> Result[str, str]:
+    let name = toml.toml_get_str(d, "package.name") ?
+    match toml.toml_get_int(d, "package.lim"):
+        case Err(e):
+            return Err(e)
+        case Ok(lim):
+            return Ok(name + "/" + str(lim))
+
+def main():
+    let src = L1 + L2 + L3 + L4
+    match toml.toml_parse(src):
+        case Err(e):
+            print("ERR " + e)
+        case Ok(d):
+            print(toml.toml_get_str(d, "package.name"))
+            print(toml.toml_get_str(d, "package.version"))
+            print(toml.toml_get_float(d, "package.rate"))
+            print(toml.toml_get_bool(d, "package.use_x"))
+            print(toml.toml_get_int(d, "package.lim"))
+            print(toml.toml_get_int(d, "package.neg"))
+            match toml.toml_get_arr(d, "package.flags"):
+                case Err(e):
+                    print(e)
+                case Ok(xs):
+                    print(len(xs))
+                    print(toml.toml_int(xs[0]))
+            match toml.toml_get_arr(d, "package.empty"):
+                case Err(e):
+                    print(e)
+                case Ok(xs):
+                    print(len(xs))
+            match toml.toml_get_arr(d, "package.multi"):
+                case Err(e):
+                    print(e)
+                case Ok(xs):
+                    print(len(xs))
+                    match toml.toml_str(xs[1]):
+                        case Err(e):
+                            print(e)
+                        case Ok(s):
+                            print(s)
+            match toml.toml_get_arr(d, "package.nested"):
+                case Err(e):
+                    print(e)
+                case Ok(xs):
+                    match toml.toml_arr(xs[1]):
+                        case Err(e):
+                            print(e)
+                        case Ok(inner):
+                            print(len(inner))
+                            print(toml.toml_int(inner[1]))
+            match toml.toml_get_table(d, "package.inline"):
+                case Err(e):
+                    print(e)
+                case Ok(t):
+                    print(toml.toml_get_int(t, "a"))
+                    print(toml.toml_get_str(t, "b"))
+            print(toml.toml_get_str(d, "dependencies.jsonkit.version"))
+            print(toml.toml_get_str(d, "dependencies.other.version"))
+            match toml.toml_get_arr(d, "targets"):
+                case Err(e):
+                    print(e)
+                case Ok(xs):
+                    print(len(xs))
+                    match toml.toml_table(xs[1]):
+                        case Err(e):
+                            print(e)
+                        case Ok(t):
+                            print(toml.toml_get_str(t, "name"))
+            print(read(d))
+    match toml.toml_parse("x = \"a\\n\\t\\u0041\\\"b\\\"\\\\\""):
+        case Err(e):
+            print(e)
+        case Ok(d):
+            print(toml.toml_get_str(d, "x"))
+    match toml.toml_parse("x = 'raw \"str\"'"):
+        case Err(e):
+            print(e)
+        case Ok(d):
+            print(toml.toml_get_str(d, "x"))
+    match toml.toml_parse("a.b.c = 7"):
+        case Err(e):
+            print(e)
+        case Ok(d):
+            print(toml.toml_get_int(d, "a.b.c"))
+    match toml.toml_parse("[t]\nk = 1\n[t]\nj = 2\n"):
+        case Err(e):
+            print(e)
+        case Ok(d):
+            match toml.toml_get_table(d, "t"):
+                case Err(e):
+                    print(e)
+                case Ok(t):
+                    match toml.toml_get_int(t, "k"):
+                        case Err(e):
+                            print(e)
+                        case Ok(a):
+                            match toml.toml_get_int(t, "j"):
+                                case Err(e):
+                                    print(e)
+                                case Ok(b):
+                                    print(a + b)
+    print(toml.toml_parse("x = "))
+    print(toml.toml_parse("[a"))
+    print(toml.toml_parse("x = \"unterminated"))
+    print(toml.toml_parse("x = \"a\\qb\""))
+    print(toml.toml_parse("= 1"))
+    print(toml.toml_parse("x y"))
+    print(toml.toml_parse("x = tru"))
+    match toml.toml_parse("[a]\nb = 1"):
+        case Err(e):
+            print(e)
+        case Ok(d):
+            print(toml.toml_get(d, "a.c"))
+            match toml.toml_get(d, "a.b"):
+                case Err(e):
+                    print(e)
+                case Ok(v):
+                    print(toml.toml_int(v))
+                    print(toml.toml_str(v))
+
+main()

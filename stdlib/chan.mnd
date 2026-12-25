@@ -1,0 +1,145 @@
+##! MPMC channels over `Mutex` and `Atomic`: a capacity-limited
+##! FIFO queue shared by any number of producers and consumers.
+##! `chan_send` blocks while the queue is full, `chan_recv` blocks
+##! while it is empty, and `chan_close` flips a flag that every
+##! waiting call polls with the lock released, so a close always
+##! wakes the readers and nobody waits on a dead channel. Mandela
+##! has no sleep, so blocking is a polling loop - the lock is
+##! released between checks, which keeps short tests deterministic
+##! on both engines.
+
+## A channel handle. All fields are implementation details;
+## build channels with `chan_new` and talk through the functions.
+struct Chan[T]:
+    ## Guard for the queue state; take it for every check.
+    m: Mutex
+    ## Queued values; the live window starts at `head`.
+    xs: list[T]
+    ## Index of the next value to receive.
+    head: int
+    ## Closed flag: 0 open, 1 closed.
+    closed: Atomic
+    ## Queue limit; 0 means unbounded.
+    cap: int
+
+## Builds a channel. `cap` bounds how many values may sit in the
+## queue before senders block; 0 makes the queue unbounded.
+def chan_new[T](cap: int) -> Chan[T]:
+    let xs: list[T] = []
+    return Chan[T]{m: mutex_new(), xs: xs, head: 0, closed: atomic_new(0), cap: cap}
+
+## Number of values waiting in the queue.
+def chan_len[T](c: Chan[T]) -> int:
+    return len(c.xs) - c.head
+
+## True after `chan_close`; the flag stays observable without
+## taking the lock, which is what unblocks the readers.
+def chan_is_closed[T](c: Chan[T]) -> bool:
+    return atomic_get(c.closed) == 1
+
+## Drops the consumed prefix once it dominates the storage, the
+## same compaction the collections queue uses.
+def chan_compact[T](c: Chan[T]):
+    if c.head > 64 and c.head * 2 > len(c.xs):
+        let mut rest: list[T] = []
+        let mut i = c.head
+        while i < len(c.xs):
+            push(rest, c.xs[i])
+            i = i + 1
+        c.xs = rest
+        c.head = 0
+
+## Puts `v` at the back of the queue and returns true. Blocks while
+## the queue holds `cap` values; returns false without sending when
+## the channel is closed.
+def chan_send[T](c: Chan[T], v: T) -> bool:
+    while true:
+        unsafe:
+            mutex_lock(c.m)
+        if atomic_get(c.closed) == 1:
+            unsafe:
+                mutex_unlock(c.m)
+            return false
+        if c.cap == 0 or len(c.xs) - c.head < c.cap:
+            push(c.xs, v)
+            unsafe:
+                mutex_unlock(c.m)
+            return true
+        unsafe:
+            mutex_unlock(c.m)
+
+## Like `chan_send` without blocking: false when the queue is full
+## or the channel is closed, true when the value landed.
+def chan_try_send[T](c: Chan[T], v: T) -> bool:
+    unsafe:
+        mutex_lock(c.m)
+    if atomic_get(c.closed) == 1:
+        unsafe:
+            mutex_unlock(c.m)
+        return false
+    if c.cap != 0 and len(c.xs) - c.head >= c.cap:
+        unsafe:
+            mutex_unlock(c.m)
+        return false
+    push(c.xs, v)
+    unsafe:
+        mutex_unlock(c.m)
+    return true
+
+## Takes the front value: `Ok(v)` in FIFO order. Blocks while the
+## queue is empty; `Err("closed")` once the channel is closed and
+## drained.
+def chan_recv[T](c: Chan[T]) -> Result[T, str]:
+    while true:
+        unsafe:
+            mutex_lock(c.m)
+        if c.head < len(c.xs):
+            let v = c.xs[c.head]
+            c.head = c.head + 1
+            chan_compact[T](c)
+            unsafe:
+                mutex_unlock(c.m)
+            return Ok(v)
+        if atomic_get(c.closed) == 1:
+            unsafe:
+                mutex_unlock(c.m)
+            return Err("closed")
+        unsafe:
+            mutex_unlock(c.m)
+
+## Like `chan_recv` without blocking: `Ok(v)`, `Err("empty")` while
+## the queue is empty and open, `Err("closed")` once closed and
+## drained.
+def chan_try_recv[T](c: Chan[T]) -> Result[T, str]:
+    unsafe:
+        mutex_lock(c.m)
+    if c.head < len(c.xs):
+        let v = c.xs[c.head]
+        c.head = c.head + 1
+        chan_compact[T](c)
+        unsafe:
+            mutex_unlock(c.m)
+        return Ok(v)
+    let open = atomic_get(c.closed) == 0
+    unsafe:
+        mutex_unlock(c.m)
+    if open:
+        return Err("empty")
+    return Err("closed")
+
+## Closes the channel: sends fail with false, readers drain the
+## rest and then get `Err("closed")`. Returns true when this call
+## did the closing, false when the channel was closed already.
+def chan_close[T](c: Chan[T]) -> bool:
+    if atomic_get(c.closed) == 1:
+        return false
+    unsafe:
+        mutex_lock(c.m)
+    if atomic_get(c.closed) == 1:
+        unsafe:
+            mutex_unlock(c.m)
+        return false
+    atomic_set(c.closed, 1)
+    unsafe:
+        mutex_unlock(c.m)
+    return true

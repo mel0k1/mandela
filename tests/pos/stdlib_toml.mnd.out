@@ -1,0 +1,34 @@
+Result.Ok("demo")
+Result.Ok("1.2.0")
+Result.Ok(0.5)
+Result.Ok(true)
+Result.Ok(1000)
+Result.Ok(-7)
+3
+Result.Ok(1)
+0
+2
+b
+2
+Result.Ok(2)
+Result.Ok(1)
+Result.Ok("two")
+Result.Ok("^1.2")
+Result.Ok("0.1.0")
+2
+Result.Ok("b")
+Result.Ok("demo/1000")
+Result.Ok("a\n\tA\"b\"\\")
+Result.Ok("raw \"str\"")
+Result.Ok(7)
+3
+Result.Err("at 4: expected a value")
+Result.Err("at 2: expected `]`")
+Result.Err("at 4: unterminated string")
+Result.Err("at 7: unknown escape \\q")
+Result.Err("at 0: expected a key")
+Result.Err("at 2: expected `=` after a key")
+Result.Err("at 4: expected a value")
+Result.Err("no key `a.c`")
+Result.Ok(1)
+Result.Err("expected a string")

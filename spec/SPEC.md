@@ -2416,3 +2416,101 @@ wrappers. `log_line(level, msg)` is the pure formatter, producing
 timestamps: two engines emit byte-identical stderr, which the test
 legs rely on — log legs therefore use `eprint` output only, so the
 merged stdout/stderr capture stays order-deterministic.
+
+## 37. The third stdlib round: toml, path, iter, chan, proptest, and the test runner (v2.5.0)
+
+The third additive release under the frozen core. Two checker defects
+are corrected along the way; both made the checker reject valid
+programs or warn about valid code, so no accepted program changes
+meaning.
+
+### 37.1 Checker defect fixes
+
+First, type annotations of the form `fn(list[int]) -> bool` were
+mangled in `ck_res_lengths`: the bracket of the parameter type was
+read as a top-level generic bracket, the stored parameter type became
+`fn(list[int])->in]`, and a function value of the correct type never
+matched. Function types are now normalized bracket-aware, so passing
+`fn` values with bracketed parameters between functions works, and a
+positive leg covers it. Second, a type imported with `from X import T`
+and used only inside type annotations (a plain generic struct, a
+generic struct nested in `dict[str, T]`, or an enum) did not count as
+a use, and the checker emitted a false `warning: unused import`;
+annotations now count, and a positive leg pins the byte-exact output.
+
+### 37.2 stdlib `toml`
+
+`toml` reads the TOML subset a manifest needs: table headers `[a.b]`,
+arrays of tables `[[x]]`, bare, quoted and dotted keys, basic strings
+with `\b \t \n \f \r \" \\ \uXXXX` escapes, literal strings `'...'`,
+integers with `_` separators, floats, booleans, multi-line arrays with
+comments inside, and single-line inline tables. `toml_parse(s)`
+returns `Result[dict[str, TomlVal], str]`; `TomlVal` is the recursive
+enum `TStr/TInt/TNum/TBool/TArr/TTab`, duplicate keys keep the last
+value, dates, hex integers and multi-line strings are outside the
+subset and are reported as errors with a character offset. Lookups go
+through `toml_get(d, "package.name")` plus the typed getters
+`toml_get_str/int/float/bool/arr/table` and the value extractors
+`toml_str/int/float/bool/arr/table`. The parser is a recursive-descent
+cursor like the JSON one, with a depth cap of 64.
+
+### 37.3 stdlib `path`
+
+`path` is lexical path handling with no file system access, so every
+function is deterministic and identical on both engines: `path_split`,
+`path_join` (an absolute component restarts the path),
+`path_norm` (`.` collapses, `..` pops, leading `..` on a relative
+path and `..` at the root of an absolute path are kept), `path_base`,
+`path_dir` (`.` for a bare file name, `/` for the root),
+`path_dot`/`path_ext`/`path_stem` (a leading dot does not make an
+extension), `path_is_abs`, `path_abs(p, base)` and
+`path_rel(p, base)` computed on components. The separator is always
+`/`.
+
+### 37.4 stdlib `iter`
+
+`iter` wraps the list builtins as free functions. `map`/`filter`/
+`reduce`/`each` come in `int`, `str` and `f64` flavors
+(`iter_map_int`, `iter_reduce_str`, ...) because function-typed
+parameters are not yet substituted inside generic code (§30, lifting
+that is a language item, not a library one). `iter_take`,
+`iter_drop`, `iter_chunks` and `iter_flat` are generic; counts
+outside the length are clamped, `iter_chunks` panics on a size below
+one.
+
+### 37.5 stdlib `chan`
+
+`chan` is an MPMC FIFO channel over `Mutex` and `Atomic`:
+`chan_new[T](cap)` bounds the queue (0 is unbounded), `chan_send`
+blocks while the queue is full and returns `false` after a close,
+`chan_recv` returns values in FIFO order and `Err("closed")` once the
+channel is closed and drained, `chan_try_send`/`chan_try_recv` never
+block (`Err("empty")` while open), `chan_close` is idempotent and
+returns whether this call did the closing, `chan_len` and
+`chan_is_closed` observe the state. Mandela has no sleep, so blocking
+is a polling loop that releases the lock between checks; the closed
+flag is an `Atomic` read without the lock, which is what wakes the
+readers. The consumed head compacts like the collections queue.
+
+### 37.6 stdlib `proptest`
+
+`proptest` is property-based testing over the MINSTD stream:
+`prop_int`, `prop_list_int` and `prop_str` run `runs` generated
+inputs against a predicate and, on the first failure, shrink the
+counterexample - list elements are removed, magnitudes are halved
+toward zero with the sign kept, then single steps are tried - and
+return a `PropRes` with the property name, seed, run number and the
+formatted minimal input. `prop_line` renders `ok <name>` or
+`FAIL <name>: run N, seed S, input X`, `prop_all_ok` aggregates.
+Everything is seeded integer math, so the same seed reproduces the
+same inputs and the same report on both engines.
+
+### 37.7 The test runner flags
+
+`mandela test` learns `--list` (print the found files and the count
+without running), `--filter SUB` (keep the paths containing SUB) and
+`--last` (rerun the failures saved in the report). Every run writes
+the failed paths to the report file - `.mandela_test_last` in the
+working directory by default, overridable per run with `--report
+FILE` or via `MANDALA_TEST_REPORT` - so a `--last` after a fix
+converges and prints `no failed tests` once the report is empty.

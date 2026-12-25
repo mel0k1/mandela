@@ -1,0 +1,102 @@
+import chan
+from chan import Chan
+
+def fill(c: Chan[int], n: int) -> nil:
+    let mut i = 0
+    while i < n:
+        chan.chan_send[int](c, i)
+        i = i + 1
+    chan.chan_close[int](c)
+    return
+
+def drain(c: Chan[int], sums: list[int], counts: list[int]) -> nil:
+    let mut total = 0
+    let mut n = 0
+    while true:
+        match chan.chan_recv[int](c):
+            case Err(e):
+                if e != "closed":
+                    push(sums, -1)
+                break
+            case Ok(v):
+                total = total + v
+                n = n + 1
+    push(sums, total)
+    push(counts, n)
+    return
+
+def wake_reader(c: Chan[int]) -> nil:
+    while true:
+        match chan.chan_recv[int](c):
+            case Err(e):
+                print(e)
+                break
+            case Ok(v):
+                print(v)
+    return
+
+def main():
+    let c = chan.chan_new[int](0)
+    print(chan.chan_is_closed[int](c))
+    let h = spawn(fill, c, 100)
+    let sums: list[int] = []
+    let counts: list[int] = []
+    drain(c, sums, counts)
+    join(h)
+    print(sums[0])
+    print(counts[0])
+    print(chan.chan_len[int](c))
+    print(chan.chan_is_closed[int](c))
+    let bounded = chan.chan_new[int](3)
+    let mut sent = 0
+    let mut attempt = 0
+    while attempt < 10:
+        if chan.chan_try_send[int](bounded, attempt):
+            sent = sent + 1
+        attempt = attempt + 1
+    print(sent)
+    print(chan.chan_len[int](bounded))
+    print(chan.chan_try_send[int](bounded, 99))
+    let got: list[int] = []
+    let mut k = 0
+    while k < 10:
+        match chan.chan_try_recv[int](bounded):
+            case Err(e):
+                push(got, -1)
+            case Ok(v):
+                push(got, v)
+        k = k + 1
+    print(got)
+    print(chan.chan_len[int](bounded))
+    print(chan.chan_try_recv[int](bounded))
+    print(chan.chan_send[int](bounded, 1))
+    chan.chan_close[int](bounded)
+    print(chan.chan_is_closed[int](bounded))
+    print(chan.chan_try_send[int](bounded, 1))
+    print(chan.chan_try_recv[int](bounded))
+    print(chan.chan_send[int](bounded, 1))
+    print(chan.chan_recv[int](bounded))
+    print(chan.chan_close[int](bounded))
+    let orders = chan.chan_new[str](0)
+    chan.chan_send[str](orders, "first")
+    chan.chan_send[str](orders, "second")
+    chan.chan_send[str](orders, "third")
+    let out: list[str] = []
+    while chan.chan_len[str](orders) > 0:
+        match chan.chan_try_recv[str](orders):
+            case Ok(v):
+                push(out, v)
+            case Err(e):
+                push(out, e)
+    print(out)
+    let closed = chan.chan_new[int](0)
+    chan.chan_close[int](closed)
+    print(chan.chan_close[int](closed))
+    print(chan.chan_recv[int](closed))
+    let wake = chan.chan_new[int](0)
+    let wr = spawn(wake_reader, wake)
+    chan.chan_send[int](wake, 5)
+    chan.chan_close[int](wake)
+    join(wr)
+
+main()
