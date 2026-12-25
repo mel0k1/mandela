@@ -48,4 +48,16 @@ jobs:
           relver="$("$PWD/build/mandela-bin" version | sed 's/^Mandela v//; s/ .*//')"
           make release VERSION="$relver"
           tar -tzf "dist/mandela-v${relver}.tar.gz" >/dev/null
+
+      - name: windows cross-compile (mingw-w64, smoke under wine)
+        if: matrix.arch == 'x86-64'
+        run: |
+          sudo apt-get install -y gcc-mingw-w64-x86-64 wine
+          export CC=x86_64-w64-mingw32-gcc
+          make bootstrap
+          wine build/mandela-bin.exe version
+          wine build/mandela-bin.exe check examples/hello.mnd
+          wine build/mandela-bin.exe build examples/hello.mnd > build/hello-win.c
+          x86_64-w64-mingw32-gcc -O2 -o build/hello.exe build/hello-win.c -lm
+          wine build/hello.exe
           echo "release archive ok: dist/mandela-v${relver}.tar.gz"

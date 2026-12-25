@@ -191,27 +191,54 @@ def c_str_text(s):
 
 RUNTIME_C = r'''/* ---- Mandela runtime (v0.5) ---------------------------------- */
 #include <stdio.h>
-#include <alloca.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
 #include <ctype.h>
 #include <math.h>
-#include <sys/stat.h>
-#include <pthread.h>
-#include <time.h>
-#include <unistd.h>
-#include <sys/wait.h>
-#include <dirent.h>
 #include <errno.h>
-#include <poll.h>
-#include <signal.h>
-#include <sys/socket.h>
+#include <time.h>
+#include <pthread.h>
+#include <sys/stat.h>
+#include <dirent.h>
+#include <unistd.h>
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <malloc.h>
+#else
+#include <alloca.h>
+#include <fcntl.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <netinet/in.h>
 #include <netdb.h>
-#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#endif
+
+#ifdef _WIN32
+typedef SOCKET mnd_sock;
+#define MND_SOCK_BAD INVALID_SOCKET
+#define MND_SOCK_INT(s) ((int64_t)(intptr_t)(s))
+#define MND_INT_SOCK(i) ((mnd_sock)(intptr_t)(i))
+#define mnd_sock_close(s) closesocket((s))
+#define mnd_send(s, b, n) send((s), (const char *)(b), (int)(n), 0)
+#define mnd_recv(s, b, n) recv((s), (char *)(b), (int)(n), 0)
+#else
+typedef int mnd_sock;
+#define MND_SOCK_BAD (-1)
+#define MND_SOCK_INT(s) ((int64_t)(s))
+#define MND_INT_SOCK(i) ((mnd_sock)(i))
+#define mnd_sock_close(s) close((s))
+#define mnd_send(s, b, n) send((s), (b), (n), MSG_NOSIGNAL)
+#define mnd_recv(s, b, n) recv((s), (b), (n), 0)
+#endif
+
+static void mnd_sock_init(void);
 
 typedef struct MndStr MndStr;
 typedef struct MndList MndList;
@@ -2372,39 +2399,60 @@ static MndBytes *mnd_bytes_arg(MndValue v, const char *who) {
     return v.u.by;
 }
 
+#ifdef _WIN32
+static void mnd_sock_init(void) {
+    static int done = 0;
+    if (!done) {
+        WSADATA wd;
+        WSAStartup(MAKEWORD(2, 2), &wd);
+        done = 1;
+    }
+}
+#else
+static void mnd_sock_init(void) {
+}
+#endif
+
 static MndValue mnd_bi_tcp_listen(MndValue port) {
     int64_t p = mnd_as_i64(port);
     if (p < 0 || p > 65535)
         mnd_panic("tcp_listen: port must be in 0..65535");
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0)
+    mnd_sock_init();
+    mnd_sock fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd == MND_SOCK_BAD)
         mnd_panic("tcp_listen: socket failed");
     int one = 1;
-    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, (char *)&one, sizeof(one));
     struct sockaddr_in sa;
     memset(&sa, 0, sizeof(sa));
     sa.sin_family = AF_INET;
     sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     sa.sin_port = htons((uint16_t)p);
     if (bind(fd, (struct sockaddr *)&sa, sizeof(sa)) != 0) {
-        close(fd);
+        mnd_sock_close(fd);
         mnd_panic("tcp_listen: bind failed");
     }
     if (listen(fd, 64) != 0) {
-        close(fd);
+        mnd_sock_close(fd);
         mnd_panic("tcp_listen: listen failed");
     }
-    return mnd_int_v(fd);
+    return mnd_int_v(MND_SOCK_INT(fd));
 }
 
 static MndValue mnd_bi_tcp_accept(MndValue fdv) {
-    int fd = (int)mnd_fd_arg(fdv, "tcp_accept expects an int fd");
+    mnd_sock_init();
+    mnd_sock fd = MND_INT_SOCK(mnd_fd_arg(fdv, "tcp_accept expects an int fd"));
     for (;;) {
-        int c = (int)accept(fd, NULL, NULL);
-        if (c >= 0)
-            return mnd_int_v(c);
+        mnd_sock c = accept(fd, NULL, NULL);
+        if (c != MND_SOCK_BAD)
+            return mnd_int_v(MND_SOCK_INT(c));
+#ifdef _WIN32
+        if (WSAGetLastError() != WSAEINTR)
+            mnd_panic("tcp_accept: failed");
+#else
         if (errno != EINTR)
             mnd_panic("tcp_accept: failed");
+#endif
     }
 }
 
@@ -2421,25 +2469,31 @@ static MndValue mnd_bi_tcp_connect(MndValue host, MndValue port) {
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
     struct addrinfo *res = NULL;
+    mnd_sock_init();
     if (getaddrinfo(host.u.s->data, pstr, &hints, &res) != 0 || res == NULL)
         mnd_panic("tcp_connect: cannot resolve host");
-    int fd = -1;
+    mnd_sock fd = MND_SOCK_BAD;
     for (struct addrinfo *ai = res; ai != NULL; ai = ai->ai_next) {
         fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
-        if (fd < 0)
+        if (fd == MND_SOCK_BAD)
             continue;
         if (connect(fd, ai->ai_addr, ai->ai_addrlen) == 0)
             break;
-        close(fd);
-        fd = -1;
+        mnd_sock_close(fd);
+        fd = MND_SOCK_BAD;
     }
     freeaddrinfo(res);
-    if (fd < 0)
+    if (fd == MND_SOCK_BAD)
         mnd_panic("tcp_connect: cannot connect");
-    return mnd_int_v(fd);
+    return mnd_int_v(MND_SOCK_INT(fd));
 }
 
 static MndValue mnd_bi_unix_listen(MndValue pathv) {
+#ifdef _WIN32
+    (void)pathv;
+    mnd_panic("unix_listen is not supported on windows");
+    return mnd_nil_v();
+#endif
     if (pathv.tag != MND_STR)
         mnd_panic("unix_listen expects a str path");
     const char *p = pathv.u.s->data;
@@ -2465,6 +2519,11 @@ static MndValue mnd_bi_unix_listen(MndValue pathv) {
 }
 
 static MndValue mnd_bi_unix_connect(MndValue pathv) {
+#ifdef _WIN32
+    (void)pathv;
+    mnd_panic("unix_connect is not supported on windows");
+    return mnd_nil_v();
+#endif
     if (pathv.tag != MND_STR)
         mnd_panic("unix_connect expects a str path");
     const char *p = pathv.u.s->data;
@@ -2485,11 +2544,12 @@ static MndValue mnd_bi_unix_connect(MndValue pathv) {
 }
 
 static MndValue mnd_bi_sock_send(MndValue fdv, MndValue data) {
-    int fd = (int)mnd_fd_arg(fdv, "sock_send expects an int fd");
+    mnd_sock fd = MND_INT_SOCK(mnd_fd_arg(fdv, "sock_send expects an int fd"));
     MndBytes *b = mnd_bytes_arg(data, "sock_send expects bytes");
+    mnd_sock_init();
     size_t off = 0;
     while (off < (size_t)b->len) {
-        ssize_t r = send(fd, b->data + off, (size_t)b->len - off, MSG_NOSIGNAL);
+        ssize_t r = mnd_send(fd, b->data + off, (size_t)b->len - off);
         if (r < 0) {
             if (errno == EINTR)
                 continue;
@@ -2501,15 +2561,16 @@ static MndValue mnd_bi_sock_send(MndValue fdv, MndValue data) {
 }
 
 static MndValue mnd_bi_sock_recv(MndValue fdv, MndValue maxv) {
-    int fd = (int)mnd_fd_arg(fdv, "sock_recv expects an int fd");
+    mnd_sock fd = MND_INT_SOCK(mnd_fd_arg(fdv, "sock_recv expects an int fd"));
     int64_t mx = mnd_as_i64(maxv);
     if (mx <= 0)
         mnd_panic("sock_recv: length must be positive");
     MndBytes *b = (MndBytes *)mnd_alloc(sizeof(MndBytes));
     b->len = 0;
     b->data = (unsigned char *)mnd_alloc((size_t)mx);
+    mnd_sock_init();
     for (;;) {
-        ssize_t r = recv(fd, b->data, (size_t)mx, 0);
+        ssize_t r = mnd_recv(fd, b->data, (size_t)mx);
         if (r >= 0) {
             b->len = (int64_t)r;
             break;
@@ -2521,9 +2582,10 @@ static MndValue mnd_bi_sock_recv(MndValue fdv, MndValue maxv) {
 }
 
 static MndValue mnd_bi_sock_port(MndValue fdv) {
-    int fd = (int)mnd_fd_arg(fdv, "sock_port expects an int fd");
+    mnd_sock fd = MND_INT_SOCK(mnd_fd_arg(fdv, "sock_port expects an int fd"));
     struct sockaddr_storage ss;
-    socklen_t sl = sizeof(ss);
+    socklen_t sl = (socklen_t)sizeof(ss);
+    mnd_sock_init();
     if (getsockname(fd, (struct sockaddr *)&ss, &sl) != 0)
         mnd_panic("sock_port: getsockname failed");
     if (ss.ss_family == AF_INET)
@@ -2575,6 +2637,36 @@ static MndValue mnd_bi_fd_close(MndValue fdv) {
     return mnd_nil_v();
 }
 
+#ifdef _WIN32
+static MndValue mnd_bi_sig_watch(MndValue sig) {
+    (void)sig;
+    mnd_panic("sig_watch is not supported on windows");
+    return mnd_nil_v();
+}
+
+static MndValue mnd_bi_sig_last(void) {
+    return mnd_int_v(0);
+}
+
+static MndValue mnd_bi_sig_default(MndValue sig) {
+    (void)sig;
+    mnd_panic("sig_default is not supported on windows");
+    return mnd_nil_v();
+}
+
+static MndValue mnd_bi_raise_sig(MndValue sig) {
+    (void)sig;
+    mnd_panic("raise_sig is not supported on windows");
+    return mnd_int_v(-1);
+}
+
+static MndValue mnd_bi_pid_kill(MndValue pid, MndValue sig) {
+    (void)pid;
+    (void)sig;
+    mnd_panic("pid_kill is not supported on windows");
+    return mnd_int_v(-1);
+}
+#else
 static volatile sig_atomic_t mnd_sig_last = 0;
 
 static void mnd_sig_catcher(int sig) {
@@ -2620,6 +2712,7 @@ static MndValue mnd_bi_pid_kill(MndValue pid, MndValue sig) {
         mnd_panic("pid_kill: signal must be in 1..31");
     return mnd_int_v(kill((pid_t)p, (int)s));
 }
+#endif
 
 static void mnd_shm_name_ok(MndValue v, const char *who) {
     if (v.tag != MND_STR)
@@ -2649,6 +2742,14 @@ static MndValue mnd_bi_shm_create(MndValue name, MndValue size) {
     int64_t sz = mnd_as_i64(size);
     if (sz <= 0)
         mnd_panic("shm_create: size must be positive");
+#ifdef _WIN32
+    HANDLE h = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE,
+                                  (DWORD)(((uint64_t)sz) >> 32),
+                                  (DWORD)(sz & 0xffffffff), name.u.s->data);
+    if (h == NULL)
+        mnd_panic("shm_create: CreateFileMapping failed");
+    return mnd_int_v((int64_t)(intptr_t)h);
+#else
     int fd = shm_open(name.u.s->data, O_CREAT | O_RDWR, 0600);
     if (fd < 0)
         mnd_panic("shm_create: shm_open failed");
@@ -2657,19 +2758,28 @@ static MndValue mnd_bi_shm_create(MndValue name, MndValue size) {
         mnd_panic("shm_create: ftruncate failed");
     }
     return mnd_int_v(fd);
+#endif
 }
 
 static MndValue mnd_bi_shm_map(MndValue fdv, MndValue size, MndValue writable) {
-    int fd = (int)mnd_fd_arg(fdv, "shm_map expects an int fd");
     int64_t sz = mnd_as_i64(size);
     if (sz <= 0)
         mnd_panic("shm_map: size must be positive");
     if (writable.tag != MND_BOOL)
         mnd_panic("shm_map expects a bool writable flag");
+#ifdef _WIN32
+    HANDLE h = (HANDLE)(intptr_t)mnd_fd_arg(fdv, "shm_map expects an int fd");
+    DWORD acc = writable.u.b ? FILE_MAP_ALL_ACCESS : FILE_MAP_READ;
+    void *map = MapViewOfFile(h, acc, 0, 0, (SIZE_T)sz);
+    if (map == NULL)
+        mnd_panic("shm_map: MapViewOfFile failed");
+#else
+    int fd = (int)mnd_fd_arg(fdv, "shm_map expects an int fd");
     int prot = PROT_READ | (writable.u.b ? PROT_WRITE : 0);
     void *map = mmap(NULL, (size_t)sz, prot, MAP_SHARED, fd, 0);
     if (map == MAP_FAILED)
         mnd_panic("shm_map: mmap failed");
+#endif
     if (mnd_shm_n >= MND_SHM_CAP)
         mnd_panic("too many shared memory mappings");
     mnd_shm_reg[mnd_shm_n].addr = (int64_t)(intptr_t)map;
@@ -2681,8 +2791,13 @@ static MndValue mnd_bi_shm_map(MndValue fdv, MndValue size, MndValue writable) {
 static MndValue mnd_bi_shm_unmap(MndValue addr) {
     int64_t a = mnd_fd_arg(addr, "shm_unmap expects an int handle");
     int64_t i = mnd_shm_find(a);
+#ifdef _WIN32
+    if (!UnmapViewOfFile((void *)(intptr_t)a))
+        mnd_panic("shm_unmap: UnmapViewOfFile failed");
+#else
     if (munmap((void *)(intptr_t)a, (size_t)mnd_shm_reg[i].size) != 0)
         mnd_panic("shm_unmap: munmap failed");
+#endif
     mnd_shm_reg[i] = mnd_shm_reg[mnd_shm_n - 1];
     mnd_shm_n--;
     return mnd_nil_v();
@@ -2712,11 +2827,19 @@ static MndValue mnd_bi_shm_set_i64(MndValue addr, MndValue idx, MndValue val) {
 
 static MndValue mnd_bi_shm_unlink(MndValue name) {
     mnd_shm_name_ok(name, "shm_unlink expects a str name");
+#ifndef _WIN32
     shm_unlink(name.u.s->data);
+#endif
     return mnd_nil_v();
 }
 
 static MndValue mnd_bi_poll_read(MndValue fdv, MndValue to) {
+#ifdef _WIN32
+    (void)fdv;
+    (void)to;
+    mnd_panic("poll_read is not supported on windows");
+    return mnd_int_v(0);
+#else
     int fd = (int)mnd_fd_arg(fdv, "poll_read expects an int fd");
     int64_t t = mnd_as_i64(to);
     struct pollfd p;
@@ -2732,9 +2855,16 @@ static MndValue mnd_bi_poll_read(MndValue fdv, MndValue to) {
         if (errno != EINTR)
             mnd_panic("poll_read: failed");
     }
+#endif
 }
 
 static MndValue mnd_bi_poll_write(MndValue fdv, MndValue to) {
+#ifdef _WIN32
+    (void)fdv;
+    (void)to;
+    mnd_panic("poll_write is not supported on windows");
+    return mnd_int_v(0);
+#else
     int fd = (int)mnd_fd_arg(fdv, "poll_write expects an int fd");
     int64_t t = mnd_as_i64(to);
     struct pollfd p;
@@ -2750,9 +2880,17 @@ static MndValue mnd_bi_poll_write(MndValue fdv, MndValue to) {
         if (errno != EINTR)
             mnd_panic("poll_write: failed");
     }
+#endif
 }
 
 static MndValue mnd_bi_poll_many(MndValue reads, MndValue writes, MndValue to) {
+#ifdef _WIN32
+    (void)reads;
+    (void)writes;
+    (void)to;
+    mnd_panic("poll_many is not supported on windows");
+    return mnd_int_v(0);
+#else
     if (reads.tag != MND_LIST || writes.tag != MND_LIST)
         mnd_panic("poll_many expects two lists of int fds");
     int64_t t = mnd_as_i64(to);
@@ -2789,9 +2927,14 @@ static MndValue mnd_bi_poll_many(MndValue reads, MndValue writes, MndValue to) {
     for (int64_t j = 0; j < n2; j++)
         out[n1 + j] = mnd_int_v((pf[n1 + j].revents & (POLLOUT | POLLERR | POLLHUP)) ? 2 : 0);
     return mnd_list_lit(total, out);
+#endif
 }
 
 static MndValue mnd_bi_pipe_pair(void) {
+#ifdef _WIN32
+    mnd_panic("pipe_pair is not supported on windows");
+    return mnd_int_v(0);
+#else
     int fds[2];
     if (pipe(fds) != 0)
         mnd_panic("pipe_pair: pipe failed");
@@ -2799,6 +2942,7 @@ static MndValue mnd_bi_pipe_pair(void) {
     items[0] = mnd_int_v(fds[0]);
     items[1] = mnd_int_v(fds[1]);
     return mnd_list_lit(2, items);
+#endif
 }
 
 static MndValue mnd_bi_env_get(MndValue name) {
@@ -2813,12 +2957,81 @@ static MndValue mnd_bi_env_set(MndValue name, MndValue value) {
         mnd_panic("env_set expects a str name");
     if (value.tag != MND_STR)
         mnd_panic("env_set expects a str value");
+#ifdef _WIN32
+    size_t need = strlen(name.u.s->data) + strlen(value.u.s->data) + 2;
+    char *kv = (char *)mnd_alloc(need);
+    snprintf(kv, need, "%s=%s", name.u.s->data, value.u.s->data);
+    _putenv(kv);
+#else
     setenv(name.u.s->data, value.u.s->data, 1);
+#endif
     return mnd_nil_v();
 }
 
+#ifdef _WIN32
+static char *mnd_win_cmdline(char **av) {
+    size_t cap = 8;
+    for (int i = 0; av[i] != NULL; i++)
+        cap += strlen(av[i]) + 4;
+    char *cmd = (char *)mnd_alloc(cap);
+    size_t o = 0;
+    for (int i = 0; av[i] != NULL; i++) {
+        if (i > 0)
+            cmd[o++] = ' ';
+        cmd[o++] = '"';
+        for (const char *p = av[i]; *p; p++) {
+            if (*p == '"')
+                cmd[o++] = '\\';
+            cmd[o++] = *p;
+        }
+        cmd[o++] = '"';
+    }
+    cmd[o] = 0;
+    return cmd;
+}
+
+static int mnd_win_run(char **av, void *out_read_v, void *out_write_v) {
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    HANDLE out_read = (HANDLE)out_read_v;
+    HANDLE out_write = (HANDLE)out_write_v;
+    if (out_write != NULL) {
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdOutput = out_write;
+        si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+        si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    }
+    char *cmd = mnd_win_cmdline(av);
+    if (!CreateProcessA(NULL, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) {
+        mnd_panic("exec: CreateProcess failed");
+        return -1;
+    }
+    if (out_write != NULL)
+        CloseHandle(out_write);
+    if (out_read != NULL) {
+        DWORD n = 0;
+        char chunk[4096];
+        while (ReadFile(out_read, chunk, sizeof(chunk), &n, NULL) && n > 0) {
+            fwrite(chunk, 1, (size_t)n, stdout);
+        }
+        CloseHandle(out_read);
+    }
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 0;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    return (int)code;
+}
+#endif
+
 static MndValue mnd_bi_exec(MndValue argv) {
     char **av = mnd_argv_c(argv, "exec expects a non-empty list of strings");
+#ifdef _WIN32
+    return mnd_int_v(mnd_win_run(av, NULL, NULL));
+#else
     pid_t pid = fork();
     if (pid < 0)
         mnd_panic("exec: fork failed");
@@ -2829,10 +3042,49 @@ static MndValue mnd_bi_exec(MndValue argv) {
     int st = 0;
     waitpid(pid, &st, 0);
     return mnd_int_v(WIFEXITED(st) ? WEXITSTATUS(st) : -1);
+#endif
 }
 
 static MndValue mnd_bi_exec_capture(MndValue argv) {
     char **av = mnd_argv_c(argv, "exec_capture expects a non-empty list of strings");
+#ifdef _WIN32
+    SECURITY_ATTRIBUTES sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+    HANDLE rd = NULL, wr = NULL;
+    if (!CreatePipe(&rd, &wr, &sa, 0))
+        mnd_panic("exec_capture: CreatePipe failed");
+    SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = wr;
+    si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    char *cmd = mnd_win_cmdline(av);
+    if (!CreateProcessA(NULL, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) {
+        mnd_panic("exec_capture: CreateProcess failed");
+    }
+    CloseHandle(wr);
+    MndBuf buf = {NULL, 0, 0};
+    char chunk[4096];
+    DWORD n = 0;
+    while (ReadFile(rd, chunk, sizeof(chunk), &n, NULL) && n > 0) {
+        mnd_buf_need(&buf, (int64_t)n);
+        memcpy(buf.data + buf.len, chunk, (size_t)n);
+        buf.len += (int64_t)n;
+    }
+    CloseHandle(rd);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    mnd_buf_need(&buf, 1);
+    buf.data[buf.len] = 0;
+    return mnd_ptr_v(MND_STR, mnd_str_new(buf.data, buf.len));
+#else
     int fds[2];
     if (pipe(fds) != 0)
         mnd_panic("exec_capture: pipe failed");
@@ -2862,6 +3114,7 @@ static MndValue mnd_bi_exec_capture(MndValue argv) {
     mnd_buf_need(&buf, 1);
     buf.data[buf.len] = 0;
     return mnd_ptr_v(MND_STR, mnd_str_new(buf.data, buf.len));
+#endif
 }
 
 static int mnd_entry_cmp(const void *a, const void *b) {
