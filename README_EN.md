@@ -10,7 +10,7 @@ English | [Русский](README.md)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/mel0k1/mandela/actions/workflows/ci.yml/badge.svg)](https://github.com/mel0k1/mandela/actions/workflows/ci.yml)
-[![Stage](https://img.shields.io/badge/stage-v2.5%20stdlib-blue.svg)]()
+[![Stage](https://img.shields.io/badge/stage-v3.0%20tasks%20derive-blue.svg)]()
 [![Tests](https://img.shields.io/badge/tests-655%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
@@ -58,7 +58,9 @@ make bootstrap                            # self-hosting build
 - Closures capturing by value and `capture &mut x` with escape analysis
 - Memory without a garbage collector: arenas, bounds-checked `ptr[T]`,
   `own[T]` with use-after-free detection, `stack_alloc`, `defer`, `unsafe`
-- Threads: `spawn`/`join`, `Mutex`, `Atomic`; FFI: `extern`, `bytes`
+- Threads: `spawn`/`join`, `Mutex`, `Atomic`, `tasks` (scope, race,
+  timeout, cancellation); `@derive(show, default)` generates methods
+  from the declaration; FFI: `extern`, `bytes`
 - System: time, environment, processes with pipes, sockets, signals,
   shm, poll
 
@@ -115,6 +117,7 @@ code list lives in the [specification](spec/SPEC.md).
 ./bin/mandela build file.mnd --minsize   # -Os, stripped
 ./bin/mandela build file.mnd --freestanding --target aarch64-linux
 ./bin/mandela check file.mnd             # strict check
+./bin/mandela check dir                  # whole-directory check in one pass
 ./bin/mandela deps file.mnd              # import graph (--edges)
 ./bin/mandela fmt -w file.mnd            # formatter (--check for CI)
 ./bin/mandela test .                     # test runner: --list, --filter, --last
@@ -133,6 +136,7 @@ Pure Mandela, byte-identical on both engines:
 - `path` - join, split, abs/rel over strings, no disk access
 - `iter` - map/filter/reduce as free functions
 - `chan` - MPMC channels over Mutex and Atomic, close wakes the readers
+- `tasks` - structured concurrency: scope, race, timeout, cancellation
 - `proptest` - seeded input generation with counterexample shrinking
 - `random`, `mathx`, `timefmt`, `argparse`, `log`, `assert`
 
@@ -184,7 +188,8 @@ after that, only add-ons.
 | Version | Plan |
 | --- | --- |
 | v2.5 | stdlib: `toml`, `path`, `iter`, `chan`, `proptest`; runner: `--list`, name filter, `--last` - done |
-| v3.0 | Major candidates: methods across imports, structured concurrency, `@derive`, incremental checker, Windows/wasm32, package index |
+| v3.0 | `tasks` (scope, race, timeout, cancellation), `@derive`, the incremental checker and `check dir`, the Windows target - done; wasm32 deferred |
+| v3.1+ | Candidates: methods and fn params through generics, the deterministic scheduler, the package index, `mandela map`, JSON derive |
 
 ## Development
 

@@ -2514,3 +2514,86 @@ the failed paths to the report file - `.mandela_test_last` in the
 working directory by default, overridable per run with `--report
 FILE` or via `MANDALA_TEST_REPORT` - so a `--last` after a fix
 converges and prints `no failed tests` once the report is empty.
+
+## 38. Structured concurrency, the unit memo, `@derive` and the Windows target (v3.0.0)
+
+The first major-version bump keeps the frozen core untouched: every
+change here is a new stdlib module, new tooling, a new attribute or a
+checker infrastructure upgrade. wasm32 stays a roadmap candidate, not
+a shipped target.
+
+### 38.1 stdlib `tasks`
+
+`tasks` is structured concurrency over `spawn`/`join`, the `chan`
+module and `Atomic`. `task_scope()` builds a scope that remembers
+spawned handles and carries a cancel flag; `task_go(scope, f)` spawns
+`fn() -> nil` tasks into it, `task_wait(scope)` joins them all and
+returns the count, `task_cancel` raises the flag and
+`task_cancelled` polls it. `task_race_int(fs)` runs every producer
+and returns the first value that reaches the internal channel, then
+cancels and joins the rest; `task_timeout_int(f, ms)` and
+`task_timeout_str(f, ms)` bound one producer by wall time and return
+`Err("timeout")` past the deadline. The race flavor is typed `int`
+because function-typed parameters do not substitute inside generic
+code (§30); the racers send their results through an MPMC channel.
+Every wait is a polling loop that releases the lock between checks -
+Mandela has no sleep. Race and timeout outcomes depend on timing, so
+test legs use one fast producer and slow producers that only spin or
+answer after cancellation, keeping the outputs deterministic.
+
+### 38.2 The unit memo and `mandela check dir`
+
+The checker keeps an in-process unit memo: every imported module is
+stored with its parsed-and-verified unit record (symbols, layouts,
+diagnostics), and a later `check_program` call in the same process
+reuses the record when the file on disk still matches the memoized
+text and every transitive dependency is memoized and matches too -
+content equality, checked transitively with a cycle guard. A changed
+module invalidates itself and its dependents. `mandela check dir`
+walks the directory tree, checks every `.mnd` file in one process,
+prints one `=== path ok|fail` line per file plus a
+`checked N files: M ok, K failed` summary, and exits 1 when any file
+failed. Shared imports are parsed, checked and diagnosed once per
+run, so a project check costs far less than per-file invocations;
+cross-run reuse stays with the launcher's per-module skip cache
+(v1.48), whose keys are module and dependency hashes. The launcher
+routes directory targets straight to the compiler - the skip cache
+is per-file. The Windows runtime panics are the only behavioral
+differences between platforms; the memo itself is platform-neutral.
+
+### 38.3 `@derive(show, default)`
+
+Structs accept `@derive(show, default)`. `show` synthesizes a
+`show(self: S) -> str` method producing `S{f: v, ...}`: string fields
+print raw, numbers, bools, bytes, lists and dicts go through `str`,
+and fields of struct types call their own derived `show` - a nested
+struct without `show` is a compile error at the call site. `default`
+synthesizes the free function `<S>_default() -> S` with the zero
+value of every field: numbers zero, strings empty, bools false,
+lists and dicts empty, pointers nil, bytes `bytes_new(0, 0)`, and
+nested structs through their own `<T>_default`. `@derive` on a
+generic struct is `E0655`; a field `default` cannot build (arena,
+allocator, thread handle, function) is `E0656`. Derivation is
+declaration-level: the checker synthesizes the method nodes before
+collection, so derived methods are ordinary code for both engines;
+the interpreter mirrors the same synthesis over its own AST before
+execution, and both produce identical output. Derived methods are
+not listed by `mandela doc`, which documents the written source.
+
+### 38.4 The Windows target
+
+The C backend compiles the runtime under mingw-w64 (`#ifdef _WIN32`):
+TCP sockets go through winsock2 (`WSAStartup`, `SOCKET` handles,
+`closesocket`, winsock `send`/`recv`/`getsockname`/`getaddrinfo`),
+shared memory through named `CreateFileMappingA`/`MapViewOfFile`
+(`shm_unlink` is a no-op, mappings disappear with the last handle),
+processes through `CreateProcessA` with pipes for `exec_capture`, and
+`env_set` through `_putenv`. Threads keep pthreads via winpthreads.
+`unix_listen`/`unix_connect`, `sig_watch`/`sig_default`/`raise_sig`/
+`pid_kill`, `poll_read`/`poll_write`/`poll_many` and `pipe_pair`
+panic with a clear message on Windows. The CI matrix runs a Windows
+leg: bootstrap under `x86_64-w64-mingw32-gcc`, `version` and `check`
+under wine, then a built program compiled from the emitted C and run
+under wine. wasm32 stays deferred: the direct backend emits machine
+code, and a WASI toolchain would only serve the C backend, which the
+roadmap tracks as a separate candidate.

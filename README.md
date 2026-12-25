@@ -10,7 +10,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/mel0k1/mandela/actions/workflows/ci.yml/badge.svg)](https://github.com/mel0k1/mandela/actions/workflows/ci.yml)
-[![Stage](https://img.shields.io/badge/stage-v2.5%20stdlib-blue.svg)]()
+[![Stage](https://img.shields.io/badge/stage-v3.0%20tasks%20derive-blue.svg)]()
 [![Tests](https://img.shields.io/badge/tests-655%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
@@ -58,7 +58,9 @@ make bootstrap                            # самосборка компиля�
 - Замыкания с захватом по значению и `capture &mut x` с эскейп-анализом
 - Память без сборщика мусора: арены, `ptr[T]` с проверкой границ,
   `own[T]` с ловлей use-after-free, `stack_alloc`, `defer`, `unsafe`
-- Потоки: `spawn`/`join`, `Mutex`, `Atomic`; FFI: `extern`, `bytes`
+- Потоки: `spawn`/`join`, `Mutex`, `Atomic`, `tasks` (scope, race,
+  таймаут, отмена); `@derive(show, default)` генерирует методы из
+  объявления; FFI: `extern`, `bytes`
 - Система: время, окружение, процессы с пайпами, сокеты, сигналы,
   shm, poll
 
@@ -115,6 +117,7 @@ error[E0308]: mismatched types: expected `int`, found `str`
 ./bin/mandela build file.mnd --minsize   # -Os, без символов
 ./bin/mandela build file.mnd --freestanding --target aarch64-linux
 ./bin/mandela check file.mnd             # строгая проверка
+./bin/mandela check dir                  # проверка каталога в один прогон
 ./bin/mandela deps file.mnd              # граф импортов (--edges)
 ./bin/mandela fmt -w file.mnd            # форматтер (--check для CI)
 ./bin/mandela test .                     # тест-раннер: --list, --filter, --last
@@ -133,6 +136,7 @@ error[E0308]: mismatched types: expected `int`, found `str`
 - `path` - join, split, abs/rel поверх строк, без обращений к диску
 - `iter` - map/filter/reduce как свободные функции
 - `chan` - MPMC-каналы поверх Mutex и Atomic, закрытие будит читателей
+- `tasks` - структурная конкуренция: scope, race, таймаут, отмена
 - `proptest` - генерация входов по seed и автосужение контрпримера
 - `random`, `mathx`, `timefmt`, `argparse`, `log`, `assert`
 
@@ -183,7 +187,8 @@ C-сигнатуры, `--emit lib` строит разделяемую библ�
 | Версия | План |
 | --- | --- |
 | v2.5 | stdlib: `toml`, `path`, `iter`, `chan`, `proptest`; раннер: `--list`, фильтр, `--last` - готово |
-| v3.0 | Кандидаты-мажор: методы сквозь импорты, структурная конкуренция, `@derive`, инкрементальный чекер, Windows/wasm32, пакетный индекс |
+| v3.0 | `tasks` (scope, race, таймаут, отмена), `@derive`, инкрементальный чекер и `check dir`, цель Windows - готово; wasm32 отложен |
+| v3.1 и дальше | Кандидаты: методы и fn-параметры сквозь дженерики, детерминированный планировщик конкуренции, пакетный индекс, `mandela map`, JSON-derive |
 
 ## Разработка
 
