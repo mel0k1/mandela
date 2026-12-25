@@ -56,6 +56,7 @@ usage() {
     echo "       mandela build <file.mnd> [-o out] [--emit c|asm|bin|lib] [--static] [--minsize] [--debug]"
     echo "       mandela build --backend native <file.mnd> [-o out] [--target x86_64-linux|aarch64-linux]"
     echo "       mandela build --freestanding <file.mnd> [-o out] [--target x86_64-linux|aarch64-linux]"
+    echo "       mandela test [dir|file ...] [--list] [--filter SUB] [--last] [--report FILE]"
     echo "       mandela pkg <init|add|lock|verify>"
     echo "       mandela version"
 }

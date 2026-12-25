@@ -5,3 +5,4 @@ __pycache__/
 
 bench/*.log
 scripts/*.log
+.mandela_test_last

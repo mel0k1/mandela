@@ -799,6 +799,11 @@ if "$ROOT/bin/mandela" doc "$ROOT/stdlib/collections.mnd" | grep -qF '### `heap_
    && "$ROOT/bin/mandela" doc "$ROOT/stdlib/timefmt.mnd" | grep -qF '### `iso_to_epoch(s: str) -> Result[int,str]`' \
    && "$ROOT/bin/mandela" doc "$ROOT/stdlib/argparse.mnd" | grep -qF '### `args_parse(argv: list[str], value_flags: list[str]) -> Result[Args,str]`' \
    && "$ROOT/bin/mandela" doc "$ROOT/stdlib/log.mnd" | grep -qF '### `log_line(level: int, msg: str) -> str`' \
+   && "$ROOT/bin/mandela" doc "$ROOT/stdlib/toml.mnd" | grep -qF '### `toml_parse(s: str) -> Result[dict[str,TomlVal],str]`' \
+   && "$ROOT/bin/mandela" doc "$ROOT/stdlib/path.mnd" | grep -qF '### `path_rel(p: str, base: str) -> str`' \
+   && "$ROOT/bin/mandela" doc "$ROOT/stdlib/iter.mnd" | grep -qF '### `iter_reduce_int(xs: list[int], init: int, f: fn(int,int)->int) -> int`' \
+   && "$ROOT/bin/mandela" doc "$ROOT/stdlib/chan.mnd" | grep -qF '### `chan_recv[T](c: Chan[T]) -> Result[T,str]`' \
+   && "$ROOT/bin/mandela" doc "$ROOT/stdlib/proptest.mnd" | grep -qF '### `prop_int(name: str, seed: int, runs: int, f: fn(int)->bool) -> PropRes`' \
    && "$ROOT/bin/mandela" doc "$ROOT/stdlib" | grep -q "# module strings"; then
     pass=$((pass + 1))
 else
@@ -824,6 +829,49 @@ else
     echo "FAIL doc (dir index): contents list missing, anchor wrong, or nondeterministic"
 fi
 rm -f "$doc_idx1" "$doc_idx2"
+
+## test runner (v2.5.0): --list, --filter, failure report and --last
+## rerun, the report refreshed after every run.
+tr_tmp="$(mktemp -d /tmp/mandela_runner.XXXXXX)"
+mkdir -p "$tr_tmp/sub"
+printf 'print("alpha ok")\n' > "$tr_tmp/test_alpha.mnd"
+printf 'print("beta ok")\n' > "$tr_tmp/sub/test_beta.mnd"
+printf 'print("gamma ok")\n' > "$tr_tmp/test_gamma.mnd"
+printf 'fatal("delta boom")\n' > "$tr_tmp/test_delta.mnd"
+printf 'print("not a test")\n' > "$tr_tmp/other.mnd"
+list_out="$(cd "$tr_tmp" && "$ROOT/bin/mandela" test . --list)"
+filter_out="$(cd "$tr_tmp" && "$ROOT/bin/mandela" test . --filter sub/ 2>&1)"
+all_out="$(cd "$tr_tmp" && "$ROOT/bin/mandela" test . 2>&1)"
+last_out="$(cd "$tr_tmp" && "$ROOT/bin/mandela" test --last 2>&1)"
+if printf '%s' "$list_out" | grep -qF './sub/test_beta.mnd' \
+   && printf '%s' "$list_out" | grep -qF '4 tests' \
+   && ! printf '%s' "$list_out" | grep -qF 'other.mnd' \
+   && printf '%s' "$filter_out" | grep -qF 'test result: passed 1, failed 0' \
+   && printf '%s' "$all_out" | grep -qF 'test result: passed 3, failed 1' \
+   && [ "$(cat "$tr_tmp/.mandela_test_last")" = "./test_delta.mnd" ] \
+   && printf '%s' "$last_out" | grep -qF 'test result: passed 0, failed 1'; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL test runner: list, filter, report or --last wrong"
+    echo "--- list ---"; printf '%s\n' "$list_out"
+    echo "--- all ---"; printf '%s\n' "$all_out"
+    echo "--- last ---"; printf '%s\n' "$last_out"
+fi
+printf 'print("delta fixed")\n' > "$tr_tmp/test_delta.mnd"
+fix_out="$(cd "$tr_tmp" && "$ROOT/bin/mandela" test --last 2>&1)"
+noout="$(cd "$tr_tmp" && "$ROOT/bin/mandela" test --last 2>&1)"
+if printf '%s' "$fix_out" | grep -qF 'test result: passed 1, failed 0' \
+   && [ ! -s "$tr_tmp/.mandela_test_last" ] \
+   && [ "$noout" = "no failed tests" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL test runner: --last did not clear the fixed failure"
+    echo "--- fix ---"; printf '%s\n' "$fix_out"
+    echo "--- none ---"; printf '%s\n' "$noout"
+fi
+rm -rf "$tr_tmp"
 
 ## fmt --check (v2.1.0): formatted files pass silently, a misformatted
 ## copy is rejected with exit 1.

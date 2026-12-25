@@ -1,6 +1,11 @@
 ##! In-tree test runner: `mandela test [dir|file ...]` executes every
 ##! `test_*.mnd` / `*_test.mnd` file under the given targets and
-##! prints one `ok`/`FAIL` line per test.
+##! prints one `ok`/`FAIL` line per test. `--list` prints the files
+##! without running them, `--filter SUB` keeps the paths containing
+##! SUB, `--last` reruns the failures of the previous run from a
+##! saved report, and `--report FILE` picks the report file (by
+##! default `.mandela_test_last` in the working directory or
+##! `$MANDALA_TEST_REPORT`).
 
 ## Does a file name look like a test case?
 def ts_is_test(name: str) -> bool:
@@ -30,36 +35,103 @@ def ts_run_one(path: str) -> bool:
         return false
     return exec([exe, "run", path]) == 0
 
-## CLI entry: `mandela test [targets...]`, `.` by default.
+## Expand targets into the list of test files.
+def ts_collect(targets: list[str], out: list[str]):
+    for t in targets:
+        if dir_exists(t):
+            ts_walk(t, out)
+        elif file_exists(t):
+            push(out, t)
+        else:
+            fatal("mandela test: no such file or directory `" + t + "`")
+    return
+
+## Reads the report file back as a list of failed paths; a missing
+## or empty report yields an empty list.
+def ts_read_report(path: str) -> list[str]:
+    if not file_exists(path):
+        return []
+    let mut out: list[str] = []
+    for line in split(read_file(path), "\n"):
+        if line != "":
+            push(out, line)
+    return out
+
+## Saves the failed paths, one per line; an empty list writes an
+## empty file so the next `--last` starts clean.
+def ts_write_report(path: str, failed: list[str]):
+    let mut body = ""
+    for f in failed:
+        body = body + f + "\n"
+    write_file(path, body)
+
+## CLI entry: `mandela test [targets...] [--list] [--filter SUB]
+## [--last] [--report FILE]`, `.` by default.
 def ts_cli(a: list[str]):
     let mut targets: list[str] = []
+    let mut listing = false
+    let mut wantlast = false
+    let mut filter = ""
+    let mut report = ""
     let mut i = 1
     while i < len(a):
-        push(targets, a[i])
-        i = i + 1
+        if a[i] == "--list":
+            listing = true
+            i = i + 1
+        elif a[i] == "--filter" and i + 1 < len(a):
+            filter = a[i + 1]
+            i = i + 2
+        elif a[i] == "--last":
+            wantlast = true
+            i = i + 1
+        elif a[i] == "--report" and i + 1 < len(a):
+            report = a[i + 1]
+            i = i + 2
+        else:
+            push(targets, a[i])
+            i = i + 1
+    if report == "":
+        report = env_get("MANDALA_TEST_REPORT")
+        if report == "":
+            report = ".mandela_test_last"
+    if wantlast:
+        let failed = ts_read_report(report)
+        if len(failed) == 0:
+            print("no failed tests")
+            exit(0)
+        for f in failed:
+            push(targets, f)
     if len(targets) == 0:
         push(targets, ".")
     let mut files: list[str] = []
-    for t in targets:
-        if dir_exists(t):
-            ts_walk(t, files)
-        elif file_exists(t):
-            push(files, t)
-        else:
-            fatal("mandela test: no such file or directory `" + t + "`")
+    ts_collect(targets, files)
+    if filter != "":
+        let mut kept: list[str] = []
+        for f in files:
+            if f.contains(filter):
+                push(kept, f)
+        files = kept
     if len(files) == 0:
         print("no tests found")
         exit(0)
+    if listing:
+        for f in files:
+            print(f)
+        print(str(len(files)) + " tests")
+        exit(0)
     let mut npass = 0
     let mut nfail = 0
+    let mut failed: list[str] = []
     for f in files:
         if ts_run_one(f):
             write_stdout("ok " + f + "\n")
             npass = npass + 1
         else:
             write_stdout("FAIL " + f + "\n")
+            push(failed, f)
             nfail = nfail + 1
     write_stdout("test result: passed " + str(npass) + ", failed " + str(nfail) + "\n")
+    ts_write_report(report, failed)
     if nfail > 0:
         exit(1)
     exit(0)
