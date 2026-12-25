@@ -9,13 +9,23 @@ import lsp
 import testrun
 from ast import Node, Token, Pair
 
-let VERSION: str = "2.5.0"
+let VERSION: str = "3.0.0"
 
 def dbg_pad(s: str, w: int) -> str:
     let mut out = s
     while len(out) < w:
         out = out + " "
     return out
+
+## Collects every .mnd file under `dir` recursively into `out`.
+def mnd_walk(dir: str, out: list[str]):
+    for e in list_dir(dir):
+        let p = dir + "/" + e
+        if dir_exists(p):
+            mnd_walk(p, out)
+        elif len(e) > 4 and substr(e, len(e) - 4, 4) == ".mnd":
+            push(out, p)
+    return
 
 def dbg_tokens(toks: list[Token]):
     for t in toks:
@@ -222,6 +232,28 @@ def main_cli():
                 print(p)
         exit(0)
     let src_path = a[1]
+    if dir_exists(src_path):
+        let files: list[str] = []
+        mnd_walk(src_path, files)
+        if len(files) == 0:
+            print("no .mnd files found")
+            exit(0)
+        let mut nfail = 0
+        for f in files:
+            let ftext = read_file(f)
+            err.err_set_source(f, split(ftext, "\n"))
+            let fast = parser.parse(lexer.lex(ftext))
+            let fe = checker.check_program(fast)
+            if fe > 0:
+                nfail = nfail + 1
+                print("=== " + f + " fail (" + str(fe) + " errors)")
+            else:
+                print("=== " + f + " ok")
+        print("checked " + str(len(files)) + " files: " + str(len(
+            files) - nfail) + " ok, " + str(nfail) + " failed")
+        if nfail > 0:
+            exit(1)
+        exit(0)
     let text = read_file(src_path)
     let src_lines = split(text, "\n")
     err.err_set_source(src_path, src_lines)

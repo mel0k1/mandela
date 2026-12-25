@@ -1,4 +1,4 @@
-from ast import Node, Pair, EnumDef, EVar, mk_enumdef, mk_evar, mk_pair, mk_node, Binding, FnSig, StructDef, MethSig, FieldDef, LetSig, SubRef, ModRec, Saved, mk_fnsig, mk_structdef, mk_fielddef, mk_methsig, mk_binding, mk_letsig, mk_subref, mk_modrec, mk_saved
+from ast import Node, Pair, EnumDef, EVar, mk_enumdef, mk_evar, mk_pair, mk_pairv, mk_node, mk_def, Binding, FnSig, StructDef, MethSig, FieldDef, LetSig, SubRef, ModRec, Saved, mk_fnsig, mk_structdef, mk_fielddef, mk_methsig, mk_binding, mk_letsig, mk_subref, mk_modrec, mk_saved
 from err import fmt_error, err_set_source, err_cur_path, err_cur_lines, arg_word, arg_tword
 import parser
 
@@ -38,6 +38,8 @@ let mut c_skipwarn: list[str] = []
 let mut c_report = false
 let mut c_quiet = false
 let mut c_macros: dict[str, Node] = {}
+let mut c_memo_text: dict[str, str] = {}
+let mut c_memo_rec: dict[str, ModRec] = {}
 let mut CK_MACDEPTH: int = 0
 
 ##! v1.49 closures: mutable captures. A `capture &mut x` closure borrows
@@ -1844,6 +1846,201 @@ def ck_mod_call(dotted: str, name: str, node: Node) -> str:
         ck_expr(a)
     return "int"
 
+## Walks the parsed items and synthesizes code for every struct
+## carrying `@derive(...)`: `show` becomes a method, `default` a
+## free function; generic structs are rejected.
+def ck_derive_pass(ast: Node):
+    let mut extra: list[Node] = []
+    for it in ast.xs:
+        if it.tag == "struct" and it.s2 != "":
+            ck_derive_struct(it, extra)
+    for m in extra:
+        push(ast.xs, m)
+
+def ck_derive_struct(d: Node, extra: list[Node]):
+    if len(d.tps) > 0:
+        ck_err("E0655", "@derive does not support the generic struct `" + d.s1 + "`", d.line, d.col)
+        return
+    let mut t = d.s2
+    while t != "":
+        let ci = ck_comma_at(t)
+        let mut trait = t
+        if ci >= 0:
+            trait = substr(t, 0, ci)
+            t = substr(t, ci + 1, len(t) - ci - 1)
+        else:
+            t = ""
+        if trait == "show":
+            ck_derive_show(d)
+        elif trait == "default":
+            push(extra, ck_derive_default(d))
+
+def ck_var_out(line: int, col: int) -> Node:
+    let mut v = mk_node("var", line, col)
+    v.s1 = "out"
+    return v
+
+def ck_field_var(name: str, line: int, col: int) -> Node:
+    let mut f = mk_node("field", line, col)
+    let mut s = mk_node("var", line, col)
+    s.s1 = "self"
+    f.x = s
+    f.s1 = name
+    return f
+
+## Value expression for one show field: the string field prints
+## itself, builtin kinds go through `str`, any other type is a
+## nested struct and calls its own derived `show`.
+def ck_show_value(t: str, fv: Node, line: int, col: int) -> Node:
+    if t == "str":
+        return fv
+    if t == "int" or t == "f64" or t == "f32" or t == "bool" or t == "bytes" or substr(t, 0,
+        5) == "list[" or substr(t, 0, 5) == "dict[" or substr(t, 0, 4) == "ptr[" or substr(t, 0,
+        4) == "own[" or ck_is_width(t):
+        let mut c = mk_node("call", line, col)
+        let mut fn = mk_node("var", line, col)
+        fn.s1 = "str"
+        c.x = fn
+        push(c.xs, fv)
+        return c
+    let mut m = mk_node("field", line, col)
+    m.x = fv
+    m.s1 = "show"
+    let mut c = mk_node("call", line, col)
+    c.x = m
+    return c
+
+## Synthesizes `show(self: S) -> str` producing `S{f: v, ...}`.
+def ck_derive_show(d: Node):
+    let line = d.line
+    let col = d.col
+    let mut stmts: list[Node] = []
+    let mut init = mk_node("str", line, col)
+    init.s1 = d.s1 + "{"
+    let mut letout = mk_node("let", line, col)
+    letout.s1 = "out"
+    letout.b1 = true
+    letout.s2 = "str"
+    letout.x = init
+    push(stmts, letout)
+    let mut i = 0
+    while i < len(d.ps):
+        let f = d.ps[i]
+        let mut pre = mk_node("str", line, col)
+        if i > 0:
+            pre.s1 = ", " + f.a + ": "
+        else:
+            pre.s1 = f.a + ": "
+        let mut a1 = mk_node("bin", line, col)
+        a1.s1 = "+"
+        a1.x = ck_var_out(line, col)
+        a1.y = pre
+        let mut a2 = mk_node("bin", line, col)
+        a2.s1 = "+"
+        a2.x = a1
+        a2.y = ck_show_value(f.b, ck_field_var(f.a, line, col), line, col)
+        let mut asn = mk_node("assign", line, col)
+        asn.x = ck_var_out(line, col)
+        asn.y = a2
+        push(stmts, asn)
+        i = i + 1
+    let mut tail = mk_node("str", line, col)
+    tail.s1 = "}"
+    let mut add = mk_node("bin", line, col)
+    add.s1 = "+"
+    add.x = ck_var_out(line, col)
+    add.y = tail
+    let mut ret = mk_node("return", line, col)
+    ret.x = add
+    push(stmts, ret)
+    let m = mk_def("show", [], [mk_pair("self", d.s1, false, line, col)], "str", stmts, line, col)
+    push(d.xs, m)
+
+## Zero value for one default field: numbers are zero, strings
+## empty, bools false, lists and dicts empty, pointers nil, bytes
+## empty, any other type is a nested struct and calls its own
+## `<Name>_default`.
+def ck_zero_value(t: str, sname: str, fname: str, line: int, col: int) -> Node:
+    if t == "int" or ck_is_width(t):
+        let mut n = mk_node("num", line, col)
+        n.i1 = 0
+        return n
+    if t == "f64" or t == "f32":
+        let mut n = mk_node("fnum", line, col)
+        n.f1 = 0.0
+        return n
+    if t == "bool":
+        let mut n = mk_node("bool", line, col)
+        n.b1 = false
+        return n
+    if t == "str":
+        let mut n = mk_node("str", line, col)
+        n.s1 = ""
+        return n
+    if substr(t, 0, 5) == "list[":
+        return mk_node("list", line, col)
+    if substr(t, 0, 5) == "dict[":
+        return mk_node("dict", line, col)
+    if substr(t, 0, 4) == "ptr[" or substr(t, 0, 4) == "own[":
+        return mk_node("nil", line, col)
+    if t == "bytes":
+        let mut c = mk_node("call", line, col)
+        let mut fn = mk_node("var", line, col)
+        fn.s1 = "bytes_new"
+        c.x = fn
+        let mut a0 = mk_node("num", line, col)
+        a0.i1 = 0
+        let mut a1 = mk_node("num", line, col)
+        a1.i1 = 0
+        push(c.xs, a0)
+        push(c.xs, a1)
+        return c
+    if t == "Arena" or t == "Allocator" or substr(t, 0, 7) == "thread[" or substr(t, 0, 3) == "fn(":
+        ck_err("E0656",
+            "@derive default cannot build field `" + sname + "." + fname + "` of type `" + t + "`",
+            line, col)
+        return mk_node("nil", line, col)
+    let mut c = mk_node("call", line, col)
+    let mut fn = mk_node("var", line, col)
+    fn.s1 = t + "_default"
+    c.x = fn
+    return c
+
+## Synthesizes the free function `<S>_default() -> S`.
+def ck_derive_default(d: Node) -> Node:
+    let line = d.line
+    let col = d.col
+    let mut ps: list[Pair] = []
+    let mut i = 0
+    while i < len(d.ps):
+        let f = d.ps[i]
+        push(ps, mk_pairv(f.a, ck_zero_value(f.b, d.s1, f.a, line, col), line, col))
+        i = i + 1
+    let mut slit = mk_node("slit", line, col)
+    slit.s1 = d.s1
+    slit.ps = ps
+    let mut ret = mk_node("return", line, col)
+    ret.x = slit
+    let mut body: list[Node] = []
+    push(body, ret)
+    return mk_def(d.s1 + "_default", [], [], d.s1, body, line, col)
+
+## True when the unit memoized under `path` still matches the file
+## on disk and every transitive dependency is memoized and matches
+## too; `seen` guards against import cycles.
+def ck_memo_valid(path: str, seen: list[str]) -> bool:
+    if ck_in_list(seen, path):
+        return true
+    push(seen, path)
+    if not c_memo_rec.has(path):
+        return false
+    if not file_exists(path) or read_file(path) != c_memo_text[path]:
+        return false
+    for d in c_memo_rec[path].deps:
+        if not ck_memo_valid(d, seen):
+            return false
+    return true
+
 def ck_load_unit(dotted: str, path: str, line: int, col: int) -> ModRec:
     let cached = ck_find_mod_path(path)
     if cached != nil:
@@ -1862,8 +2059,17 @@ def ck_load_unit(dotted: str, path: str, line: int, col: int) -> ModRec:
         return nil
     push(c_loading, path)
     let text = read_file(path)
+    if c_memo_rec.has(path) and c_memo_text[path] == text and ck_memo_valid(path, []):
+        let rec = c_memo_rec[path]
+        push(c_mods, rec)
+        c_mod_unions[rec.dotted] = rec.unions
+        c_mod_lay[rec.dotted] = rec.lay
+        for e in rec.errs:
+            push(c_errs, e)
+        return rec
     let lines = split(text, "\n")
     let ast = parser.parse_cached(text)
+    ck_derive_pass(ast)
     let saved = mk_saved(c_funcs, c_structs, c_enums, c_scopes, c_loop, c_fn, c_infor, c_unsafe,
         c_ret, c_retc, err_cur_path(), err_cur_lines())
     let saved_unions = c_unions
@@ -1912,6 +2118,17 @@ def ck_load_unit(dotted: str, path: str, line: int, col: int) -> ModRec:
         wi = wi + 1
     while len(c_warns) > w0:
         pop(c_warns)
+    let mut ei = e0
+    while ei < len(c_errs):
+        push(rec.errs, c_errs[ei])
+        ei = ei + 1
+    for s in rec.submods:
+        let mut mi = len(c_mods) - 1
+        while mi >= 0:
+            if c_mods[mi].dotted == s.dotted:
+                push(rec.deps, c_mods[mi].path)
+                break
+            mi = mi - 1
     rec.fns = c_funcs
     rec.structs = c_structs
     rec.enums = c_enums
@@ -1923,15 +2140,19 @@ def ck_load_unit(dotted: str, path: str, line: int, col: int) -> ModRec:
         uenc = uenc + c_unions[ui]
         ui = ui + 1
     c_mod_unions[rec.dotted] = uenc
+    rec.unions = uenc
     let mut lenc = ""
     for nm in c_lay.keys():
         if lenc != "":
             lenc = lenc + ","
         lenc = lenc + nm + "=" + c_lay[nm]
     c_mod_lay[rec.dotted] = lenc
+    rec.lay = lenc
     for v in c_scopes[0]:
         if v.kind == "let" or v.kind == "const":
             push(rec.lets, mk_letsig(v.name, v.ty, v.cv))
+    c_memo_text[path] = text
+    c_memo_rec[path] = rec
     push(c_mods, rec)
     c_funcs = saved.fns
     c_fns_map_n = -1
@@ -2206,6 +2427,7 @@ def check_program(ast: Node) -> int:
     c_macros = {}
     CK_MACDEPTH = 0
     c_entry = err_cur_path()
+    ck_derive_pass(ast)
     if ck_in_list(c_skip, c_entry):
         ck_collect_items(ast.xs)
         let wf = ck_skip_warnfile(c_entry)

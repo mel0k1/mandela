@@ -514,6 +514,9 @@ case "$cmd" in
                 if [ "${2:-}" = "--json-errors" ]; then
                     exec "$nb" check "$f" "${@:2}"
                 fi
+                if [ -d "$f" ]; then
+                    exec "$nb" check "$f" "${@:2}"
+                fi
                 NB="$nb"
                 wrapper_check "$f"
                 exit $?
