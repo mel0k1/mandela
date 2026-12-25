@@ -1,0 +1,9 @@
+2
+100
+false
+true
+Result.Ok(4950)
+Result.Ok(7)
+Result.Err("timeout")
+Result.Ok("done")
+Result.Err("race: no tasks")

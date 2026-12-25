@@ -1,0 +1,51 @@
+import tasks
+from tasks import TaskScope
+
+def add100() -> int:
+    let mut s = 0
+    let mut i = 0
+    while i < 100:
+        s = s + i
+        i = i + 1
+    return s
+
+def slow() -> int:
+    let end = mono_millis() + 5000
+    while mono_millis() < end:
+        if mono_millis() >= end:
+            break
+    return 1
+
+def bump(a: Atomic) -> nil:
+    let mut i = 0
+    while i < 50:
+        atomic_add(a, 1)
+        i = i + 1
+    return
+
+def spin_until_cancel(sc: TaskScope, n: Atomic) -> nil:
+    while not tasks.task_cancelled(sc):
+        atomic_add(n, 1)
+    return
+
+def main():
+    let sc = tasks.task_scope()
+    let a = atomic_new(0)
+    tasks.task_go(sc, fn() -> nil: return bump(a))
+    tasks.task_go(sc, fn() -> nil: return bump(a))
+    print(tasks.task_wait(sc))
+    print(atomic_get(a))
+    print(tasks.task_cancelled(sc))
+    tasks.task_cancel(sc)
+    print(tasks.task_cancelled(sc))
+    let r = tasks.task_race_int([fn() -> int: return add100(), fn() -> int: return slow()])
+    print(r)
+    let ok = tasks.task_timeout_int(fn() -> int: return 7, 2000)
+    print(ok)
+    let late = tasks.task_timeout_int(fn() -> int: return slow(), 40)
+    print(late)
+    let s = tasks.task_timeout_str(fn() -> str: return "done", 2000)
+    print(s)
+    print(tasks.task_race_int([]))
+
+main()

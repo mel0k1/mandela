@@ -1,0 +1,154 @@
+##! Structured concurrency over `spawn`/`join`, `chan` and `Atomic`:
+##! a scope remembers spawned handles and joins them all at once,
+##! `task_cancel` asks the tasks to stop through a flag they poll,
+##! `task_race_int` returns the first of several producers' results
+##! and asks the rest to stop, and the `task_timeout_*` functions
+##! bound one producer by wall time. Mandela has no sleep, so every
+##! wait is a polling loop; results cross the thread boundary
+##! through MPMC channels from the `chan` module.
+
+import chan
+from chan import Chan
+
+## A scope that remembers every task spawned into it and carries a
+## cancel flag the tasks poll. Build scopes with `task_scope`.
+struct TaskScope:
+    ## Guard for the handle list.
+    m: Mutex
+    ## Handles of the spawned tasks, joined by `task_wait`.
+    hs: list[thread[nil]]
+    ## Cancel flag: 0 running, 1 asked to stop.
+    cancel: Atomic
+
+## Builds an empty scope.
+def task_scope() -> TaskScope:
+    let hs: list[thread[nil]] = []
+    return TaskScope{m: mutex_new(), hs: hs, cancel: atomic_new(0)}
+
+## True when the scope's tasks were asked to stop. A long task
+## checks this between steps and returns early.
+def task_cancelled(sc: TaskScope) -> bool:
+    return atomic_get(sc.cancel) == 1
+
+## Asks every task of the scope to stop. Tasks that never check the
+## flag still finish their current step.
+def task_cancel(sc: TaskScope):
+    atomic_set(sc.cancel, 1)
+
+## Spawns `f` as a task of the scope and remembers the handle. A
+## thread handle cannot cross a spawn boundary, so a task function
+## returns nil; results travel through channels.
+def task_go(sc: TaskScope, f: fn() -> nil) -> nil:
+    unsafe:
+        mutex_lock(sc.m)
+    if atomic_get(sc.cancel) == 1:
+        unsafe:
+            mutex_unlock(sc.m)
+        return
+    push(sc.hs, spawn(f))
+    unsafe:
+        mutex_unlock(sc.m)
+    return
+
+## Joins every handle the scope collected and returns the count.
+## The scope ends up empty and stays usable; the cancel flag keeps
+## its value.
+def task_wait(sc: TaskScope) -> int:
+    unsafe:
+        mutex_lock(sc.m)
+    let n = len(sc.hs)
+    let hs: list[thread[nil]] = []
+    for h in sc.hs:
+        push(hs, h)
+    sc.hs = []
+    unsafe:
+        mutex_unlock(sc.m)
+    for h in hs:
+        join(h)
+    return n
+
+## Task body for the race and the timeout: runs the producer once
+## and puts the value into `c` unless the scope was cancelled before
+## the value was ready.
+def task_racer_int(c: Chan[int], cancel: Atomic, f: fn() -> int) -> nil:
+    let v = f()
+    if atomic_get(cancel) == 0:
+        chan.chan_send[int](c, v)
+    return
+
+## Task body for the string flavor of the timeout.
+def task_racer_str(c: Chan[str], cancel: Atomic, f: fn() -> str) -> nil:
+    let v = f()
+    if atomic_get(cancel) == 0:
+        chan.chan_send[str](c, v)
+    return
+
+## Runs every producer and returns the first value that reaches the
+## internal channel; the remaining tasks get the cancel flag and are
+## joined before the return. An empty list is an `Err`. When every
+## producer ends without a value, the error comes from the channel.
+def task_race_int(fs: list[fn() -> int]) -> Result[int, str]:
+    if len(fs) == 0:
+        return Err("race: no tasks")
+    let c = chan.chan_new[int](0)
+    let cancel = atomic_new(0)
+    let hs: list[thread[nil]] = []
+    let mut i = 0
+    while i < len(fs):
+        push(hs, spawn(task_racer_int, c, cancel, fs[i]))
+        i = i + 1
+    let first = chan.chan_recv[int](c)
+    atomic_set(cancel, 1)
+    for h in hs:
+        join(h)
+    match first:
+        case Err(e):
+            return Err(e)
+        case Ok(v):
+            return Ok(v)
+
+## Runs one producer bounded by `ms` milliseconds of wall time:
+## polls the internal channel until a value arrives or the deadline
+## passes, then asks the task to stop and joins it.
+def task_timeout_int(f: fn() -> int, ms: int) -> Result[int, str]:
+    let c = chan.chan_new[int](0)
+    let cancel = atomic_new(0)
+    let h = spawn(task_racer_int, c, cancel, f)
+    let deadline = mono_millis() + ms
+    while true:
+        match chan.chan_try_recv[int](c):
+            case Ok(v):
+                atomic_set(cancel, 1)
+                join(h)
+                return Ok(v)
+            case Err(e):
+                if e == "closed":
+                    atomic_set(cancel, 1)
+                    join(h)
+                    return Err("task ended without a result")
+                if mono_millis() >= deadline:
+                    atomic_set(cancel, 1)
+                    join(h)
+                    return Err("timeout")
+
+## Runs one string producer bounded by `ms` milliseconds.
+def task_timeout_str(f: fn() -> str, ms: int) -> Result[str, str]:
+    let c = chan.chan_new[str](0)
+    let cancel = atomic_new(0)
+    let h = spawn(task_racer_str, c, cancel, f)
+    let deadline = mono_millis() + ms
+    while true:
+        match chan.chan_try_recv[str](c):
+            case Ok(v):
+                atomic_set(cancel, 1)
+                join(h)
+                return Ok(v)
+            case Err(e):
+                if e == "closed":
+                    atomic_set(cancel, 1)
+                    join(h)
+                    return Err("task ended without a result")
+                if mono_millis() >= deadline:
+                    atomic_set(cancel, 1)
+                    join(h)
+                    return Err("timeout")
