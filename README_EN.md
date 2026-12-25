@@ -8,10 +8,10 @@
 
 English | [Русский](README.md)
 
-[![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/mel0k1/mandela/actions/workflows/ci.yml/badge.svg)](https://github.com/mel0k1/mandela/actions/workflows/ci.yml)
-[![Stage](https://img.shields.io/badge/stage-v2.4%20doc%20index-blue.svg)]()
-[![Tests](https://img.shields.io/badge/tests-625%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v2.5%20stdlib-blue.svg)]()
+[![Tests](https://img.shields.io/badge/tests-655%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -117,7 +117,7 @@ code list lives in the [specification](spec/SPEC.md).
 ./bin/mandela check file.mnd             # strict check
 ./bin/mandela deps file.mnd              # import graph (--edges)
 ./bin/mandela fmt -w file.mnd            # formatter (--check for CI)
-./bin/mandela test                       # test runner
+./bin/mandela test .                     # test runner: --list, --filter, --last
 ./bin/mandela doc stdlib                 # Markdown reference from ## docs
 ./bin/mandela lsp                        # LSP: diagnostics, hover, definition, completion
 ./bin/mandela pkg init                   # packages: Mandela.toml, lockfile, vendoring
@@ -129,7 +129,11 @@ Pure Mandela, byte-identical on both engines:
 
 - `collections` - Set, Stack, Queue, heaps, stable sorts
 - `strings` - join, pad, strip, checked `parse_int`/`parse_f64`
-- `json`, `csv`, `encoding` (base64/hex)
+- `json`, `csv`, `encoding` (base64/hex), `toml` (manifests and configs)
+- `path` - join, split, abs/rel over strings, no disk access
+- `iter` - map/filter/reduce as free functions
+- `chan` - MPMC channels over Mutex and Atomic, close wakes the readers
+- `proptest` - seeded input generation with counterexample shrinking
 - `random`, `mathx`, `timefmt`, `argparse`, `log`, `assert`
 
 Reference for every module: `mandela doc stdlib`.
@@ -179,13 +183,13 @@ after that, only add-ons.
 
 | Version | Plan |
 | --- | --- |
-| v2.5 | stdlib: `toml`, `path`, `iter`, `chan`, `proptest`; runner: name filters, `--last` |
+| v2.5 | stdlib: `toml`, `path`, `iter`, `chan`, `proptest`; runner: `--list`, name filter, `--last` - done |
 | v3.0 | Major candidates: methods across imports, structured concurrency, `@derive`, incremental checker, Windows/wasm32, package index |
 
 ## Development
 
 ```bash
-make test        # 625 legs: positive (two engines), negative, panics,
+make test        # 655 legs: positive (two engines), negative, panics,
                  # modules, toolchain, targets, engine parity, self-build
 make reference   # the Python host must emit the same C as the native compiler
 make bench       # timings: self-build, reference compile, both engines
@@ -205,4 +209,4 @@ examples/            sample programs, including an ASCII mandelbrot
 
 ## License
 
-[GPL-3.0](LICENSE) © mel0k1
+[MIT](LICENSE) © mel0k1

@@ -8,10 +8,10 @@
 
 [English](README_EN.md) | Русский
 
-[![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/mel0k1/mandela/actions/workflows/ci.yml/badge.svg)](https://github.com/mel0k1/mandela/actions/workflows/ci.yml)
-[![Stage](https://img.shields.io/badge/stage-v2.4%20doc%20index-blue.svg)]()
-[![Tests](https://img.shields.io/badge/tests-625%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v2.5%20stdlib-blue.svg)]()
+[![Tests](https://img.shields.io/badge/tests-655%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -117,7 +117,7 @@ error[E0308]: mismatched types: expected `int`, found `str`
 ./bin/mandela check file.mnd             # строгая проверка
 ./bin/mandela deps file.mnd              # граф импортов (--edges)
 ./bin/mandela fmt -w file.mnd            # форматтер (--check для CI)
-./bin/mandela test                       # тест-раннер
+./bin/mandela test .                     # тест-раннер: --list, --filter, --last
 ./bin/mandela doc stdlib                 # Markdown-справка из ##-док
 ./bin/mandela lsp                        # LSP: диагностики, hover, definition, completion
 ./bin/mandela pkg init                   # пакеты: Mandela.toml, lockfile, vendoring
@@ -129,7 +129,11 @@ error[E0308]: mismatched types: expected `int`, found `str`
 
 - `collections` - Set, Stack, Queue, кучи, стабильные сортировки
 - `strings` - join, pad, strip, проверяемый `parse_int`/`parse_f64`
-- `json`, `csv`, `encoding` (base64/hex)
+- `json`, `csv`, `encoding` (base64/hex), `toml` (манифесты и конфиги)
+- `path` - join, split, abs/rel поверх строк, без обращений к диску
+- `iter` - map/filter/reduce как свободные функции
+- `chan` - MPMC-каналы поверх Mutex и Atomic, закрытие будит читателей
+- `proptest` - генерация входов по seed и автосужение контрпримера
 - `random`, `mathx`, `timefmt`, `argparse`, `log`, `assert`
 
 Справка по всем модулям: `mandela doc stdlib`.
@@ -178,13 +182,13 @@ C-сигнатуры, `--emit lib` строит разделяемую библ�
 
 | Версия | План |
 | --- | --- |
-| v2.5 | stdlib: `toml`, `path`, `iter`, `chan`, `proptest`; раннер: фильтры, `--last` |
+| v2.5 | stdlib: `toml`, `path`, `iter`, `chan`, `proptest`; раннер: `--list`, фильтр, `--last` - готово |
 | v3.0 | Кандидаты-мажор: методы сквозь импорты, структурная конкуренция, `@derive`, инкрементальный чекер, Windows/wasm32, пакетный индекс |
 
 ## Разработка
 
 ```bash
-make test        # 625 лега: позитивные (два движка), негативные, паники,
+make test        # 655 лег: позитивные (два движка), негативные, паники,
                  # модули, тулчейн, цели, паритет движков, самосборка
 make reference   # питон-хостинг обязан выдать тот же C, что и нативный компилятор
 make bench       # замеры: самосборка, компиляция эталона, оба движка
@@ -204,4 +208,4 @@ examples/            примеры, включая ASCII-мандельброт
 
 ## Лицензия
 
-[GPL-3.0](LICENSE) © mel0k1
+[MIT](LICENSE) © mel0k1
