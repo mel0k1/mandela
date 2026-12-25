@@ -1,0 +1,8 @@
+@derive(show)
+struct Box[T]:
+    v: T
+
+def main():
+    print("unreachable")
+
+main()

@@ -1,0 +1,23 @@
+@derive(show, default)
+struct Point:
+    x: int
+    y: int
+    tag: str
+
+@derive(show, default)
+struct Line:
+    a: Point
+    b: Point
+    note: str
+    xs: list[int]
+
+def main():
+    let p = Point{x: 3, y: 4, tag: "pt"}
+    print(p.show())
+    let d = Point_default()
+    print(d.show())
+    let l = Line{a: p, b: Point_default(), note: "seg", xs: [1, 2]}
+    print(l.show())
+    print(Line_default().note)
+
+main()

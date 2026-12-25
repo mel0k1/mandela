@@ -1,0 +1,1 @@
+error[E0655]: @derive does not support the generic struct `Box`

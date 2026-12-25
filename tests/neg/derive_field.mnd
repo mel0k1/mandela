@@ -1,0 +1,8 @@
+@derive(default)
+struct Job:
+    h: thread[nil]
+
+def main():
+    print("unreachable")
+
+main()

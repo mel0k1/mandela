@@ -19,10 +19,12 @@ let mut p_align = 0
 let mut p_attnames: list[str] = []
 let mut p_attargs: list[str] = []
 let mut p_fnattrs: list[str] = []
+let mut p_derive: str = ""
 
-let P_KNOWN_ATTRS: list[str] = ["packed", "align", "inline", "noinline", "deprecated"]
-let P_STRUCT_ATTRS: list[str] = ["packed", "align"]
+let P_KNOWN_ATTRS: list[str] = ["packed", "align", "inline", "noinline", "deprecated", "derive"]
+let P_STRUCT_ATTRS: list[str] = ["packed", "align", "derive"]
 let P_FN_ATTRS: list[str] = ["inline", "noinline", "deprecated"]
+let P_DERIVE_TRAITS: list[str] = ["show", "default"]
 
 def p_peek() -> Token:
     return p_toks[p_i]
@@ -201,6 +203,7 @@ def p_attrs() -> bool:
     p_attnames = []
     p_attargs = []
     p_fnattrs = []
+    p_derive = ""
     while p_at("op", "@"):
         p_next()
         let an = p_expect("id", "", "an attribute name")
@@ -213,6 +216,22 @@ def p_attrs() -> bool:
             p_expect("op", ")", "`)`")
             arg = nt.val
             p_align = p_intval(nt.val)
+        elif an.val == "derive":
+            p_expect("op", "(", "`(` after `@derive`")
+            let mut names = ""
+            if not p_at("op", ")"):
+                while true:
+                    let dn = p_expect("id", "", "a derive trait")
+                    if not ck_in_list_local(P_DERIVE_TRAITS, dn.val):
+                        die_parse("unknown derive trait `" + dn.val + "` in @derive", dn.line,
+                            dn.col)
+                    if names != "":
+                        names = names + ","
+                    names = names + dn.val
+                    if p_eat("op", ",") == nil:
+                        break
+            p_expect("op", ")", "`)`")
+            p_derive = names
         elif p_at("op", "("):
             let tt = p_peek()
             die_parse("attribute `@" + an.val + "` takes no arguments", tt.line, tt.col)
@@ -243,15 +262,18 @@ def p_check_attr_set(allowed: list[str], where: str):
 def p_struct() -> Node:
     let mut packed = false
     let mut align = 0
+    let mut derive = ""
     if p_at("op", "@"):
         p_attrs()
     p_check_attr_set(P_STRUCT_ATTRS, "a struct or a union")
     if len(p_attnames) > 0:
         packed = p_packed
         align = p_align
+        derive = p_derive
         p_attnames = []
         p_attargs = []
         p_fnattrs = []
+        p_derive = ""
         while p_at("nl", ""):
             p_next()
     let t = p_expect("kw", "struct", "`struct`")
@@ -308,6 +330,7 @@ def p_struct() -> Node:
     let mut sn = mk_struct(name.val, tps, fields, methods, t.line, t.col)
     sn.b1 = packed
     sn.i1 = align
+    sn.s2 = derive
     return sn
 
 def p_union() -> Node:

@@ -1204,14 +1204,16 @@ class Parser:
                 break
         return ["from", dotted, names, t[2], t[3]]
 
-    KNOWN_ATTRS = ("packed", "align", "inline", "noinline", "deprecated")
-    STRUCT_ATTRS = ("packed", "align")
+    KNOWN_ATTRS = ("packed", "align", "inline", "noinline", "deprecated", "derive")
+    STRUCT_ATTRS = ("packed", "align", "derive")
     FN_ATTRS = ("inline", "noinline", "deprecated")
+    DERIVE_TRAITS = ("show", "default")
 
     def parse_attrs(self):
         packed = 0
         align = 0
         fnattrs = []
+        derive = ""
         while self.at("op", "@"):
             self.next()
             an = self.expect("id", None, "an attribute name")
@@ -1222,6 +1224,20 @@ class Parser:
                 nt = self.expect("int", None, "an alignment value")
                 self.expect("op", ")", "`)`")
                 align = int(nt[1])
+            elif an[1] == "derive":
+                self.expect("op", "(", "`(` after `@derive`")
+                names = []
+                if not self.at("op", ")"):
+                    while True:
+                        dn = self.expect("id", None, "a derive trait")
+                        if dn[1] not in self.DERIVE_TRAITS:
+                            raise CompileError("unknown derive trait `%s` in "
+                                               "@derive" % dn[1], dn[2], dn[3])
+                        names.append(dn[1])
+                        if not self.eat("op", ","):
+                            break
+                self.expect("op", ")", "`)`")
+                derive = ",".join(names)
             elif self.at("op", "("):
                 tok = self.peek()
                 raise CompileError("attribute `@%s` takes no arguments" % an[1],
@@ -1235,19 +1251,22 @@ class Parser:
         self.pend_packed = packed
         self.pend_align = align
         self.pend_fnattrs = fnattrs
+        self.pend_derive = derive
         self.pend_any = True
-        return packed, align, fnattrs
+        return packed, align, fnattrs, derive
 
     def parse_struct(self):
         packed = 0
         align = 0
         fnattrs = []
+        derive = ""
         if self.at("op", "@"):
-            packed, align, fnattrs = self.parse_attrs()
+            packed, align, fnattrs, derive = self.parse_attrs()
         elif self.pend_any:
             packed = self.pend_packed
             align = self.pend_align
             fnattrs = self.pend_fnattrs
+            derive = getattr(self, "pend_derive", "")
             self.pend_any = False
         if fnattrs:
             while self.at("nl"):
@@ -1277,7 +1296,7 @@ class Parser:
             if self.at("dedent") or self.at("eof"):
                 break
             if self.at("op", "@"):
-                _, _, mattrs = self.parse_attrs()
+                _, _, mattrs, _ = self.parse_attrs()
                 for a in mattrs:
                     if a not in self.FN_ATTRS:
                         tok = self.peek()
@@ -1306,7 +1325,7 @@ class Parser:
             raise CompileError("unexpected end of file: unclosed struct body",
                                tok[2], tok[3])
         self.next()
-        return ["struct", name[1], fields, methods, t[2], t[3], tps, packed, align]
+        return ["struct", name[1], fields, methods, t[2], t[3], tps, packed, align, derive]
 
     def parse_union(self):
         t = self.expect("kw", "union", "`union`")
@@ -1411,7 +1430,7 @@ class Parser:
     def parse_def(self):
         fnattrs = []
         if self.at("op", "@"):
-            _, _, fnattrs = self.parse_attrs()
+            _, _, fnattrs, _ = self.parse_attrs()
         elif self.pend_any:
             fnattrs = self.pend_fnattrs
             self.pend_any = False
@@ -2223,6 +2242,92 @@ def expand_macros(items):
     for it in items:
         if it[0] != "macrodef":
             _expand_node(it, macs, 0)
+
+DERIVE_TRAITS = ("show", "default")
+NODE_WIDTHS = ("i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64")
+
+
+def expand_derives(items):
+    extra = []
+    for it in items:
+        if it[0] == "struct" and len(it) > 9 and it[9]:
+            _derive_struct(it, extra)
+    items.extend(extra)
+
+
+def _derive_struct(item, extra):
+    name = item[1]
+    line, col = item[4], item[5]
+    if item[6]:
+        raise CompileError("@derive does not support the generic struct `%s`"
+                           % name, line, col)
+    for trait in item[9].split(","):
+        if trait == "show":
+            item[3].append(_derive_show_py(item))
+        elif trait == "default":
+            extra.append(_derive_default_py(item))
+
+
+def _derive_show_py(item):
+    name = item[1]
+    line, col = item[4], item[5]
+    body = [["let", "out", "str", ["str", name + "{", line, col], True, line, col]]
+    for i, f in enumerate(item[2]):
+        pre = (", " + f[0] + ": ") if i > 0 else (f[0] + ": ")
+        a1 = ["bin", "+", ["var", "out", line, col], ["str", pre, line, col], line, col]
+        a2 = ["bin", "+", a1, _show_value_py(f[1], f[0], line, col), line, col]
+        body.append(["assign", ["var", "out", line, col], a2, line, col])
+    tail = ["bin", "+", ["var", "out", line, col], ["str", "}", line, col], line, col]
+    body.append(["return", tail, line, col])
+    return ["def", "show", [["self", name, line, col]], "str", body, line, col, [], []]
+
+
+def _show_value_py(ftype, fname, line, col):
+    fv = ["field", ["var", "self", line, col], fname, line, col]
+    if ftype == "str":
+        return fv
+    if (ftype in ("int", "f64", "f32", "bool", "bytes")
+            or ftype.startswith(("list[", "dict[", "ptr[", "own["))
+            or ftype in NODE_WIDTHS):
+        return ["call", ["var", "str", line, col], [fv], line, col, []]
+    return ["call", ["field", fv, "show", line, col], [], line, col, []]
+
+
+def _derive_default_py(item):
+    name = item[1]
+    line, col = item[4], item[5]
+    fields = []
+    for f in item[2]:
+        fields.append([f[0], _zero_value_py(f[1], name, f[0], line, col), f[2], f[3]])
+    slit = ["slit", name, fields, line, col]
+    body = [["return", slit, line, col]]
+    return ["def", name + "_default", [], name, body, line, col, [], []]
+
+
+def _zero_value_py(ftype, sname, fname, line, col):
+    if ftype == "int" or ftype in NODE_WIDTHS:
+        return ["num", 0, line, col, ""]
+    if ftype == "f64" or ftype == "f32":
+        return ["fnum", 0.0, line, col, ""]
+    if ftype == "bool":
+        return ["bool", False, line, col]
+    if ftype == "str":
+        return ["str", "", line, col]
+    if ftype.startswith("list["):
+        return ["list", [], line, col]
+    if ftype.startswith("dict["):
+        return ["dict", [], line, col]
+    if ftype.startswith("ptr[") or ftype.startswith("own["):
+        return ["nil", line, col]
+    if ftype == "bytes":
+        zero = ["num", 0, line, col, ""]
+        return ["call", ["var", "bytes_new", line, col], [zero, zero], line, col, []]
+    if ftype in ("Arena", "Allocator") or ftype.startswith(
+            ("thread[", "fn(")):
+        raise CompileError("@derive default cannot build field `%s.%s` of "
+                           "type `%s`" % (sname, fname, ftype), line, col)
+    return ["call", ["var", ftype + "_default", line, col], [], line, col, []]
+
 
 def _expand_node(e, macs, depth):
     if depth > 64:
@@ -3652,6 +3757,7 @@ class Interp:
         try:
             ast = Parser(tokenize(src)).parse()
             expand_macros(ast[1])
+            expand_derives(ast[1])
             for item in ast[1]:
                 if item[0] == "struct":
                     self.decl_struct(item, menv)

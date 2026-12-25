@@ -1,0 +1,3 @@
+Point{x: 3, y: 4, tag: pt}
+Point{x: 0, y: 0, tag: }
+Line{a: Point{x: 3, y: 4, tag: pt}, b: Point{x: 0, y: 0, tag: }, note: seg, xs: [1, 2]}
