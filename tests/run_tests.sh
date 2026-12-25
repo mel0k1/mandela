@@ -804,6 +804,7 @@ if "$ROOT/bin/mandela" doc "$ROOT/stdlib/collections.mnd" | grep -qF '### `heap_
    && "$ROOT/bin/mandela" doc "$ROOT/stdlib/iter.mnd" | grep -qF '### `iter_reduce_int(xs: list[int], init: int, f: fn(int,int)->int) -> int`' \
    && "$ROOT/bin/mandela" doc "$ROOT/stdlib/chan.mnd" | grep -qF '### `chan_recv[T](c: Chan[T]) -> Result[T,str]`' \
    && "$ROOT/bin/mandela" doc "$ROOT/stdlib/proptest.mnd" | grep -qF '### `prop_int(name: str, seed: int, runs: int, f: fn(int)->bool) -> PropRes`' \
+   && "$ROOT/bin/mandela" doc "$ROOT/stdlib/tasks.mnd" | grep -qF '### `task_race_int(fs: list[fn()->int]) -> Result[int,str]`' \
    && "$ROOT/bin/mandela" doc "$ROOT/stdlib" | grep -q "# module strings"; then
     pass=$((pass + 1))
 else
@@ -872,6 +873,36 @@ else
     echo "--- none ---"; printf '%s\n' "$noout"
 fi
 rm -rf "$tr_tmp"
+
+## check directory (v3.0.0): project check walks .mnd files, reports
+## per-file status and exits 1 on any failure; the checker memo
+## verifies shared imports once per run.
+cd_tmp="$(mktemp -d /tmp/mandela_chk.XXXXXX)"
+mkdir -p "$cd_tmp/sub"
+printf 'def tag() -> str:\n    return "v1"\n' > "$cd_tmp/util.mnd"
+printf 'import util\n\nprint(util.tag())\n' > "$cd_tmp/a.mnd"
+printf 'import util\n\ndef twice(s: str) -> str:\n    return s + s\n' > "$cd_tmp/b.mnd"
+printf 'def broken():\n    let x: int = "no"\n' > "$cd_tmp/sub/c.mnd"
+dir_out="$(cd "$cd_tmp" && "$ROOT/bin/mandela" check . 2>&1)"
+dir_rc=$?
+printf 'def tag() -> str:\n    return "v2"\n' > "$cd_tmp/util.mnd"
+printf 'def broken():\n    let x: int = 1\n' > "$cd_tmp/sub/c.mnd"
+fix_out="$(cd "$cd_tmp" && "$ROOT/bin/mandela" check . 2>&1)"
+if [ "$dir_rc" = "1" ] \
+   && printf '%s' "$dir_out" | grep -qF '=== ./a.mnd ok' \
+   && printf '%s' "$dir_out" | grep -qF '=== ./b.mnd ok' \
+   && printf '%s' "$dir_out" | grep -qF '=== ./sub/c.mnd fail' \
+   && printf '%s' "$dir_out" | grep -qF 'checked 4 files: 3 ok, 1 failed' \
+   && printf '%s\n' "$fix_out" | grep -qF 'checked 4 files: 4 ok, 0 failed' \
+   && ! printf '%s' "$fix_out" | grep -qF '.mnd fail'; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL check dir: project check status or memo invalidation wrong"
+    echo "--- dir ---"; printf '%s\n' "$dir_out"
+    echo "--- fix ---"; printf '%s\n' "$fix_out"
+fi
+rm -rf "$cd_tmp"
 
 ## fmt --check (v2.1.0): formatted files pass silently, a misformatted
 ## copy is rejected with exit 1.
