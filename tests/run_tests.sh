@@ -760,6 +760,12 @@ for f in "$ROOT"/tests/pos/*.mnd; do
         diff <(printf '%s\n' "$a") <(printf '%s\n' "$b") | head -6
     fi
 done
+if "$ROOT/bin/mandela" fmt --check "$ROOT/src" "$ROOT/stdlib" "$ROOT/examples" >/dev/null 2>&1; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL fmt (dir mode): fmt --check over src/stdlib/examples"
+fi
 rm -rf "$tmpd"
 if [ "$fmt_bad" -eq 0 ]; then
     pass=$((pass + 1))

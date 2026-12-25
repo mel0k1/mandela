@@ -1,19 +1,15 @@
 from ast import Token, LexState, Indent
 from err import die_parse
 
-let LX_KW_BY_LEN: dict[int, list[str]] = {2: ["if", "in", "as", "or"],
-                                          3: ["def", "for", "let", "mut", "nil", "and", "not"],
-                                          4: ["elif", "else", "true", "from", "case", "enum"],
-                                          5: ["while", "false", "break", "match", "defer", "union", "const", "macro"],
-                                          6: ["return", "struct", "unsafe", "import", "export"],
-                                          7: ["capture"],
-                                          8: ["continue"]}
+let LX_KW_BY_LEN: dict[int, list[str]] = {2: ["if", "in", "as", "or"], 3: ["def", "for", "let",
+    "mut", "nil", "and", "not"], 4: ["elif", "else", "true", "from", "case", "enum"], 5: ["while",
+    "false", "break", "match", "defer", "union", "const", "macro"], 6: ["return", "struct",
+    "unsafe", "import", "export"], 7: ["capture"], 8: ["continue"]}
 
 ##! Lexer: turns source text into a flat token stream. Indentation
 ##! becomes `indent`/`dedent` tokens, comments ride on `nl` tokens,
 ##! so `##` doc comments survive in the plain text above a
 ##! declaration (see docgen).
-
 ## Canonical keyword for a word, or `""` when it is an identifier.
 def lx_kw_canon(w: str) -> str:
     let n = len(w)
@@ -33,8 +29,7 @@ def lx_is_ident_char(c: str) -> bool:
     return lx_is_ident_start(c) or lx_is_digit(c)
 
 def lx_num_suffix(s: str, k: int, n: int) -> str:
-    
-    
+
     if k >= n:
         return ""
     let c = s[k]
@@ -51,8 +46,7 @@ def lx_num_suffix(s: str, k: int, n: int) -> str:
     return ""
 
 def lx_f32_suffix(s: str, k: int, n: int) -> int:
-    
-    
+
     if k + 3 > n or substr(s, k, 3) != "f32":
         return 0
     if k + 3 < n and lx_is_ident_char(s[k + 3]):
@@ -113,9 +107,7 @@ def lx_decode(raw: str, line: int, col: int) -> str:
         k = q + 2
         seg = k
     push(parts, substr(raw, seg, n - seg))
-    
-    
-    
+
     while len(parts) > 1:
         let mut merged: list[str] = []
         let mut i = 0
@@ -164,7 +156,8 @@ def lx_line(st: LexState, content: str, basecol: int):
                 let mut k = j
                 while k < n:
                     let d = content[k]
-                    if (d >= "a" and d <= "z") or (d >= "A" and d <= "Z") or d == "_" or (d >= "0" and d <= "9"):
+                    if (d >= "a" and d <= "z") or (d >= "A" and d <= "Z") or d == "_" or (
+                        d >= "0" and d <= "9"):
                         k = k + 1
                     else:
                         break

@@ -8,7 +8,6 @@ from ast import Node, Pair
 ##! A `##` line directly above a declaration documents it; a `##!`
 ##! line in the head of the file documents the module itself.
 ##! (`mandela doc <path>`)
-
 def dg_is_space(c: str) -> bool:
     return c == " " or c == "\t"
 
@@ -268,10 +267,12 @@ def dg_file_md(path: str) -> str:
             fns = dg_push(fns, "### `" + dg_signature(it) + "`\n\n" + dg_indent_block(doc, ""))
         elif it.tag == "extern":
             let doc = dg_decl_doc(lines, it.line)
-            fns = dg_push(fns, "### `" + dg_signature(it) + "` (extern)\n\n" + dg_indent_block(doc, ""))
+            fns = dg_push(fns, "### `" + dg_signature(it) + "` (extern)\n\n" + dg_indent_block(
+                doc, ""))
         elif it.tag == "macrodef":
             let doc = dg_decl_doc(lines, it.line)
-            macros = dg_push(macros, "### `" + it.s1 + dg_params(it.ps) + "`\n\n" + dg_indent_block(doc, ""))
+            macros = dg_push(macros, "### `" + it.s1 + dg_params(
+                it.ps) + "`\n\n" + dg_indent_block(doc, ""))
     out = dg_section(out, "## Types", types)
     out = dg_section(out, "## Constants", consts)
     out = dg_section(out, "## Variables", vars)

@@ -112,7 +112,9 @@ def parse(toks: list[Token]) -> Node:
                 push(items, p_def())
             else:
                 let tt = p_peek()
-                die_parse("attributes must precede a struct or a function declaration, found " + p_desc(tt), tt.line, tt.col)
+                die_parse(
+                    "attributes must precede a struct or a function declaration, found " + p_desc(
+                    tt), tt.line, tt.col)
         elif p_at("kw", "enum"):
             push(items, p_enum())
         elif p_at("kw", "import"):
@@ -234,7 +236,8 @@ def p_check_attr_set(allowed: list[str], where: str):
     let mut i = 0
     while i < len(p_attnames):
         if not ck_in_list_local(allowed, p_attnames[i]):
-            die_parse("attribute `@" + p_attnames[i] + "` is not allowed on " + where, p_peek().line, p_peek().col)
+            die_parse("attribute `@" + p_attnames[i] + "` is not allowed on " + where,
+                p_peek().line, p_peek().col)
         i = i + 1
 
 def p_struct() -> Node:
@@ -279,7 +282,8 @@ def p_struct() -> Node:
                 p_next()
             if not p_at("kw", "def"):
                 let tt = p_peek()
-                die_parse("expected `def` after the attributes, found " + p_desc(tt), tt.line, tt.col)
+                die_parse("expected `def` after the attributes, found " + p_desc(tt), tt.line,
+                    tt.col)
             let mut m = p_def()
             m.tas = mattrs
             push(methods, m)
@@ -287,7 +291,8 @@ def p_struct() -> Node:
             push(methods, p_def())
         elif p_at("kw", "export"):
             let tt = p_peek()
-            die_parse("`export` is only allowed at the top level of a module, not on a method", tt.line, tt.col)
+            die_parse("`export` is only allowed at the top level of a module, not on a method",
+                tt.line, tt.col)
         else:
             let fn = p_expect("id", "", "a field name")
             p_expect("op", ":", "`:`")
@@ -889,9 +894,7 @@ def p_scan_targs(off: int, closer: str) -> bool:
                     return false
                 if closer == "{":
                     return true
-                
-                
-                
+
                 if anyid or commas > 0:
                     return true
                 return false
@@ -1067,8 +1070,7 @@ def p_num_node(t: Token) -> Node:
     return e
 
 def p_fnum_parts(s: str) -> Pair:
-    
-    
+
     let n = len(s)
     let mut i = 0
     while i < n:

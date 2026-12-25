@@ -28,8 +28,8 @@ def sum_points(ps: list[Point]) -> int:
     return total
 
 def main():
-    let mut a = Point { x: 1, y: 2 }
-    let b = Point { x: 3, y: 4 }
+    let mut a = Point{x: 1, y: 2}
+    let b = Point{x: 3, y: 4}
     print(a.dot(b))
     a.move_by(10, 20)
     print(a.x)
@@ -39,7 +39,7 @@ def main():
     print(sum_points(ps))
     print(a)
     print(b == a)
-    let l = Line { a: a, b: b }
+    let l = Line{a: a, b: b}
     print(l.dx())
 
 main()

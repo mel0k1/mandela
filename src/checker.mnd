@@ -45,7 +45,6 @@ let mut CK_MACDEPTH: int = 0
 ##! creation to the last use of the closure value (E0501), escapes are
 ##! rejected (E0500) and a second mutable capture of the same root is
 ##! E0499, matching the `&mut T` borrow rules of §2.3.
-
 struct CkMutLam:
     bind: str
     lamdepth: int
@@ -61,30 +60,20 @@ let mut c_mutcapuses: list[Pair] = []
 let mut c_mutcapnames: dict[str, bool] = {}
 let mut c_lamcaps: list[list[str]] = []
 
-let CK_BUILTINS = ["print", "eprint", "len", "str", "int", "f64", "chr", "ord",
-                   "push", "pop", "split", "substr", "read_file", "write_file",
-                   "file_exists", "dir_exists", "args", "fatal", "exit", "range",
-                   "alloc", "arena_new", "arena_alloc", "arena_free", "ptr_len",
-                   "is_null", "abs", "min", "max", "sqrt", "floor", "ceil", "round", "pow",
-                   "map", "filter", "sort", "Ok", "Err", "Result",
-                   "spawn", "join", "mutex_new", "mutex_lock", "mutex_unlock",
-                   "atomic_new", "atomic_add", "atomic_get", "atomic_set",
-                   "now_millis", "mono_millis", "env_get", "env_set",
-                   "exec", "exec_capture", "list_dir", "file_size",
-                   "rename_file", "remove_file", "bytes_new", "bytes_len",
-                   "bytes_get", "bytes_set", "str_to_bytes", "bytes_to_str",
-                   "read_chunk", "write_stdout",
-"tcp_listen", "tcp_accept", "tcp_connect", "sock_port",
-                   "unix_listen", "unix_connect", "sock_send",
-                   "sock_recv", "fd_read", "fd_write", "fd_close",
-                   "sig_watch", "sig_last", "sig_default",
-                   "raise_sig", "pid_kill", "shm_create",
-                   "shm_map", "shm_unmap", "shm_unlink",
-                   "shm_get_i64", "shm_set_i64", "poll_read",
-                   "poll_write", "poll_many", "pipe_pair",
-                   "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64",
-                   "alloc_new", "alloc_alloc", "alloc_reset", "alloc_free",
-                   "alloc_total", "union_active"]
+let CK_BUILTINS = ["print", "eprint", "len", "str", "int", "f64", "chr", "ord", "push", "pop",
+    "split", "substr", "read_file", "write_file", "file_exists", "dir_exists", "args", "fatal",
+    "exit", "range", "alloc", "arena_new", "arena_alloc", "arena_free", "ptr_len", "is_null",
+    "abs", "min", "max", "sqrt", "floor", "ceil", "round", "pow", "map", "filter", "sort", "Ok",
+    "Err", "Result", "spawn", "join", "mutex_new", "mutex_lock", "mutex_unlock", "atomic_new",
+    "atomic_add", "atomic_get", "atomic_set", "now_millis", "mono_millis", "env_get", "env_set",
+    "exec", "exec_capture", "list_dir", "file_size", "rename_file", "remove_file", "bytes_new",
+    "bytes_len", "bytes_get", "bytes_set", "str_to_bytes", "bytes_to_str", "read_chunk",
+    "write_stdout", "tcp_listen", "tcp_accept", "tcp_connect", "sock_port", "unix_listen",
+    "unix_connect", "sock_send", "sock_recv", "fd_read", "fd_write", "fd_close", "sig_watch",
+    "sig_last", "sig_default", "raise_sig", "pid_kill", "shm_create", "shm_map", "shm_unmap",
+    "shm_unlink", "shm_get_i64", "shm_set_i64", "poll_read", "poll_write", "poll_many",
+    "pipe_pair", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "alloc_new", "alloc_alloc",
+    "alloc_reset", "alloc_free", "alloc_total", "union_active"]
 
 let CK_WIDTHS = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"]
 
@@ -134,8 +123,7 @@ def ck_num_fits(t: str, digits: str, neg: bool) -> bool:
     return not neg and v >= 0 and v <= 4294967295
 
 def ck_fit(t: str, node: Node) -> bool:
-    
-    
+
     if t == "f32" and node.tag == "fnum" and node.s2 == "":
         node.s2 = "f32"
         node.ty = t
@@ -156,7 +144,8 @@ def ck_fit(t: str, node: Node) -> bool:
                 neg2 = true
                 dg = substr(dg, 1, len(dg) - 1)
             if not ck_num_fits(t, dg, neg2):
-                ck_err("E0635", "constant value `" + substr(cv, 1, len(cv) - 1) + "` does not fit in `" + t + "`", node.line, node.col)
+                ck_err("E0635", "constant value `" + substr(cv, 1, len(
+                    cv) - 1) + "` does not fit in `" + t + "`", node.line, node.col)
                 return true
             node.ty = t
             return true
@@ -174,7 +163,8 @@ def ck_fit_array(ann: str, node: Node) -> bool:
     let et = parts[0]
     let want = parser.p_intval(parts[1])
     if ck_arr_len_ok(parts[1]) and len(node.xs) != want:
-        ck_err("E0308", "an array literal for `" + ann + "` needs " + parts[1] + " elements, but " + str(len(node.xs)) + " were supplied", node.line, node.col)
+        ck_err("E0308", "an array literal for `" + ann + "` needs " + parts[
+            1] + " elements, but " + str(len(node.xs)) + " were supplied", node.line, node.col)
         node.ty = ann
         return true
     let mut i = 0
@@ -182,8 +172,11 @@ def ck_fit_array(ann: str, node: Node) -> bool:
         let x = node.xs[i]
         let xt = x.ty
         if xt != et:
-            if not ck_fit(et, x) and not (ck_is_arr(et) and x.tag == "list" and ck_fit_array(et, x)):
-                ck_err("E0308", "mismatched types in an array literal: expected `" + et + "`, found `" + xt + "`", x.line, x.col)
+            if not ck_fit(et, x) and not (ck_is_arr(et) and x.tag == "list" and ck_fit_array(et,
+                x)):
+                ck_err("E0308",
+                    "mismatched types in an array literal: expected `" + et + "`, found `" + xt + "`",
+                    x.line, x.col)
                 node.ty = ann
                 return true
         i = i + 1
@@ -191,9 +184,7 @@ def ck_fit_array(ann: str, node: Node) -> bool:
     return true
 
 def ck_ffi_type(t: str) -> bool:
-    
-    
-    
+
     if len(t) >= 5 and substr(t, 0, 4) == "ptr[":
         return true
     return t == "int" or t == "f64" or t == "bool" or t == "str" or t == "bytes"
@@ -218,7 +209,9 @@ def ck_collect_extern(e: Node):
         ck_err("E0619", "an extern function has no body to check or run", e.line, e.col)
         return
     if len(name) >= 4 and substr(name, 0, 4) == "mnd_":
-        ck_err("E0621", "extern names must not start with `mnd_`: the prefix belongs to the runtime", e.line, e.col)
+        ck_err("E0621",
+            "extern names must not start with `mnd_`: the prefix belongs to the runtime", e.line,
+            e.col)
         return
     if ck_find_fn(name) != nil or ck_is_builtin(name) or ck_find_struct(name) != nil:
         ck_err("E0428", "the name `" + name + "` is defined multiple times", e.line, e.col)
@@ -229,10 +222,14 @@ def ck_collect_extern(e: Node):
     let mut ptypes: list[str] = []
     for p in e.ps:
         if not ck_ffi_type(p.b):
-            ck_err("E0620", "type `" + p.b + "` cannot cross the FFI boundary; FFI types are int, f64, bool, str, bytes and ptr[T]", p.line, p.col)
+            ck_err("E0620",
+                "type `" + p.b + "` cannot cross the FFI boundary; FFI types are int, f64, bool, str, bytes and ptr[T]",
+                p.line, p.col)
         push(ptypes, p.b)
     if not ck_ffi_ret(e.s2):
-        ck_err("E0620", "type `" + e.s2 + "` cannot cross the FFI boundary; FFI types are int, f64, bool, str and ptr[T], plus nil for the return", e.line, e.col)
+        ck_err("E0620",
+            "type `" + e.s2 + "` cannot cross the FFI boundary; FFI types are int, f64, bool, str and ptr[T], plus nil for the return",
+            e.line, e.col)
     push(c_funcs, mk_fnsig(name, ptypes, e.s2, [], nil))
     push(c_ext_names, name)
     push(c_mod_exts, err_cur_path() + "|" + name)
@@ -296,7 +293,8 @@ def ck_enum_used(name: str):
 
 def ck_declare_enum(d: Node):
     let name = d.s1
-    if ck_find_struct(name) != nil or ck_find_fn(name) != nil or ck_find_enum(name) != nil or ck_is_builtin(name):
+    if ck_find_struct(name) != nil or ck_find_fn(name) != nil or ck_find_enum(
+        name) != nil or ck_is_builtin(name):
         ck_err("E0428", "the name `" + name + "` is defined multiple times", d.line, d.col)
         return
     push(c_enums, mk_enumdef(name, [], d.line, d.col))
@@ -373,11 +371,11 @@ def ck_valid_type(t: str) -> bool:
         if ck_tp_is_const(c_tps[ti]) and ck_tp_name(c_tps[ti]) == t:
             return true
         ti = ti + 1
-    if t == "int" or t == "f64" or t == "f32" or t == "str" or t == "bool" or t == "nil" or t == "Arena" or t == "Allocator" or t == "Mutex" or t == "Atomic" or t == "bytes" or ck_is_width(t):
+    if t == "int" or t == "f64" or t == "f32" or t == "str" or t == "bool" or t == "nil" or t == "Arena" or t == "Allocator" or t == "Mutex" or t == "Atomic" or t == "bytes" or ck_is_width(
+        t):
         return true
     if t != "" and t[0] == "&":
-        
-        
+
         return false
     if ck_find_struct(t) != nil:
         let mut ie = ck_lookup(t)
@@ -398,13 +396,15 @@ def ck_valid_type(t: str) -> bool:
         let ci = ck_comma_at(inner)
         if ci < 0:
             return false
-        return ck_valid_type(substr(inner, 0, ci)) and ck_valid_type(substr(inner, ci + 1, len(inner) - ci - 1))
+        return ck_valid_type(substr(inner, 0, ci)) and ck_valid_type(substr(inner, ci + 1, len(
+            inner) - ci - 1))
     if len(t) >= 8 and substr(t, 0, 7) == "Result[" and substr(t, len(t) - 1, 1) == "]":
         let inner = substr(t, 7, len(t) - 8)
         let ci = ck_comma_at(inner)
         if ci < 0:
             return false
-        return ck_res_arg_ok(substr(inner, 0, ci)) and ck_res_arg_ok(substr(inner, ci + 1, len(inner) - ci - 1))
+        return ck_res_arg_ok(substr(inner, 0, ci)) and ck_res_arg_ok(substr(inner, ci + 1, len(
+            inner) - ci - 1))
     if len(t) >= 9 and substr(t, 0, 7) == "thread[" and substr(t, len(t) - 1, 1) == "]":
         return ck_valid_type(substr(t, 7, len(t) - 8))
     if ck_is_ptr(t):
@@ -471,18 +471,18 @@ def ck_arr_len_ok(n: str) -> bool:
             return false
         if n == "0":
             return false
-        
-        
+
         if len(n) > 19:
             return false
         if len(n) == 19 and n > "9223372036854775807":
             return false
         return true
-    
+
     let mut j = 0
     while j < len(n):
         let c = n[j]
-        if not ((c >= "a" and c <= "z") or (c >= "A" and c <= "Z") or c == "_" or (j > 0 and c >= "0" and c <= "9")):
+        if not ((c >= "a" and c <= "z") or (c >= "A" and c <= "Z") or c == "_" or (
+            j > 0 and c >= "0" and c <= "9")):
             return false
         j = j + 1
     let mut k = 0
@@ -491,7 +491,8 @@ def ck_arr_len_ok(n: str) -> bool:
             return true
         k = k + 1
     let b = ck_lookup(n)
-    return b != nil and (b.kind == "const" or b.kind == "constparam") and b.cv != "" and b.cv[0] == "i"
+    return b != nil and (b.kind == "const" or b.kind == "constparam") and b.cv != "" and b.cv[
+        0] == "i"
 
 def ck_is_slice(t: str) -> bool:
     return len(t) >= 3 and t[0] == "[" and t[len(t) - 1] == "]" and not ck_is_arr(t)
@@ -524,7 +525,8 @@ def ck_slice_fit(expected: str, at: str) -> bool:
     return ck_slice_elem(expected) == ck_arr_parts(at)[0]
 
 def ck_borrowable(t: str) -> bool:
-    return ck_is_arr(t) or ck_is_slice(t) or ck_find_struct(t) != nil or (len(t) >= 6 and substr(t, 0, 5) == "list[") or (len(t) >= 6 and substr(t, 0, 5) == "dict[")
+    return ck_is_arr(t) or ck_is_slice(t) or ck_find_struct(t) != nil or (len(
+        t) >= 6 and substr(t, 0, 5) == "list[") or (len(t) >= 6 and substr(t, 0, 5) == "dict[")
 
 def ck_param_type_ok(t: str) -> bool:
     if not ck_is_ref(t):
@@ -539,7 +541,9 @@ def ck_bad_ref_param(t: str, line: int, col: int):
     if ck_is_ref(inner):
         ck_err("E0598", "references do not nest: `" + t + "`", line, col)
     elif not ck_borrowable(inner):
-        ck_err("E0598", "a reference must borrow a struct, an array, a slice, a list or a dict, found `" + inner + "`", line, col)
+        ck_err("E0598",
+            "a reference must borrow a struct, an array, a slice, a list or a dict, found `" + inner + "`",
+            line, col)
     else:
         ck_bad_type(inner, line, col)
 
@@ -551,11 +555,7 @@ def ck_place_root(node: Node) -> str:
     return ""
 
 def ck_borrows_ok(ptypes: list[str], args: list[Node], base: int):
-    
-    
-    
-    
-    
+
     let mut roots: list[str] = []
     let mut muts: list[bool] = []
     let mut i = 0
@@ -569,27 +569,38 @@ def ck_borrows_ok(ptypes: list[str], args: list[Node], base: int):
                 at = ck_expr(arg)
             let root = ck_place_root(arg)
             if root == "":
-                ck_err("E0597", "cannot borrow a temporary: a reference argument must name a variable, a field or an index", arg.line, arg.col)
+                ck_err("E0597",
+                    "cannot borrow a temporary: a reference argument must name a variable, a field or an index",
+                    arg.line, arg.col)
             else:
                 let mut e = ck_lookup(root)
                 let ismut = ck_ref_mut(pt)
                 if e == nil:
-                    ck_err("E0425", "cannot find value `" + root + "` in this scope", arg.line, arg.col)
+                    ck_err("E0425", "cannot find value `" + root + "` in this scope", arg.line,
+                        arg.col)
                 elif e.kind == "module":
                     ck_err("E0597", "cannot borrow the module `" + root + "`", arg.line, arg.col)
                 elif at != inner and not ck_slice_fit(inner, at):
-                    ck_err("E0308", "mismatched types: expected `" + pt + "`, found `" + at + "`", arg.line, arg.col)
+                    ck_err("E0308",
+                        "mismatched types: expected `" + pt + "`, found `" + at + "`", arg.line,
+                        arg.col)
                 elif ismut and not e.rw:
-                    ck_err("E0596", "cannot borrow `" + root + "` as mutable, as it is not declared as mutable", arg.line, arg.col)
+                    ck_err("E0596",
+                        "cannot borrow `" + root + "` as mutable, as it is not declared as mutable",
+                        arg.line, arg.col)
                 else:
                     e.uses = e.uses + 1
                     let mut k = 0
                     while k < len(roots):
                         if roots[k] == root and (ismut or muts[k]):
                             if ismut and muts[k]:
-                                ck_err("E0499", "cannot borrow `" + root + "` as mutable more than once at a time", arg.line, arg.col)
+                                ck_err("E0499",
+                                    "cannot borrow `" + root + "` as mutable more than once at a time",
+                                    arg.line, arg.col)
                             else:
-                                ck_err("E0499", "cannot borrow `" + root + "` as mutable because it is also borrowed as immutable", arg.line, arg.col)
+                                ck_err("E0499",
+                                    "cannot borrow `" + root + "` as mutable because it is also borrowed as immutable",
+                                    arg.line, arg.col)
                         k = k + 1
                     push(roots, root)
                     push(muts, ismut)
@@ -599,7 +610,8 @@ def ck_ref_write_guard(base: Node, line: int, col: int) -> bool:
     if base.tag == "var":
         let e = ck_lookup(base.s1)
         if e != nil and e.kind == "ref":
-            ck_err("E0595", "cannot mutate through the immutable reference `" + base.s1 + "`", line, col)
+            ck_err("E0595", "cannot mutate through the immutable reference `" + base.s1 + "`",
+                line, col)
             return true
         return false
     if base.tag == "field" or base.tag == "index":
@@ -679,7 +691,8 @@ def ck_subst(t: str, tps: list[str], tas: list[str]) -> str:
         let inner = substr(t, 5, len(t) - 6)
         let ci = ck_comma_at(inner)
         if ci >= 0:
-            return "dict[" + ck_subst(substr(inner, 0, ci), tps, tas) + "," + ck_subst(substr(inner, ci + 1, len(inner) - ci - 1), tps, tas) + "]"
+            return "dict[" + ck_subst(substr(inner, 0, ci), tps, tas) + "," + ck_subst(substr(
+                inner, ci + 1, len(inner) - ci - 1), tps, tas) + "]"
         return t
     let bi = ck_top_bracket(t)
     if bi >= 0:
@@ -701,7 +714,9 @@ def ck_subst_all(ts: list[str], tps: list[str], tas: list[str]) -> list[str]:
 
 def ck_bad_type(t: str, line: int, col: int):
     if t != "" and t[0] == "[" and ck_arr_semi(t) > 0:
-        ck_err("E0435", "invalid array type `" + t + "`: the length must be a positive integer constant", line, col)
+        ck_err("E0435",
+            "invalid array type `" + t + "`: the length must be a positive integer constant", line,
+            col)
         return
     if t != "" and t[0] == "&":
         ck_err("E0624", "`" + t + "` is only allowed as a function parameter type", line, col)
@@ -712,11 +727,13 @@ def ck_bad_type(t: str, line: int, col: int):
         if sd != nil:
             let nargs = len(ck_split_targs(substr(t, bi + 1, len(t) - bi - 2)))
             if nargs != len(sd.tps):
-                ck_err("E0107", "struct `" + substr(t, 0, bi) + "` takes " + arg_tword(len(sd.tps)) + " but " + str(nargs) + " were supplied", line, col)
+                ck_err("E0107", "struct `" + substr(t, 0, bi) + "` takes " + arg_tword(len(
+                    sd.tps)) + " but " + str(nargs) + " were supplied", line, col)
                 return
     let sd2 = ck_find_struct(t)
     if sd2 != nil and len(sd2.tps) > 0:
-        ck_err("E0107", "struct `" + t + "` takes " + arg_tword(len(sd2.tps)) + " but 0 were supplied", line, col)
+        ck_err("E0107", "struct `" + t + "` takes " + arg_tword(len(
+            sd2.tps)) + " but 0 were supplied", line, col)
         return
     ck_err("E0412", "cannot find type `" + t + "` in this scope", line, col)
 
@@ -777,9 +794,11 @@ def ck_check_fnval(ft: str, args: list[Node], pos: list[int]) -> str:
     let mut i = 0
     while i < len(args) and i < len(ptypes):
         let at = ck_expr(args[i])
-        if at != ptypes[i] and at != "list[_]" and not ck_result_wild(ptypes[i], at) and not ck_nil_or_wild_ptr(ptypes[i], at) and not ck_nil_into(ptypes[i], at):
+        if at != ptypes[i] and at != "list[_]" and not ck_result_wild(ptypes[i],
+            at) and not ck_nil_or_wild_ptr(ptypes[i], at) and not ck_nil_into(ptypes[i], at):
             let apos = args[i]
-            ck_err("E0308", "mismatched types: expected `" + ptypes[i] + "`, found `" + at + "`", apos.line, apos.col)
+            ck_err("E0308", "mismatched types: expected `" + ptypes[
+                i] + "`, found `" + at + "`", apos.line, apos.col)
         i = i + 1
     return ret
 
@@ -797,20 +816,27 @@ def ck_fnexpr(node: Node) -> str:
         let mut ok = true
         if lg == nil:
             if ck_lookup(cn) != nil:
-                ck_err("E0598", "`" + cn + "` is a global and cannot be mutably captured: globals are visible inside closures anyway", node.line, node.col)
+                ck_err("E0598",
+                    "`" + cn + "` is a global and cannot be mutably captured: globals are visible inside closures anyway",
+                    node.line, node.col)
             else:
                 ck_err("E0425", "cannot find value `" + cn + "` in this scope", node.line, node.col)
             ok = false
         elif lg.kind == "stack":
-            ck_err("E0628", "a stack buffer cannot be mutably captured by a closure", node.line, node.col)
+            ck_err("E0628", "a stack buffer cannot be mutably captured by a closure", node.line,
+                node.col)
             ok = false
         elif not lg.rw:
-            ck_err("E0596", "cannot mutably capture `" + cn + "`, as it is not declared as mutable", node.line, node.col)
+            ck_err("E0596",
+                "cannot mutably capture `" + cn + "`, as it is not declared as mutable", node.line,
+                node.col)
             ok = false
         else:
             for mid in c_mutlams.keys():
                 if ck_in_list(c_mutlams[mid].caps, cn):
-                    ck_err("E0499", "cannot capture `" + cn + "` mutably: it is already mutably captured by an earlier closure", node.line, node.col)
+                    ck_err("E0499",
+                        "cannot capture `" + cn + "` mutably: it is already mutably captured by an earlier closure",
+                        node.line, node.col)
                     ok = false
         if ok:
             push(mycaps, cn)
@@ -818,8 +844,8 @@ def ck_fnexpr(node: Node) -> str:
             c_mutcapnames[cn] = true
     if len(mycaps) > 0:
         c_mutnext = c_mutnext + 1
-        c_mutlams[c_mutnext] = CkMutLam{bind: "", lamdepth: c_lamdepth,
-                                        caps: mycaps, line: node.line, col: node.col}
+        c_mutlams[c_mutnext] = CkMutLam{bind: "", lamdepth: c_lamdepth, caps: mycaps,
+            line: node.line, col: node.col}
         node.i1 = c_mutnext
     c_lamdepth = c_lamdepth + 1
     push(c_scopes, [])
@@ -884,7 +910,9 @@ def ck_mut_finish():
             let after = u.line > lam.line or (u.line == lam.line and u.col > lam.col)
             let before = u.line < lastl or (u.line == lastl and u.col < lastc)
             if after and before:
-                ck_err("E0501", "cannot use `" + u.a + "` while a mutable closure capturing it is alive", u.line, u.col)
+                ck_err("E0501",
+                    "cannot use `" + u.a + "` while a mutable closure capturing it is alive",
+                    u.line, u.col)
 
 ## Does this expression tree hold a mutable closure value (or a name
 ## bound to one) anywhere but in the callee position of a call?
@@ -933,13 +961,15 @@ def ck_mutlam_probe(e: Node) -> bool:
 def ck_mut_use(name: str, line: int, col: int):
     if c_mutnext == 0:
         return
-    if c_lamdepth >= 1 and c_lamdepth <= len(c_lamcaps) and ck_in_list(c_lamcaps[c_lamdepth - 1], name):
+    if c_lamdepth >= 1 and c_lamdepth <= len(c_lamcaps) and ck_in_list(c_lamcaps[
+        c_lamdepth - 1], name):
         return
     if c_mutbinds.has(name):
         if c_lamdepth > 0:
             let lam = c_mutlams[c_mutbinds[name]]
             if c_lamdepth > lam.lamdepth:
-                ck_err("E0500", "a mutable closure cannot be captured by an inner closure", line, col)
+                ck_err("E0500", "a mutable closure cannot be captured by an inner closure",
+                    line, col)
                 return
         push(c_mutbinduses[name], mk_pair(name, "", false, line, col))
         return
@@ -987,7 +1017,6 @@ def ck_nil_into(expected: str, actual: str) -> bool:
         base = substr(expected, 0, bi)
     return ck_find_struct(base) != nil and not ck_is_union(base)
 
-
 def ck_lay_pow2(n: int) -> bool:
     if n < 1 or n > 128:
         return false
@@ -1015,8 +1044,7 @@ def ck_lay_align_up(v: int, a: int) -> int:
     return v + a - r
 
 def ck_lay_enc_of(name: str) -> list[int]:
-    
-    
+
     let mut out: list[int] = [0, 0]
     if c_lay.has(name):
         let parts = split(c_lay[name], "|")
@@ -1035,8 +1063,7 @@ def ck_lay_is_handle(t: str) -> bool:
     return false
 
 def ck_lay_size(t: str, seen: list[str]) -> int:
-    
-    
+
     if t == "i8" or t == "u8" or t == "bool":
         return 1
     if t == "i16" or t == "u16":
@@ -1152,9 +1179,7 @@ def ck_lay_align(t: str, seen: list[str]) -> int:
     return mal
 
 def ck_lay_field_offset(t: str, fname: str, seen: list[str]) -> int:
-    
-    
-    
+
     let bi = ck_top_bracket(t)
     let mut base = t
     if bi >= 0:
@@ -1273,7 +1298,8 @@ def ck_result_pat(pat: Node, t: str) -> list[Pair]:
     if pat.s2 == "Err":
         pay = ck_result_b(t)
     if len(pat.xs) > 1:
-        ck_err("E0061", "variant `Result." + pat.s2 + "` takes 1 argument but " + str(len(pat.xs)) + " pattern(s) were given", pat.line, pat.col)
+        ck_err("E0061", "variant `Result." + pat.s2 + "` takes 1 argument but " + str(len(
+            pat.xs)) + " pattern(s) were given", pat.line, pat.col)
         return []
     if len(pat.xs) == 1:
         return ck_check_pat(pat.xs[0], pay)
@@ -1299,7 +1325,8 @@ def ck_declare_const(name: str, ty: str, cv: str, line: int, col: int):
     if ck_find_fn(name) != nil or ck_mac_exists(name):
         ck_err("E0428", "the name `" + name + "` is defined multiple times", line, col)
         return
-    push(c_scopes[len(c_scopes) - 1], mk_binding(name, ty, false, "const", c_lamdepth, line, col, cv))
+    push(c_scopes[len(c_scopes) - 1], mk_binding(name, ty, false, "const", c_lamdepth, line,
+        col, cv))
 
 def ck_new_scope() -> list[Binding]:
     return []
@@ -1328,7 +1355,9 @@ def ck_declare_macro(d: Node):
     let mut seen: list[str] = []
     for p in d.ps:
         if ck_in_list(seen, p.a):
-            ck_err("E0403", "the name `" + p.a + "` is already used for a parameter of this macro", p.line, p.col)
+            ck_err("E0403",
+                "the name `" + p.a + "` is already used for a parameter of this macro", p.line,
+                p.col)
         else:
             push(seen, p.a)
     c_macros[key] = d
@@ -1346,12 +1375,16 @@ def ck_mac_mark(e: Node, params: list[str]):
         if ck_in_list(params, e.s1) or e.b1:
             return
         if not ck_mac_free_ok(e.s1):
-            ck_err("E0645", "macro bodies may only reference their parameters and top-level names, found `" + e.s1 + "`", e.line, e.col)
+            ck_err("E0645",
+                "macro bodies may only reference their parameters and top-level names, found `" + e.s1 + "`",
+                e.line, e.col)
             return
         e.b1 = true
         return
     if tag == "fnexpr":
-        ck_err("E0645", "macro bodies are single expressions and cannot contain `fn` expressions", e.line, e.col)
+        ck_err("E0645",
+            "macro bodies are single expressions and cannot contain `fn` expressions", e.line,
+            e.col)
         return
     if tag == "bin" or tag == "un" or tag == "field" or tag == "question":
         ck_mac_mark(e.x, params)
@@ -1477,14 +1510,17 @@ def ck_mac_subst(e: Node, params: list[Pair], args: list[Node]):
 def ck_expand(node: Node) -> str:
     let key = ck_mac_key(node.s1)
     if not c_macros.has(key):
-        ck_err("E0646", "cannot find macro `" + node.s1 + "` in this module; macros are module-local and cannot be imported", node.line, node.col)
+        ck_err("E0646",
+            "cannot find macro `" + node.s1 + "` in this module; macros are module-local and cannot be imported",
+            node.line, node.col)
         for a in node.xs:
             ck_expr(a)
         node.ty = "int"
         return "int"
     let mut d = c_macros[key]
     if len(node.xs) != len(d.ps):
-        ck_err("E0061", "macro `" + node.s1 + "` takes " + arg_word(len(d.ps)) + " but " + str(len(node.xs)) + " arguments were supplied", node.line, node.col)
+        ck_err("E0061", "macro `" + node.s1 + "` takes " + arg_word(len(d.ps)) + " but " + str(
+            len(node.xs)) + " arguments were supplied", node.line, node.col)
         for a in node.xs:
             ck_expr(a)
         node.ty = "int"
@@ -1496,7 +1532,8 @@ def ck_expand(node: Node) -> str:
         ck_mac_mark(d.x, params)
         d.i1 = 1
     if CK_MACDEPTH > 64:
-        ck_err("E0649", "macro expansion depth exceeded; a macro probably expands into itself", node.line, node.col)
+        ck_err("E0649", "macro expansion depth exceeded; a macro probably expands into itself",
+            node.line, node.col)
         node.ty = "int"
         return "int"
     CK_MACDEPTH = CK_MACDEPTH + 1
@@ -1537,9 +1574,7 @@ def ck_lookup(name: str) -> Binding:
     return nil
 
 def ck_defer(node: Node):
-    
-    
-    
+
     if node.x.tag == "mac":
         ck_expand(node.x)
     if c_fn == false:
@@ -1547,21 +1582,21 @@ def ck_defer(node: Node):
         ck_expr(node.x)
         return
     if node.x.tag != "call":
-        ck_err("E0308", "defer expects a call expression, found `" + node.x.tag + "`", node.x.line, node.x.col)
+        ck_err("E0308", "defer expects a call expression, found `" + node.x.tag + "`",
+            node.x.line, node.x.col)
         ck_expr(node.x)
         return
     ck_expr(node.x)
     ck_defer_scope_ok(node.x, node.line, node.col)
 
 def ck_defer_scope_ok(node: Node, line: int, col: int):
-    
-    
-    
-    
+
     if node.tag == "var":
         let e = ck_lookup(node.s1)
         if e != nil and ck_scope_of(e) > 1:
-            ck_err("E0627", "a deferred expression can only reference variables declared at the top level of the function: `" + node.s1 + "` is scoped to a block", line, col)
+            ck_err("E0627",
+                "a deferred expression can only reference variables declared at the top level of the function: `" + node.s1 + "` is scoped to a block",
+                line, col)
     elif node.tag == "field":
         ck_defer_scope_ok(node.x, line, col)
     elif node.tag == "index":
@@ -1605,7 +1640,8 @@ def ck_unused():
     let sc = c_scopes[len(c_scopes) - 1]
     for v in sc:
         if v.uses == 0 and (v.kind == "let" or v.kind == "const") and substr(v.name, 0, 1) != "_":
-            push(c_warns, fmt_error("warning", "", "unused variable `" + v.name + "`", v.line, v.col))
+            push(c_warns, fmt_error("warning", "", "unused variable `" + v.name + "`", v.line,
+                v.col))
 
 def ck_dir_of(p: str) -> str:
     let mut i = len(p) - 1
@@ -1681,13 +1717,15 @@ def ck_loading_has(path: str) -> bool:
 
 def ck_check_sig(f: FnSig, args: list[Node], tas: list[str], pos: list[int]) -> str:
     if f.d != nil and ck_in_list(f.d.tas, "deprecated"):
-        push(c_warns, fmt_error("warning", "", "use of deprecated function `" + f.name + "`", pos[0], pos[1]))
+        push(c_warns, fmt_error("warning", "", "use of deprecated function `" + f.name + "`",
+            pos[0], pos[1]))
     let mut ptypes = f.ptypes
     let mut ret = f.ret
     if len(f.tps) > 0:
         let mut tseff = tas
         if len(tas) != len(f.tps):
-            ck_err("E0107", "this function takes " + arg_tword(len(f.tps)) + " but " + str(len(tas)) + " were supplied", pos[0], pos[1])
+            ck_err("E0107", "this function takes " + arg_tword(len(f.tps)) + " but " + str(len(
+                tas)) + " were supplied", pos[0], pos[1])
             tseff = f.tps
         let mut ri = 0
         while ri < len(tseff) and ri < len(f.tps):
@@ -1703,15 +1741,20 @@ def ck_check_sig(f: FnSig, args: list[Node], tas: list[str], pos: list[int]) -> 
         ptypes = ck_subst_all(f.ptypes, f.tps, tseff)
         ret = ck_subst(f.ret, f.tps, tseff)
     elif len(tas) > 0:
-        ck_err("E0107", "this function takes " + arg_tword(0) + " but " + str(len(tas)) + " were supplied", pos[0], pos[1])
+        ck_err("E0107", "this function takes " + arg_tword(0) + " but " + str(len(
+            tas)) + " were supplied", pos[0], pos[1])
     if len(args) != len(ptypes):
         ck_arity(len(ptypes), len(args), pos)
     let mut i = 0
     while i < len(args) and i < len(ptypes):
         let at = ck_expr(args[i])
-        if not ck_is_ref(ptypes[i]) and at != ptypes[i] and at != "list[_]" and not ck_fit(ptypes[i], args[i]) and not ck_fit_array(ptypes[i], args[i]) and not ck_slice_fit(ptypes[i], at) and not ck_result_wild(ptypes[i], at) and not ck_nil_or_wild_ptr(ptypes[i], at) and not ck_nil_into(ptypes[i], at):
+        if not ck_is_ref(ptypes[i]) and at != ptypes[i] and at != "list[_]" and not ck_fit(
+            ptypes[i], args[i]) and not ck_fit_array(ptypes[i], args[i]) and not ck_slice_fit(
+            ptypes[i], at) and not ck_result_wild(ptypes[i], at) and not ck_nil_or_wild_ptr(ptypes[
+            i], at) and not ck_nil_into(ptypes[i], at):
             let apos = args[i]
-            ck_err("E0308", "mismatched types: expected `" + ptypes[i] + "`, found `" + at + "`", apos.line, apos.col)
+            ck_err("E0308", "mismatched types: expected `" + ptypes[
+                i] + "`, found `" + at + "`", apos.line, apos.col)
         i = i + 1
     ck_borrows_ok(ptypes, args, 0)
     if ret == "":
@@ -1740,14 +1783,18 @@ def ck_mod_field(dotted: str, name: str, line: int, col: int) -> str:
     if rec == nil:
         return "int"
     if ck_in_list(c_mod_exts, dotted + "|" + name):
-        ck_err("E0622", "extern function `" + dotted + "." + name + "` cannot be used as a value; only calls are allowed", line, col)
+        ck_err("E0622",
+            "extern function `" + dotted + "." + name + "` cannot be used as a value; only calls are allowed",
+            line, col)
         return "int"
     let f = ck_mod_fn(rec, name)
     if f != nil:
         return ck_fn_sig_str(f)
     let st = ck_mod_struct(rec, name)
     if st != nil:
-        ck_err("E0412", "cannot find type `" + name + "` in this scope; import it with `from " + dotted + " import " + name + "`", line, col)
+        ck_err("E0412",
+            "cannot find type `" + name + "` in this scope; import it with `from " + dotted + " import " + name + "`",
+            line, col)
         return "int"
     let v = ck_mod_let(rec, name)
     if v != nil:
@@ -1772,17 +1819,21 @@ def ck_mod_call(dotted: str, name: str, node: Node) -> str:
         return ck_check_sig(f, args, node.tas, pos)
     let st = ck_mod_struct(rec, name)
     if st != nil:
-        ck_err("E0618", "cannot call struct `" + dotted + "." + name + "`; import it with `from` and use `" + name + "{...}`", pos[0], pos[1])
+        ck_err("E0618",
+            "cannot call struct `" + dotted + "." + name + "`; import it with `from` and use `" + name + "{...}`",
+            pos[0], pos[1])
     else:
         let v = ck_mod_let(rec, name)
         if v != nil:
-            ck_err("E0618", "cannot call non-function value `" + dotted + "." + name + "`", pos[0], pos[1])
+            ck_err("E0618", "cannot call non-function value `" + dotted + "." + name + "`", pos[
+                0], pos[1])
         else:
             let sub = ck_mod_submod(rec, name)
             if sub != "":
                 ck_err("E0618", "module `" + sub + "` is not callable", pos[0], pos[1])
             else:
-                ck_err("E0433", "could not find `" + name + "` in module `" + dotted + "`", pos[0], pos[1])
+                ck_err("E0433", "could not find `" + name + "` in module `" + dotted + "`", pos[
+                    0], pos[1])
     for a in args:
         ck_expr(a)
     return "int"
@@ -1807,9 +1858,8 @@ def ck_load_unit(dotted: str, path: str, line: int, col: int) -> ModRec:
     let text = read_file(path)
     let lines = split(text, "\n")
     let ast = parser.parse_cached(text)
-    let saved = mk_saved(c_funcs, c_structs, c_enums, c_scopes, c_loop, c_fn,
-                         c_infor, c_unsafe, c_ret, c_retc, err_cur_path(),
-                         err_cur_lines())
+    let saved = mk_saved(c_funcs, c_structs, c_enums, c_scopes, c_loop, c_fn, c_infor, c_unsafe,
+        c_ret, c_retc, err_cur_path(), err_cur_lines())
     let saved_unions = c_unions
     let saved_lay = c_lay
     err_set_source(path, lines)
@@ -1960,7 +2010,8 @@ def ck_load_module(dotted: str, line: int, col: int) -> ModRec:
     return rec
 
 def ck_bind_name(name: str, ty: str, kind: str, line: int, col: int, cv: str) -> bool:
-    if ck_lookup(name) != nil or ck_find_fn(name) != nil or ck_find_struct(name) != nil or ck_is_builtin(name):
+    if ck_lookup(name) != nil or ck_find_fn(name) != nil or ck_find_struct(
+        name) != nil or ck_is_builtin(name):
         ck_err("E0252", "the name `" + name + "` is defined multiple times", line, col)
         return false
     push(c_scopes[0], mk_binding(name, ty, false, kind, c_lamdepth, line, col, cv))
@@ -2026,16 +2077,19 @@ def ck_do_from(node: Node):
             ck_bind_name(bind, v.ty, "import", node.line, node.col, v.cv)
             continue
         let mdir = ck_dir_of(rec.path)
-        if file_exists(mdir + "/" + name + ".mnd") or file_exists(mdir + "/" + name + "/__init__.mnd") or dir_exists(mdir + "/" + name):
+        if file_exists(mdir + "/" + name + ".mnd") or file_exists(
+            mdir + "/" + name + "/__init__.mnd") or dir_exists(mdir + "/" + name):
             let sub = ck_load_module(dotted + "." + name, node.line, node.col)
             if sub != nil:
                 ck_bind_name(bind, dotted + "." + name, "module", node.line, node.col, "")
             continue
-        ck_err("E0433", "could not find `" + name + "` in module `" + dotted + "`", node.line, node.col)
+        ck_err("E0433", "could not find `" + name + "` in module `" + dotted + "`", node.line,
+            node.col)
 
 def ck_unused_imports():
     for v in c_scopes[0]:
-        if v.uses == 0 and (v.kind == "module" or v.kind == "import") and substr(v.name, 0, 1) != "_":
+        if v.uses == 0 and (v.kind == "module" or v.kind == "import") and substr(v.name, 0,
+            1) != "_":
             push(c_warns, fmt_error("warning", "", "unused import `" + v.name + "`", v.line, v.col))
 
 def set_skip(xs: list[str]):
@@ -2183,7 +2237,8 @@ def check_program(ast: Node) -> int:
 
 def ck_declare_struct(d: Node):
     let name = d.s1
-    if ck_find_struct(name) != nil or ck_find_fn(name) != nil or ck_is_builtin(name) or ck_mac_exists(name):
+    if ck_find_struct(name) != nil or ck_find_fn(name) != nil or ck_is_builtin(
+        name) or ck_mac_exists(name):
         ck_err("E0428", "the name `" + name + "` is defined multiple times", d.line, d.col)
         return
     push(c_structs, mk_structdef(name, d.tps))
@@ -2198,7 +2253,8 @@ def ck_collect_struct(d: Node):
         ck_err("E0629", "cannot combine `@packed` and `@align` on one struct", d.line, d.col)
         return
     if d.i1 != 0 and not ck_lay_pow2(d.i1):
-        ck_err("E0629", "`@align` takes a power of two from 1 to 128, found " + str(d.i1), d.line, d.col)
+        ck_err("E0629", "`@align` takes a power of two from 1 to 128, found " + str(d.i1),
+            d.line, d.col)
         return
     if d.b1:
         c_lay[name] = "p|" + str(d.i1)
@@ -2207,11 +2263,16 @@ def ck_collect_struct(d: Node):
     let mut seen: list[str] = []
     for tp in d.tps:
         if ck_in_list(seen, tp):
-            ck_err("E0403", "the name `" + tp + "` is already used for a type parameter of this struct", d.line, d.col)
+            ck_err("E0403",
+                "the name `" + tp + "` is already used for a type parameter of this struct",
+                d.line, d.col)
         else:
             push(seen, tp)
-        if ck_tp_is_const(tp) and substr(tp, len(ck_tp_name(tp)) + 1, len(tp) - len(ck_tp_name(tp)) - 1) != "int":
-            ck_err("E0638", "a const type parameter must be declared `int`, found `" + substr(tp, len(ck_tp_name(tp)) + 1, len(tp) - len(ck_tp_name(tp)) - 1) + "`", d.line, d.col)
+        if ck_tp_is_const(tp) and substr(tp, len(ck_tp_name(tp)) + 1, len(tp) - len(ck_tp_name(
+            tp)) - 1) != "int":
+            ck_err("E0638", "a const type parameter must be declared `int`, found `" + substr(
+                tp, len(ck_tp_name(tp)) + 1, len(tp) - len(ck_tp_name(tp)) - 1) + "`", d.line,
+                d.col)
     c_tps = d.tps
     for f in d.ps:
         if not ck_valid_type(f.b):
@@ -2226,7 +2287,8 @@ def ck_collect_struct(d: Node):
 
 def ck_declare_union(d: Node):
     let name = d.s1
-    if ck_find_struct(name) != nil or ck_find_fn(name) != nil or ck_is_builtin(name) or ck_mac_exists(name):
+    if ck_find_struct(name) != nil or ck_find_fn(name) != nil or ck_is_builtin(
+        name) or ck_mac_exists(name):
         ck_err("E0428", "the name `" + name + "` is defined multiple times", d.line, d.col)
         return
     push(c_structs, mk_structdef(name, []))
@@ -2248,7 +2310,8 @@ def ck_collect_union(d: Node):
 
 def ck_collect_fn(d: Node):
     let name = d.s1
-    if ck_find_fn(name) != nil or ck_is_builtin(name) or ck_find_struct(name) != nil or ck_mac_exists(name):
+    if ck_find_fn(name) != nil or ck_is_builtin(name) or ck_find_struct(
+        name) != nil or ck_mac_exists(name):
         ck_err("E0428", "the name `" + name + "` is defined multiple times", d.line, d.col)
         return
     if ck_in_list(d.tas, "inline") and ck_in_list(d.tas, "noinline"):
@@ -2257,34 +2320,49 @@ def ck_collect_fn(d: Node):
     let mut seen: list[str] = []
     for tp in d.tps:
         if ck_in_list(seen, tp):
-            ck_err("E0403", "the name `" + tp + "` is already used for a type parameter of this function", d.line, d.col)
+            ck_err("E0403",
+                "the name `" + tp + "` is already used for a type parameter of this function",
+                d.line, d.col)
         else:
             push(seen, tp)
-        if ck_tp_is_const(tp) and substr(tp, len(ck_tp_name(tp)) + 1, len(tp) - len(ck_tp_name(tp)) - 1) != "int":
-            ck_err("E0638", "a const type parameter must be declared `int`, found `" + substr(tp, len(ck_tp_name(tp)) + 1, len(tp) - len(ck_tp_name(tp)) - 1) + "`", d.line, d.col)
+        if ck_tp_is_const(tp) and substr(tp, len(ck_tp_name(tp)) + 1, len(tp) - len(ck_tp_name(
+            tp)) - 1) != "int":
+            ck_err("E0638", "a const type parameter must be declared `int`, found `" + substr(
+                tp, len(ck_tp_name(tp)) + 1, len(tp) - len(ck_tp_name(tp)) - 1) + "`", d.line,
+                d.col)
     c_tps = d.tps
     if len(d.ps) > 0 and d.ps[0].a == "self":
         ck_err("E0424", "`self` parameter is only allowed in methods", d.ps[0].line, d.ps[0].col)
     if d.ab:
         if len(name) >= 4 and substr(name, 0, 4) == "mnd_":
-            ck_err("E0651", "an exported name must not start with `mnd_`: the prefix belongs to the runtime", d.line, d.col)
+            ck_err("E0651",
+                "an exported name must not start with `mnd_`: the prefix belongs to the runtime",
+                d.line, d.col)
         elif len(d.tps) > 0:
             ck_err("E0652", "an exported function cannot have type parameters", d.line, d.col)
         else:
             let mut abiok = true
             for p in d.ps:
                 if p.b == "":
-                    ck_err("E0653", "an exported parameter needs an explicit type; ABI types are int, f64, bool and str", p.line, p.col)
+                    ck_err("E0653",
+                        "an exported parameter needs an explicit type; ABI types are int, f64, bool and str",
+                        p.line, p.col)
                     abiok = false
                 elif not ck_abi_type(p.b):
-                    ck_err("E0653", "type `" + p.b + "` cannot cross the ABI boundary; ABI types are int, f64, bool and str", p.line, p.col)
+                    ck_err("E0653",
+                        "type `" + p.b + "` cannot cross the ABI boundary; ABI types are int, f64, bool and str",
+                        p.line, p.col)
                     abiok = false
             if abiok and not ck_abi_ret(d.s2):
-                ck_err("E0653", "type `" + d.s2 + "` cannot cross the ABI boundary; ABI types are int, f64, bool and str, plus nothing for the return", d.line, d.col)
+                ck_err("E0653",
+                    "type `" + d.s2 + "` cannot cross the ABI boundary; ABI types are int, f64, bool and str, plus nothing for the return",
+                    d.line, d.col)
                 abiok = false
             if abiok:
                 if ck_in_list(c_exported, name):
-                    ck_err("E0654", "the name `" + name + "` is already exported; exported names must be unique across the program", d.line, d.col)
+                    ck_err("E0654",
+                        "the name `" + name + "` is already exported; exported names must be unique across the program",
+                        d.line, d.col)
                 else:
                     push(c_exported, name)
     let mut ptypes: list[str] = []
@@ -2306,7 +2384,9 @@ def ck_collect_fn(d: Node):
 def ck_collect_method(sname: str, sd: StructDef, m: Node):
     let mname = m.s1
     if ck_find_method(sd, mname) != nil:
-        ck_err("E0592", "duplicate definitions with name `" + mname + "` for struct `" + sname + "`", m.line, m.col)
+        ck_err("E0592",
+            "duplicate definitions with name `" + mname + "` for struct `" + sname + "`", m.line,
+            m.col)
         return
     if ck_in_list(m.tas, "inline") and ck_in_list(m.tas, "noinline"):
         ck_err("E0650", "cannot combine `@inline` and `@noinline` on one function", m.line, m.col)
@@ -2319,7 +2399,9 @@ def ck_collect_method(sname: str, sd: StructDef, m: Node):
         if i == 0 and p.a == "self":
             self_mut = p.m
             if p.b != "" and p.b != sname:
-                ck_err("E0308", "mismatched `self` type: expected `" + sname + "`, found `" + p.b + "`", p.line, p.col)
+                ck_err("E0308",
+                    "mismatched `self` type: expected `" + sname + "`, found `" + p.b + "`",
+                    p.line, p.col)
             push(ptypes, sname)
         else:
             if i == 0:
@@ -2361,7 +2443,9 @@ def ck_fn(d: Node):
     ck_unused()
     pop(c_scopes)
     if c_ret != "" and c_ret != "nil" and c_retc == 0:
-        push(c_warns, fmt_error("warning", "", "function `" + d.s1 + "` is declared to return `" + c_ret + "` but has no `return`", d.line, d.col))
+        push(c_warns, fmt_error("warning", "",
+            "function `" + d.s1 + "` is declared to return `" + c_ret + "` but has no `return`",
+            d.line, d.col))
     c_fn = false
     c_tps = []
 
@@ -2399,7 +2483,9 @@ def ck_method(sname: str, m: MethSig):
     ck_unused()
     pop(c_scopes)
     if c_ret != "" and c_ret != "nil" and c_retc == 0:
-        push(c_warns, fmt_error("warning", "", "method `" + m.name + "` is declared to return `" + c_ret + "` but has no `return`", d.line, d.col))
+        push(c_warns, fmt_error("warning", "",
+            "method `" + m.name + "` is declared to return `" + c_ret + "` but has no `return`",
+            d.line, d.col))
     c_fn = false
     c_tps = []
 
@@ -2416,7 +2502,9 @@ def ck_check_pat(pat: Node, t: str) -> list[Pair]:
     if pat.s1 == "lit":
         let lt = ck_expr(pat.x)
         if lt != t and not ck_fit(t, pat.x):
-            ck_err("E0308", "mismatched types in pattern: expected `" + t + "`, found `" + lt + "`", pat.line, pat.col)
+            ck_err("E0308",
+                "mismatched types in pattern: expected `" + t + "`, found `" + lt + "`", pat.line,
+                pat.col)
         return []
     if pat.s1 == "bind":
         return [mk_pair(pat.s2, t, false, pat.line, pat.col)]
@@ -2435,7 +2523,9 @@ def ck_check_pat(pat: Node, t: str) -> list[Pair]:
             return []
     if ename == "Result" and ck_find_enum("Result") == nil:
         if not ck_is_result(t):
-            ck_err("E0308", "mismatched types in pattern: expected `" + t + "`, found variant of `Result`", pat.line, pat.col)
+            ck_err("E0308",
+                "mismatched types in pattern: expected `" + t + "`, found variant of `Result`",
+                pat.line, pat.col)
             return []
         if pat.s2 != "Ok" and pat.s2 != "Err":
             ck_err("E0433", "could not find `" + pat.s2 + "` in enum `Result`", pat.line, pat.col)
@@ -2446,17 +2536,22 @@ def ck_check_pat(pat: Node, t: str) -> list[Pair]:
         ck_err("E0412", "cannot find enum `" + ename + "` in this scope", pat.line, pat.col)
         return []
     if ename != t:
-        ck_err("E0308", "mismatched types in pattern: expected `" + t + "`, found variant of `" + ename + "`", pat.line, pat.col)
+        ck_err("E0308",
+            "mismatched types in pattern: expected `" + t + "`, found variant of `" + ename + "`",
+            pat.line, pat.col)
         return []
     let v = ck_enum_var(ed, pat.s2)
     if v == nil:
-        ck_err("E0433", "could not find `" + pat.s2 + "` in enum `" + ename + "`", pat.line, pat.col)
+        ck_err("E0433", "could not find `" + pat.s2 + "` in enum `" + ename + "`", pat.line,
+            pat.col)
         return []
     let mut out: list[Pair] = []
     let mut i = 0
     while i < len(pat.xs):
         if i >= len(v.ptypes):
-            ck_err("E0061", "variant `" + ename + "." + pat.s2 + "` takes " + arg_word(len(v.ptypes)) + " but " + str(len(pat.xs)) + " pattern(s) were given", pat.line, pat.col)
+            ck_err("E0061", "variant `" + ename + "." + pat.s2 + "` takes " + arg_word(len(
+                v.ptypes)) + " but " + str(len(pat.xs)) + " pattern(s) were given", pat.line,
+                pat.col)
             break
         for b in ck_check_pat(pat.xs[i], v.ptypes[i]):
             push(out, b)
@@ -2595,7 +2690,9 @@ def ck_let(node: Node):
         c_mutbinds[node.s1] = node.x.i1
         c_mutbinduses[node.s1] = []
     elif ck_mutlam_probe(node.x):
-        ck_err("E0500", "a mutable closure cannot escape its function: only a direct binding or an immediate call may hold it", node.x.line, node.x.col)
+        ck_err("E0500",
+            "a mutable closure cannot escape its function: only a direct binding or an immediate call may hold it",
+            node.x.line, node.x.col)
     let mut ann = node.s2
     if ann != "":
         if not ck_valid_type(ann):
@@ -2604,11 +2701,13 @@ def ck_let(node: Node):
             ann = ck_res_lengths(ann)
         if ck_is_arr(ann):
             if t != ann and not ck_fit_array(ann, node.x):
-                ck_err("E0308", "mismatched types: expected `" + ann + "`, found `" + t + "`", node.line, node.col)
+                ck_err("E0308", "mismatched types: expected `" + ann + "`, found `" + t + "`",
+                    node.line, node.col)
             t = ann
         elif ck_is_slice(ann):
             if t != ann and not ck_slice_fit(ann, t):
-                ck_err("E0308", "mismatched types: expected `" + ann + "`, found `" + t + "`", node.line, node.col)
+                ck_err("E0308", "mismatched types: expected `" + ann + "`, found `" + t + "`",
+                    node.line, node.col)
             t = ann
         elif t == "list[_]" or t == "dict[_,_]" or ck_result_wild(t, ann):
             t = ann
@@ -2620,7 +2719,8 @@ def ck_let(node: Node):
             if ck_fit(ann, node.x):
                 t = ann
             else:
-                ck_err("E0308", "mismatched types: expected `" + ann + "`, found `" + t + "`", node.line, node.col)
+                ck_err("E0308", "mismatched types: expected `" + ann + "`, found `" + t + "`",
+                    node.line, node.col)
     elif t == "list[_]" or t == "dict[_,_]" or t == "ptr[_]":
         ck_err("E0282", "type annotations needed", node.line, node.col)
     let mut knd = "let"
@@ -2628,13 +2728,13 @@ def ck_let(node: Node):
         knd = "stack"
     elif ck_has_stack(node.x):
         if node.x.tag == "var" or node.x.tag == "field" or node.x.tag == "bin" or node.x.tag == "un":
-            
-            
+
             knd = "stack"
         else:
-            ck_err("E0628", "a stack buffer cannot be stored: only a binding of the same function may hold it", node.x.line, node.x.col)
+            ck_err("E0628",
+                "a stack buffer cannot be stored: only a binding of the same function may hold it",
+                node.x.line, node.x.col)
     ck_declare(node.s1, t, node.b1, knd, node.line, node.col)
-
 
 def ck_tp_name(tp: str) -> str:
     let mut i = 0
@@ -2735,7 +2835,8 @@ def ck_res_lengths(t: str) -> str:
         let inner = substr(t, 5, len(t) - 6)
         let ci = ck_comma_at(inner)
         if ci >= 0:
-            return "dict[" + ck_res_lengths(substr(inner, 0, ci)) + "," + ck_res_lengths(substr(inner, ci + 1, len(inner) - ci - 1)) + "]"
+            return "dict[" + ck_res_lengths(substr(inner, 0, ci)) + "," + ck_res_lengths(substr(
+                inner, ci + 1, len(inner) - ci - 1)) + "]"
         return t
     let bi = ck_top_bracket(t)
     if bi >= 0:
@@ -2755,7 +2856,9 @@ def ck_constdef(node: Node):
     let v = ck_const_eval(node.x, 0)
     if v == "":
         if len(c_errs) == before:
-            ck_err("E0633", "the initializer of const `" + node.s1 + "` is not a compile-time constant", node.line, node.col)
+            ck_err("E0633",
+                "the initializer of const `" + node.s1 + "` is not a compile-time constant",
+                node.line, node.col)
         let mut ty = t
         if node.s2 != "":
             ty = node.s2
@@ -2778,7 +2881,9 @@ def ck_constdef(node: Node):
             want = "str"
         if ck_is_width(ann):
             if vk != "i":
-                ck_err("E0308", "mismatched types: expected `" + ann + "`, found `" + want + "`", node.line, node.col)
+                ck_err("E0308",
+                    "mismatched types: expected `" + ann + "`, found `" + want + "`", node.line,
+                    node.col)
                 return
             let mut neg = false
             let mut dg = substr(v, 1, len(v) - 1)
@@ -2786,10 +2891,12 @@ def ck_constdef(node: Node):
                 neg = true
                 dg = substr(dg, 1, len(dg) - 1)
             if not ck_num_fits(ann, dg, neg):
-                ck_err("E0635", "constant value `" + substr(v, 1, len(v) - 1) + "` does not fit in `" + ann + "`", node.line, node.col)
+                ck_err("E0635", "constant value `" + substr(v, 1, len(
+                    v) - 1) + "` does not fit in `" + ann + "`", node.line, node.col)
                 return
         elif ann != want and not (ann == "int" and vk == "i"):
-            ck_err("E0308", "mismatched types: expected `" + ann + "`, found `" + want + "`", node.line, node.col)
+            ck_err("E0308", "mismatched types: expected `" + ann + "`, found `" + want + "`",
+                node.line, node.col)
             return
     ck_declare_const(node.s1, ty, v, node.line, node.col)
 
@@ -2803,9 +2910,13 @@ def ck_const_sig(d: Node):
         ck_err("E0642", "a `const` function cannot have type or const parameters", d.line, d.col)
     for p in d.ps:
         if p.b != "" and p.b != "int" and p.b != "bool" and p.b != "str" and not ck_is_width(p.b):
-            ck_err("E0642", "a `const` function can only take `int`, `bool`, `str` and fixed-width integer parameters, found `" + p.b + "`", p.line, p.col)
+            ck_err("E0642",
+                "a `const` function can only take `int`, `bool`, `str` and fixed-width integer parameters, found `" + p.b + "`",
+                p.line, p.col)
     if d.s2 != "" and d.s2 != "int" and d.s2 != "bool" and d.s2 != "str" and not ck_is_width(d.s2):
-        ck_err("E0642", "a `const` function can only return `int`, `bool`, `str` or a fixed-width integer, found `" + d.s2 + "`", d.line, d.col)
+        ck_err("E0642",
+            "a `const` function can only return `int`, `bool`, `str` or a fixed-width integer, found `" + d.s2 + "`",
+            d.line, d.col)
 
 def ck_const_loop_ok(s: Node):
     return
@@ -2815,7 +2926,8 @@ def ck_declare_c_tps(tps: list[str], line: int, col: int):
     while i < len(tps):
         if ck_tp_is_const(tps[i]):
             let nm = ck_tp_name(tps[i])
-            push(c_scopes[len(c_scopes) - 1], mk_binding(nm, "int", false, "constparam", c_lamdepth, line, col, "i" + nm))
+            push(c_scopes[len(c_scopes) - 1], mk_binding(nm, "int", false, "constparam",
+                c_lamdepth, line, col, "i" + nm))
         i = i + 1
 
 def ck_const_check_body(d: Node):
@@ -2851,10 +2963,13 @@ def ck_const_check_stmt(s: Node):
         ck_const_check_expr(s.x)
     elif t == "assign":
         if s.x.tag != "var":
-            ck_err("E0640", "a `const` function can only assign to plain local names", s.line, s.col)
+            ck_err("E0640", "a `const` function can only assign to plain local names", s.line,
+                s.col)
         ck_const_check_expr(s.y)
     else:
-        ck_err("E0640", "a `const` function can only contain `let`, `if`, `while`, `return`, `break`, `continue`, assignments and plain expressions, found `" + t + "`", s.line, s.col)
+        ck_err("E0640",
+            "a `const` function can only contain `let`, `if`, `while`, `return`, `break`, `continue`, assignments and plain expressions, found `" + t + "`",
+            s.line, s.col)
 
 def ck_const_check_expr(e: Node):
     if e == nil:
@@ -2866,9 +2981,13 @@ def ck_const_check_expr(e: Node):
             if nm != "len" and nm != "ord" and nm != "chr" and nm != "abs" and nm != "min" and nm != "max" and nm != "str":
                 let f = ck_find_fn(nm)
                 if f == nil or not f.b1:
-                    ck_err("E0641", "only `const` functions can be called in a `const` function, found `" + nm + "`", e.line, e.col)
+                    ck_err("E0641",
+                        "only `const` functions can be called in a `const` function, found `" + nm + "`",
+                        e.line, e.col)
         else:
-            ck_err("E0641", "only direct calls to `const` functions are allowed in a `const` function", e.line, e.col)
+            ck_err("E0641",
+                "only direct calls to `const` functions are allowed in a `const` function", e.line,
+                e.col)
         for a in e.xs:
             ck_const_check_expr(a)
         return
@@ -2881,8 +3000,7 @@ def ck_const_check_expr(e: Node):
         return
 
 def ck_cnum_ok(s: str) -> bool:
-    
-    
+
     if len(s) == 0:
         return false
     let mut i = 0
@@ -3053,7 +3171,8 @@ def ck_const_bin(node: Node, depth: int) -> str:
 
 def ck_const_call(node: Node, depth: int) -> str:
     if depth > 64:
-        ck_err("E0637", "constant evaluation did not finish (recursion limit exceeded)", node.line, node.col)
+        ck_err("E0637", "constant evaluation did not finish (recursion limit exceeded)",
+            node.line, node.col)
         return ""
     let fnode = node.x
     if fnode.tag != "var":
@@ -3140,7 +3259,8 @@ def ck_const_block(stmts: list[Node], depth: int) -> str:
             return ""
         CK_STEPS = CK_STEPS - 1
         if CK_STEPS < 0:
-            ck_err("E0637", "constant evaluation did not finish (step limit exceeded)", s.line, s.col)
+            ck_err("E0637", "constant evaluation did not finish (step limit exceeded)", s.line,
+                s.col)
             CK_FLAG = 9
             return ""
         let t = s.tag
@@ -3249,25 +3369,38 @@ def ck_assign(node: Node):
     if target.tag == "var":
         let mut e = ck_lookup(target.s1)
         if e == nil:
-            ck_err("E0425", "cannot find value `" + target.s1 + "` in this scope", target.line, target.col)
+            ck_err("E0425", "cannot find value `" + target.s1 + "` in this scope", target.line,
+                target.col)
             ck_expr(node.y)
             return
         e.uses = e.uses + 1
         if e.lam < c_lamdepth:
-            ck_err("E0384", "cannot assign to `" + target.s1 + "`, as it is captured inside a closure", target.line, target.col)
+            ck_err("E0384",
+                "cannot assign to `" + target.s1 + "`, as it is captured inside a closure",
+                target.line, target.col)
         elif not e.rw:
-            ck_err("E0384", "cannot assign to `" + target.s1 + "`, as it is not declared as mutable", target.line, target.col)
+            ck_err("E0384",
+                "cannot assign to `" + target.s1 + "`, as it is not declared as mutable",
+                target.line, target.col)
         if ck_has_stack(node.y) and e.kind != "stack":
-            ck_err("E0628", "a stack buffer cannot be stored: only a binding of the same function may hold it", node.y.line, node.y.col)
+            ck_err("E0628",
+                "a stack buffer cannot be stored: only a binding of the same function may hold it",
+                node.y.line, node.y.col)
         if node.y.tag == "fnexpr" and node.y.i1 != 0 and c_mutlams.has(node.y.i1):
             c_mutlams[node.y.i1].bind = target.s1
             c_mutbinds[target.s1] = node.y.i1
             c_mutbinduses[target.s1] = []
         elif ck_mutlam_probe(node.y):
-            ck_err("E0500", "a mutable closure cannot escape its function: only a direct binding or an immediate call may hold it", node.y.line, node.y.col)
+            ck_err("E0500",
+                "a mutable closure cannot escape its function: only a direct binding or an immediate call may hold it",
+                node.y.line, node.y.col)
         let rt = ck_expr(node.y)
-        if rt != e.ty and rt != "list[_]" and rt != "dict[_,_]" and not ck_fit(e.ty, node.y) and not ck_fit_array(e.ty, node.y) and not ck_slice_fit(e.ty, rt) and not ck_result_wild(e.ty, rt) and not ck_nil_or_wild_ptr(e.ty, rt) and not ck_nil_into(e.ty, rt):
-            ck_err("E0308", "mismatched types: expected `" + e.ty + "`, found `" + rt + "`", target.line, target.col)
+        if rt != e.ty and rt != "list[_]" and rt != "dict[_,_]" and not ck_fit(e.ty,
+            node.y) and not ck_fit_array(e.ty, node.y) and not ck_slice_fit(e.ty,
+            rt) and not ck_result_wild(e.ty, rt) and not ck_nil_or_wild_ptr(e.ty,
+            rt) and not ck_nil_into(e.ty, rt):
+            ck_err("E0308", "mismatched types: expected `" + e.ty + "`, found `" + rt + "`",
+                target.line, target.col)
     elif target.tag == "field":
         if ck_ref_write_guard(target.x, target.line, target.col):
             ck_expr(node.y)
@@ -3284,28 +3417,39 @@ def ck_assign(node: Node):
         if substr(bt, 0, 5) == "dict[":
             let kv = ck_dict_kv(bt)
             if it != kv[0]:
-                ck_err("E0308", "mismatched types: expected a `" + kv[0] + "` key, found `" + it + "`", target.line, target.col)
+                ck_err("E0308", "mismatched types: expected a `" + kv[
+                    0] + "` key, found `" + it + "`", target.line, target.col)
             let et = kv[1]
             let rt = ck_expr(node.y)
-            if rt != et and rt != "list[_]" and rt != "dict[_,_]" and not ck_fit(et, node.y) and not ck_fit_array(et, node.y) and not ck_result_wild(et, rt) and not ck_nil_or_wild_ptr(et, rt) and not ck_nil_into(et, rt):
-                ck_err("E0308", "mismatched types: expected `" + et + "`, found `" + rt + "`", target.line, target.col)
+            if rt != et and rt != "list[_]" and rt != "dict[_,_]" and not ck_fit(et,
+                node.y) and not ck_fit_array(et, node.y) and not ck_result_wild(et,
+                rt) and not ck_nil_or_wild_ptr(et, rt) and not ck_nil_into(et, rt):
+                ck_err("E0308", "mismatched types: expected `" + et + "`, found `" + rt + "`",
+                    target.line, target.col)
         elif ck_is_ptr(bt):
             if it != "int":
-                ck_err("E0308", "mismatched types: index must be `int`, found `" + it + "`", target.line, target.col)
+                ck_err("E0308", "mismatched types: index must be `int`, found `" + it + "`",
+                    target.line, target.col)
             if c_unsafe == 0:
-                ck_err("E0133", "indexing a `" + bt + "` is unsafe and requires an `unsafe` block", target.line, target.col)
-            
-            
+                ck_err("E0133",
+                    "indexing a `" + bt + "` is unsafe and requires an `unsafe` block",
+                    target.line, target.col)
+
             node.x.b1 = true
             let et = ck_ptr_elem(bt)
             let rt = ck_expr(node.y)
-            if rt != et and rt != "list[_]" and not ck_fit(et, node.y) and not ck_fit_array(et, node.y) and not ck_result_wild(et, rt) and not ck_nil_or_wild_ptr(et, rt) and not ck_nil_into(et, rt):
-                ck_err("E0308", "mismatched types: expected `" + et + "`, found `" + rt + "`", target.line, target.col)
+            if rt != et and rt != "list[_]" and not ck_fit(et, node.y) and not ck_fit_array(et,
+                node.y) and not ck_result_wild(et, rt) and not ck_nil_or_wild_ptr(et,
+                rt) and not ck_nil_into(et, rt):
+                ck_err("E0308", "mismatched types: expected `" + et + "`, found `" + rt + "`",
+                    target.line, target.col)
         else:
             if it != "int":
-                ck_err("E0308", "mismatched types: index must be `int`, found `" + it + "`", target.line, target.col)
+                ck_err("E0308", "mismatched types: index must be `int`, found `" + it + "`",
+                    target.line, target.col)
             if bt == "str":
-                ck_err("E0594", "`str` is immutable: cannot assign to a string index", target.line, target.col)
+                ck_err("E0594", "`str` is immutable: cannot assign to a string index",
+                    target.line, target.col)
             elif ck_is_arr(bt) or ck_is_slice(bt) or ck_is_own(bt):
                 let mut et = ck_slice_elem(bt)
                 if ck_is_arr(bt):
@@ -3313,24 +3457,37 @@ def ck_assign(node: Node):
                 if ck_is_own(bt):
                     et = ck_own_elem(bt)
                 let rt = ck_expr(node.y)
-                if rt != et and rt != "list[_]" and not ck_fit(et, node.y) and not ck_fit_array(et, node.y) and not ck_result_wild(et, rt) and not ck_nil_or_wild_ptr(et, rt) and not ck_nil_into(et, rt):
-                    ck_err("E0308", "mismatched types: expected `" + et + "`, found `" + rt + "`", target.line, target.col)
+                if rt != et and rt != "list[_]" and not ck_fit(et, node.y) and not ck_fit_array(
+                    et, node.y) and not ck_result_wild(et, rt) and not ck_nil_or_wild_ptr(et,
+                    rt) and not ck_nil_into(et, rt):
+                    ck_err("E0308",
+                        "mismatched types: expected `" + et + "`, found `" + rt + "`", target.line,
+                        target.col)
             elif bt != "list[_]" and substr(bt, 0, 5) != "list[":
-                ck_err("E0308", "cannot assign to an index of type `" + bt + "`", target.line, target.col)
+                ck_err("E0308", "cannot assign to an index of type `" + bt + "`", target.line,
+                    target.col)
             else:
                 let et = ck_elem(bt)
                 let rt = ck_expr(node.y)
-                if rt != et and rt != "list[_]" and rt != "dict[_,_]" and not ck_fit(et, node.y) and not ck_fit_array(et, node.y) and not ck_result_wild(et, rt) and not ck_nil_or_wild_ptr(et, rt) and not ck_nil_into(et, rt):
-                    ck_err("E0308", "mismatched types: expected `" + et + "`, found `" + rt + "`", target.line, target.col)
+                if rt != et and rt != "list[_]" and rt != "dict[_,_]" and not ck_fit(et,
+                    node.y) and not ck_fit_array(et, node.y) and not ck_result_wild(et,
+                    rt) and not ck_nil_or_wild_ptr(et, rt) and not ck_nil_into(et, rt):
+                    ck_err("E0308",
+                        "mismatched types: expected `" + et + "`, found `" + rt + "`", target.line,
+                        target.col)
 
 def ck_assign_field(node: Node, target: Node):
     let bt = ck_expr(target.x)
     if target.x.tag == "var":
         let e = ck_lookup(target.x.s1)
         if e != nil and e.lam < c_lamdepth:
-            ck_err("E0384", "cannot assign to `" + target.x.s1 + "." + target.s1 + "`, as `" + target.x.s1 + "` is captured inside a closure", target.line, target.col)
+            ck_err("E0384",
+                "cannot assign to `" + target.x.s1 + "." + target.s1 + "`, as `" + target.x.s1 + "` is captured inside a closure",
+                target.line, target.col)
         elif e != nil and not e.rw:
-            ck_err("E0384", "cannot assign to `" + target.x.s1 + "." + target.s1 + "`, as `" + target.x.s1 + "` is not declared as mutable", target.line, target.col)
+            ck_err("E0384",
+                "cannot assign to `" + target.x.s1 + "." + target.s1 + "`, as `" + target.x.s1 + "` is not declared as mutable",
+                target.line, target.col)
     let mut base = bt
     let mut stas: list[str] = []
     let bi = ck_top_bracket(bt)
@@ -3340,24 +3497,30 @@ def ck_assign_field(node: Node, target: Node):
     let rt = ck_expr(node.y)
     let sd = ck_find_struct(base)
     if sd == nil:
-        ck_err("E0609", "no field `" + target.s1 + "` on type `" + bt + "`", target.line, target.col)
+        ck_err("E0609", "no field `" + target.s1 + "` on type `" + bt + "`", target.line,
+            target.col)
         return
     if len(sd.tps) > 0 and bi < 0:
-        ck_err("E0107", "struct `" + base + "` takes " + arg_tword(len(sd.tps)) + " but 0 were supplied", target.line, target.col)
+        ck_err("E0107", "struct `" + base + "` takes " + arg_tword(len(
+            sd.tps)) + " but 0 were supplied", target.line, target.col)
         return
     ck_struct_used(base)
     let ftraw = ck_find_field(sd, target.s1)
     if ftraw == "":
-        ck_err("E0609", "no field `" + target.s1 + "` on type `" + bt + "`", target.line, target.col)
+        ck_err("E0609", "no field `" + target.s1 + "` on type `" + bt + "`", target.line,
+            target.col)
         return
     let ft = ck_subst(ftraw, sd.tps, stas)
-    if rt != ft and rt != "list[_]" and not ck_result_wild(ft, rt) and not ck_nil_or_wild_ptr(ft, rt) and not ck_nil_into(ft, rt):
-        ck_err("E0308", "mismatched types: expected `" + ft + "`, found `" + rt + "`", target.line, target.col)
+    if rt != ft and rt != "list[_]" and not ck_result_wild(ft, rt) and not ck_nil_or_wild_ptr(
+        ft, rt) and not ck_nil_into(ft, rt):
+        ck_err("E0308", "mismatched types: expected `" + ft + "`, found `" + rt + "`",
+            target.line, target.col)
 
 def ck_return(node: Node):
     c_retc = c_retc + 1
     if node.x != nil and ck_has_stack(node.x):
-        ck_err("E0628", "a stack buffer cannot escape the function: it cannot be returned", node.x.line, node.x.col)
+        ck_err("E0628", "a stack buffer cannot escape the function: it cannot be returned",
+            node.x.line, node.x.col)
     if not c_fn:
         ck_err("E0572", "`return` outside of a function", node.line, node.col)
         if node.x != nil:
@@ -3365,15 +3528,22 @@ def ck_return(node: Node):
         return
     if node.x == nil:
         if c_ret != "" and c_ret != "nil":
-            ck_err("E0308", "mismatched types: expected `" + c_ret + "`, found `nil`", node.line, node.col)
+            ck_err("E0308", "mismatched types: expected `" + c_ret + "`, found `nil`",
+                node.line, node.col)
         return
     let t = ck_expr(node.x)
     if ck_mutlam_probe(node.x):
-        ck_err("E0500", "a mutable closure cannot escape its function: it cannot be returned", node.x.line, node.x.col)
+        ck_err("E0500", "a mutable closure cannot escape its function: it cannot be returned",
+            node.x.line, node.x.col)
     if c_ret == "":
-        ck_err("E0308", "this function has no return type, so it cannot return a value", node.line, node.col)
-    elif t != c_ret and t != "list[_]" and t != "dict[_,_]" and not ck_fit(c_ret, node.x) and not ck_fit_array(c_ret, node.x) and not ck_slice_fit(c_ret, t) and not ck_result_wild(c_ret, t) and not ck_nil_or_wild_ptr(c_ret, t) and not ck_nil_into(c_ret, t):
-        ck_err("E0308", "mismatched types: expected `" + c_ret + "`, found `" + t + "`", node.line, node.col)
+        ck_err("E0308", "this function has no return type, so it cannot return a value",
+            node.line, node.col)
+    elif t != c_ret and t != "list[_]" and t != "dict[_,_]" and not ck_fit(c_ret,
+        node.x) and not ck_fit_array(c_ret, node.x) and not ck_slice_fit(c_ret,
+        t) and not ck_result_wild(c_ret, t) and not ck_nil_or_wild_ptr(c_ret,
+        t) and not ck_nil_into(c_ret, t):
+        ck_err("E0308", "mismatched types: expected `" + c_ret + "`, found `" + t + "`",
+            node.line, node.col)
 
 def ck_for(node: Node):
     let iter = node.x
@@ -3413,7 +3583,8 @@ def ck_forpair(node: Node):
         ck_declare(node.s1, kv[0], false, "loopvar", node.line, node.col)
         ck_declare(node.s2, kv[1], false, "loopvar", node.line, node.col)
     else:
-        ck_err("E0277", "`" + vt + "` is not a dict; `for (k, v)` iterates dictionaries", iter.line, iter.col)
+        ck_err("E0277", "`" + vt + "` is not a dict; `for (k, v)` iterates dictionaries",
+            iter.line, iter.col)
     c_loop = c_loop + 1
     for s in node.xs:
         ck_stmt(s)
@@ -3426,7 +3597,9 @@ def ck_expr(node: Node) -> str:
         let tag = node.tag
         if tag == "call" or tag == "list" or tag == "dict" or tag == "slit" or tag == "index" or tag == "field" or tag == "question":
             if ck_mutlam_probe(node):
-                ck_err("E0500", "a mutable closure cannot escape its function: only a direct binding or an immediate call may hold it", node.line, node.col)
+                ck_err("E0500",
+                    "a mutable closure cannot escape its function: only a direct binding or an immediate call may hold it",
+                    node.line, node.col)
     return t
 
 def ck_expr_inner(node: Node) -> str:
@@ -3439,7 +3612,9 @@ def ck_expr_inner(node: Node) -> str:
         if node.s2 != "":
             t = node.s2
             if not ck_num_fits(t, node.s1, false):
-                ck_err("E0623", "integer literal `" + node.s1 + node.s2 + "` is out of range for `" + t + "`", node.line, node.col)
+                ck_err("E0623",
+                    "integer literal `" + node.s1 + node.s2 + "` is out of range for `" + t + "`",
+                    node.line, node.col)
     elif tag == "fnum":
         t = "f64"
         if node.s2 == "f32":
@@ -3454,7 +3629,9 @@ def ck_expr_inner(node: Node) -> str:
         let f = ck_find_fn(node.s1)
         if f != nil:
             if ck_find_ext(node.s1):
-                ck_err("E0622", "extern function `" + node.s1 + "` cannot be used as a value; only calls are allowed", node.line, node.col)
+                ck_err("E0622",
+                    "extern function `" + node.s1 + "` cannot be used as a value; only calls are allowed",
+                    node.line, node.col)
                 t = "int"
             else:
                 let mut e = ck_lookup(node.s1)
@@ -3468,17 +3645,23 @@ def ck_expr_inner(node: Node) -> str:
             else:
                 e = ck_lookup(node.s1)
             if e != nil and e.kind == "constparam":
-                ck_err("E0643", "const parameter `" + node.s1 + "` can only appear in a type position (array lengths and type arguments)", node.line, node.col)
+                ck_err("E0643",
+                    "const parameter `" + node.s1 + "` can only appear in a type position (array lengths and type arguments)",
+                    node.line, node.col)
                 t = "int"
             elif e != nil and e.kind == "stack" and e.lam < c_lamdepth:
-                ck_err("E0628", "a stack buffer cannot be captured by a closure", node.line, node.col)
+                ck_err("E0628", "a stack buffer cannot be captured by a closure", node.line,
+                    node.col)
                 t = "int"
             elif e == nil:
                 if ck_find_enum(node.s1) != nil:
-                    ck_err("E0609", "enum `" + node.s1 + "` is not a value, use `" + node.s1 + ".variant`", node.line, node.col)
+                    ck_err("E0609",
+                        "enum `" + node.s1 + "` is not a value, use `" + node.s1 + ".variant`",
+                        node.line, node.col)
                     t = "int"
                 else:
-                    ck_err("E0425", "cannot find value `" + node.s1 + "` in this scope", node.line, node.col)
+                    ck_err("E0425", "cannot find value `" + node.s1 + "` in this scope",
+                        node.line, node.col)
                     t = "int"
             elif e.kind == "module":
                 ck_err("E0609", "module `" + node.s1 + "` is not a value", node.line, node.col)
@@ -3496,16 +3679,19 @@ def ck_expr_inner(node: Node) -> str:
     elif tag == "question":
         let t = ck_expr(node.x)
         if not ck_is_result(t):
-            ck_err("E0308", "operand of `?` is `" + t + "`, expected a `Result`", node.line, node.col)
+            ck_err("E0308", "operand of `?` is `" + t + "`, expected a `Result`", node.line,
+                node.col)
             return "int"
         if not ck_is_result(c_ret):
             if c_ret == "":
                 ck_err("E0308", "cannot use `?` outside a function", node.line, node.col)
             else:
-                ck_err("E0308", "cannot use `?` in a function that returns `" + c_ret + "`", node.line, node.col)
+                ck_err("E0308", "cannot use `?` in a function that returns `" + c_ret + "`",
+                    node.line, node.col)
             return "int"
         if not ck_result_wild(t, c_ret):
-            ck_err("E0308", "mismatched error types: `?` propagates `" + ck_result_b(t) + "` but the enclosing function returns `" + c_ret + "`", node.line, node.col)
+            ck_err("E0308", "mismatched error types: `?` propagates `" + ck_result_b(
+                t) + "` but the enclosing function returns `" + c_ret + "`", node.line, node.col)
             return "int"
         return ck_result_a(t)
     elif tag == "fnexpr":
@@ -3518,9 +3704,11 @@ def ck_expr_inner(node: Node) -> str:
             let mut lseen: list[str] = []
             let v = ck_lay_size(node.s1, lseen)
             if v == -2:
-                ck_err("E0631", "recursive type `" + node.s1 + "` has no finite size", node.line, node.col)
+                ck_err("E0631", "recursive type `" + node.s1 + "` has no finite size",
+                    node.line, node.col)
             elif v < 0:
-                ck_err("E0632", "type `" + node.s1 + "` has no compile-time layout", node.line, node.col)
+                ck_err("E0632", "type `" + node.s1 + "` has no compile-time layout", node.line,
+                    node.col)
             elif tag == "alignof":
                 let mut aseen: list[str] = []
                 node.i1 = ck_lay_align(node.s1, aseen)
@@ -3535,11 +3723,14 @@ def ck_expr_inner(node: Node) -> str:
             let mut oseen: list[str] = []
             let v = ck_lay_field_offset(node.s1, node.s2, oseen)
             if v == -3:
-                ck_err("E0609", "no field `" + node.s2 + "` on type `" + node.s1 + "`", node.line, node.col)
+                ck_err("E0609", "no field `" + node.s2 + "` on type `" + node.s1 + "`",
+                    node.line, node.col)
             elif v == -2:
-                ck_err("E0631", "recursive type `" + node.s1 + "` has no finite size", node.line, node.col)
+                ck_err("E0631", "recursive type `" + node.s1 + "` has no finite size",
+                    node.line, node.col)
             elif v < 0:
-                ck_err("E0632", "type `" + node.s1 + "` has no compile-time layout", node.line, node.col)
+                ck_err("E0632", "type `" + node.s1 + "` has no compile-time layout", node.line,
+                    node.col)
             else:
                 node.i1 = v
             t = "int"
@@ -3551,10 +3742,13 @@ def ck_expr_inner(node: Node) -> str:
             let ed = ck_find_enum(node.x.s1)
             let v = ck_enum_var(ed, node.s1)
             if v == nil:
-                ck_err("E0433", "could not find `" + node.s1 + "` in enum `" + node.x.s1 + "`", node.line, node.col)
+                ck_err("E0433", "could not find `" + node.s1 + "` in enum `" + node.x.s1 + "`",
+                    node.line, node.col)
                 t = "int"
             elif len(v.ptypes) > 0:
-                ck_err("E0061", "constructor `" + node.x.s1 + "." + node.s1 + "` takes " + arg_word(len(v.ptypes)) + " but 0 arguments were supplied", node.line, node.col)
+                ck_err("E0061",
+                    "constructor `" + node.x.s1 + "." + node.s1 + "` takes " + arg_word(len(
+                    v.ptypes)) + " but 0 arguments were supplied", node.line, node.col)
                 t = "int"
             else:
                 ck_enum_used(node.x.s1)
@@ -3569,17 +3763,20 @@ def ck_expr_inner(node: Node) -> str:
                 stas = ck_split_targs(substr(bt, bi + 1, len(bt) - bi - 2))
             let sd = ck_find_struct(base)
             if sd == nil:
-                ck_err("E0609", "no field `" + node.s1 + "` on type `" + bt + "`", node.line, node.col)
+                ck_err("E0609", "no field `" + node.s1 + "` on type `" + bt + "`", node.line,
+                    node.col)
                 t = "int"
             else:
                 if len(sd.tps) > 0 and bi < 0:
-                    ck_err("E0107", "struct `" + base + "` takes " + arg_tword(len(sd.tps)) + " but 0 were supplied", node.line, node.col)
+                    ck_err("E0107", "struct `" + base + "` takes " + arg_tword(len(
+                        sd.tps)) + " but 0 were supplied", node.line, node.col)
                     t = "int"
                 else:
                     ck_struct_used(base)
                     let ftraw = ck_find_field(sd, node.s1)
                     if ftraw == "":
-                        ck_err("E0609", "no field `" + node.s1 + "` on type `" + bt + "`", node.line, node.col)
+                        ck_err("E0609", "no field `" + node.s1 + "` on type `" + bt + "`",
+                            node.line, node.col)
                         t = "int"
                     else:
                         t = ck_subst(ftraw, sd.tps, stas)
@@ -3589,7 +3786,9 @@ def ck_expr_inner(node: Node) -> str:
         let bt = ck_expr(node.x)
         if node.y.tag == "rng":
             if not ck_is_arr(bt) and not ck_is_slice(bt):
-                ck_err("E0277", "cannot slice into a value of type `" + bt + "`: a slice views an array or another slice", node.line, node.col)
+                ck_err("E0277",
+                    "cannot slice into a value of type `" + bt + "`: a slice views an array or another slice",
+                    node.line, node.col)
                 ck_expr(node.y.x)
                 ck_expr(node.y.y)
                 t = "int"
@@ -3597,9 +3796,13 @@ def ck_expr_inner(node: Node) -> str:
                 let lot = ck_expr(node.y.x)
                 let hit = ck_expr(node.y.y)
                 if lot != "int":
-                    ck_err("E0308", "mismatched types: slice bounds must be `int`, found `" + lot + "`", node.y.x.line, node.y.x.col)
+                    ck_err("E0308",
+                        "mismatched types: slice bounds must be `int`, found `" + lot + "`",
+                        node.y.x.line, node.y.x.col)
                 if hit != "int":
-                    ck_err("E0308", "mismatched types: slice bounds must be `int`, found `" + hit + "`", node.y.y.line, node.y.y.col)
+                    ck_err("E0308",
+                        "mismatched types: slice bounds must be `int`, found `" + hit + "`",
+                        node.y.y.line, node.y.y.col)
                 let mut et = ck_slice_elem(bt)
                 if ck_is_arr(bt):
                     et = ck_arr_parts(bt)[0]
@@ -3609,16 +3812,19 @@ def ck_expr_inner(node: Node) -> str:
             if substr(bt, 0, 5) == "dict[":
                 let kv = ck_dict_kv(bt)
                 if it != kv[0]:
-                    ck_err("E0308", "mismatched types: expected a `" + kv[0] + "` key, found `" + it + "`", node.line, node.col)
+                    ck_err("E0308", "mismatched types: expected a `" + kv[
+                        0] + "` key, found `" + it + "`", node.line, node.col)
                 t = kv[1]
             else:
                 if it != "int":
-                    ck_err("E0308", "mismatched types: index must be `int`, found `" + it + "`", node.line, node.col)
+                    ck_err("E0308", "mismatched types: index must be `int`, found `" + it + "`",
+                        node.line, node.col)
                 if ck_is_ptr(bt):
                     if c_unsafe == 0:
-                        ck_err("E0133", "indexing a `" + bt + "` is unsafe and requires an `unsafe` block", node.line, node.col)
-                    
-                    
+                        ck_err("E0133",
+                            "indexing a `" + bt + "` is unsafe and requires an `unsafe` block",
+                            node.line, node.col)
+
                     node.b1 = true
                     t = ck_ptr_elem(bt)
                 elif ck_is_arr(bt):
@@ -3632,7 +3838,8 @@ def ck_expr_inner(node: Node) -> str:
                 elif bt == "list[_]" or substr(bt, 0, 5) == "list[":
                     t = ck_elem(bt)
                 else:
-                    ck_err("E0277", "cannot index into a value of type `" + bt + "`", node.line, node.col)
+                    ck_err("E0277", "cannot index into a value of type `" + bt + "`", node.line,
+                        node.col)
                     t = "int"
     elif tag == "bin":
         t = ck_bin(node)
@@ -3640,11 +3847,13 @@ def ck_expr_inner(node: Node) -> str:
         let et = ck_expr(node.x)
         if node.s1 == "-":
             if et != "int" and et != "f64" and et != "f32" and not ck_is_swidth(et):
-                ck_err("E0369", "cannot apply unary operator `-` to type `" + et + "`", node.line, node.col)
+                ck_err("E0369", "cannot apply unary operator `-` to type `" + et + "`",
+                    node.line, node.col)
             t = et
         else:
             if et != "bool":
-                ck_err("E0308", "mismatched types: expected `bool`, found `" + et + "`", node.line, node.col)
+                ck_err("E0308", "mismatched types: expected `bool`, found `" + et + "`",
+                    node.line, node.col)
             t = "bool"
     node.ty = t
     return t
@@ -3661,7 +3870,9 @@ def ck_list(node: Node) -> str:
         if j != "":
             t0 = j
         elif xt != t0 and xt != "list[_]":
-            ck_err("E0308", "mismatched types in a list literal: expected `" + t0 + "`, found `" + xt + "`", x.line, x.col)
+            ck_err("E0308",
+                "mismatched types in a list literal: expected `" + t0 + "`, found `" + xt + "`",
+                x.line, x.col)
         i = i + 1
     return "list[" + t0 + "]"
 
@@ -3678,10 +3889,14 @@ def ck_dict(node: Node) -> str:
         let p = node.ps[i]
         let kt = ck_expr(p.k)
         if kt != k0 and not ck_fit(k0, p.k):
-            ck_err("E0308", "mismatched types in a dict literal: expected `" + k0 + "`, found `" + kt + "`", p.k.line, p.k.col)
+            ck_err("E0308",
+                "mismatched types in a dict literal: expected `" + k0 + "`, found `" + kt + "`",
+                p.k.line, p.k.col)
         let vt = ck_expr(p.v)
         if vt != v0 and not ck_fit(v0, p.v):
-            ck_err("E0308", "mismatched types in a dict literal: expected `" + v0 + "`, found `" + vt + "`", p.v.line, p.v.col)
+            ck_err("E0308",
+                "mismatched types in a dict literal: expected `" + v0 + "`, found `" + vt + "`",
+                p.v.line, p.v.col)
         i = i + 1
     return "dict[" + k0 + "," + v0 + "]"
 
@@ -3693,7 +3908,7 @@ def ck_bin(node: Node) -> str:
         return "bool"
     let mut lt = ck_expr(node.x)
     let mut rt = ck_expr(node.y)
-    
+
     if ck_is_width(lt) and rt == "int" and ck_fit(lt, node.y):
         rt = lt
     elif ck_is_width(rt) and lt == "int" and ck_fit(rt, node.x):
@@ -3706,11 +3921,16 @@ def ck_bin(node: Node) -> str:
         if ck_is_fn(lt) or ck_is_fn(rt):
             ck_err("E0369", "functions cannot be compared with `" + op + "`", node.line, node.col)
             return "bool"
-        if lt != rt and lt != "list[_]" and rt != "list[_]" and not ck_result_wild(lt, rt) and not (ck_is_ptr(lt) and rt == "nil") and not (lt == "nil" and ck_is_ptr(rt)) and not ck_nil_into(lt, rt) and not ck_nil_into(rt, lt):
-            ck_err("E0308", "mismatched types: cannot compare `" + lt + "` with `" + rt + "`", node.line, node.col)
+        if lt != rt and lt != "list[_]" and rt != "list[_]" and not ck_result_wild(lt,
+            rt) and not (ck_is_ptr(lt) and rt == "nil") and not (lt == "nil" and ck_is_ptr(
+            rt)) and not ck_nil_into(lt, rt) and not ck_nil_into(rt, lt):
+            ck_err("E0308", "mismatched types: cannot compare `" + lt + "` with `" + rt + "`",
+                node.line, node.col)
         return "bool"
     if op == "<" or op == "<=" or op == ">" or op == ">=":
-        if (lt == "int" and rt == "int") or (lt == "f64" and rt == "f64") or (lt == "f32" and rt == "f32") or (lt == "str" and rt == "str") or (lt == rt and ck_is_width(lt)):
+        if (lt == "int" and rt == "int") or (lt == "f64" and rt == "f64") or (
+            lt == "f32" and rt == "f32") or (lt == "str" and rt == "str") or (
+            lt == rt and ck_is_width(lt)):
             return "bool"
         ck_err("E0369", "cannot compare `" + lt + "` with `" + rt + "`", node.line, node.col)
         return "bool"
@@ -3738,7 +3958,8 @@ def ck_bin(node: Node) -> str:
             return "f64"
         if lt == "f32" and rt == "f32":
             return "f32"
-    ck_err("E0369", "cannot apply operator `" + op + "` to types `" + lt + "` and `" + rt + "`", node.line, node.col)
+    ck_err("E0369", "cannot apply operator `" + op + "` to types `" + lt + "` and `" + rt + "`",
+        node.line, node.col)
     return "int"
 
 def ck_bool_arg(node: Node):
@@ -3762,13 +3983,15 @@ def ck_slit(node: Node) -> str:
         return "int"
     if ck_is_union(base):
         if len(tas) > 0:
-            ck_err("E0107", "union `" + base + "` takes 0 type arguments but " + str(len(tas)) + " were supplied", node.line, node.col)
+            ck_err("E0107", "union `" + base + "` takes 0 type arguments but " + str(len(
+                tas)) + " were supplied", node.line, node.col)
         ck_union_used(base)
         let mut ugiven: list[str] = []
         for f in node.ps:
             let ftraw = ck_find_field(sd, f.a)
             if ftraw == "":
-                ck_err("E0560", "union `" + name + "` has no field named `" + f.a + "`", f.line, f.col)
+                ck_err("E0560", "union `" + name + "` has no field named `" + f.a + "`", f.line,
+                    f.col)
                 ck_expr(f.v)
             elif ck_in_list(ugiven, f.a):
                 ck_err("E0062", "field `" + f.a + "` specified more than once", f.line, f.col)
@@ -3776,14 +3999,20 @@ def ck_slit(node: Node) -> str:
             else:
                 push(ugiven, f.a)
                 let rt = ck_expr(f.v)
-                if rt != ftraw and rt != "list[_]" and not ck_fit(ftraw, f.v) and not ck_fit_array(ftraw, f.v) and not ck_result_wild(ftraw, rt) and not ck_nil_or_wild_ptr(ftraw, rt) and not ck_nil_into(ftraw, rt):
-                    ck_err("E0308", "mismatched types: expected `" + ftraw + "`, found `" + rt + "`", f.line, f.col)
+                if rt != ftraw and rt != "list[_]" and not ck_fit(ftraw,
+                    f.v) and not ck_fit_array(ftraw, f.v) and not ck_result_wild(ftraw,
+                    rt) and not ck_nil_or_wild_ptr(ftraw, rt) and not ck_nil_into(ftraw, rt):
+                    ck_err("E0308",
+                        "mismatched types: expected `" + ftraw + "`, found `" + rt + "`", f.line,
+                        f.col)
         if len(ugiven) != 1:
-            ck_err("E0630", "a union literal must set exactly one field, found " + str(len(ugiven)), node.line, node.col)
+            ck_err("E0630", "a union literal must set exactly one field, found " + str(len(
+                ugiven)), node.line, node.col)
         return base
     let mut tseff = tas
     if len(sd.tps) != len(tas):
-        ck_err("E0107", "struct `" + base + "` takes " + arg_tword(len(sd.tps)) + " but " + str(len(tas)) + " were supplied", node.line, node.col)
+        ck_err("E0107", "struct `" + base + "` takes " + arg_tword(len(sd.tps)) + " but " + str(
+            len(tas)) + " were supplied", node.line, node.col)
         tseff = sd.tps
     let mut ri = 0
     while ri < len(tseff) and ri < len(sd.tps):
@@ -3812,21 +4041,26 @@ def ck_slit(node: Node) -> str:
             push(given, f.a)
             let ft = ck_subst(ftraw, sd.tps, tseff)
             let rt = ck_expr(f.v)
-            if rt != ft and rt != "list[_]" and not ck_fit(ft, f.v) and not ck_fit_array(ft, f.v) and not ck_result_wild(ft, rt) and not ck_nil_or_wild_ptr(ft, rt) and not ck_nil_into(ft, rt):
-                ck_err("E0308", "mismatched types: expected `" + ft + "`, found `" + rt + "`", f.line, f.col)
+            if rt != ft and rt != "list[_]" and not ck_fit(ft, f.v) and not ck_fit_array(ft,
+                f.v) and not ck_result_wild(ft, rt) and not ck_nil_or_wild_ptr(ft,
+                rt) and not ck_nil_into(ft, rt):
+                ck_err("E0308", "mismatched types: expected `" + ft + "`, found `" + rt + "`",
+                    f.line, f.col)
     let mut miss: list[str] = []
     for sf in sd.fields:
         if not ck_in_list(given, sf.name):
             push(miss, "`" + sf.name + "`")
     if len(miss) == 1:
-        ck_err("E0063", "missing field " + miss[0] + " in initializer for `" + name + "`", node.line, node.col)
+        ck_err("E0063", "missing field " + miss[0] + " in initializer for `" + name + "`",
+            node.line, node.col)
     elif len(miss) > 1:
         let mut names = miss[0]
         let mut i = 1
         while i < len(miss):
             names = names + ", " + miss[i]
             i = i + 1
-        ck_err("E0063", "missing fields " + names + " in initializer for `" + name + "`", node.line, node.col)
+        ck_err("E0063", "missing fields " + names + " in initializer for `" + name + "`",
+            node.line, node.col)
     return name
 
 def ck_method_call(node: Node, fnode: Node) -> str:
@@ -3838,7 +4072,8 @@ def ck_method_call(node: Node, fnode: Node) -> str:
     if substr(rt, 0, 5) == "dict[":
         return ck_dict_method(node, fnode, rt)
     if len(node.tas) > 0:
-        ck_err("E0107", "this method takes " + arg_tword(0) + " but " + str(len(node.tas)) + " were supplied", pos[0], pos[1])
+        ck_err("E0107", "this method takes " + arg_tword(0) + " but " + str(len(
+            node.tas)) + " were supplied", pos[0], pos[1])
     let mut base = rt
     let mut tas: list[str] = []
     let bi = ck_top_bracket(rt)
@@ -3848,39 +4083,49 @@ def ck_method_call(node: Node, fnode: Node) -> str:
     let sd = ck_find_struct(base)
     let mut m: MethSig = nil
     if sd == nil:
-        ck_err("E0599", "no method named `" + fnode.s1 + "` found for type `" + rt + "`", fnode.line, fnode.col)
+        ck_err("E0599", "no method named `" + fnode.s1 + "` found for type `" + rt + "`",
+            fnode.line, fnode.col)
     else:
         if len(sd.tps) > 0 and bi < 0:
-            ck_err("E0107", "struct `" + base + "` takes " + arg_tword(len(sd.tps)) + " but 0 were supplied", pos[0], pos[1])
+            ck_err("E0107", "struct `" + base + "` takes " + arg_tword(len(
+                sd.tps)) + " but 0 were supplied", pos[0], pos[1])
             tas = sd.tps
         ck_struct_used(base)
         m = ck_find_method(sd, fnode.s1)
         if m == nil:
-            ck_err("E0599", "no method named `" + fnode.s1 + "` found for struct `" + rt + "`", fnode.line, fnode.col)
+            ck_err("E0599", "no method named `" + fnode.s1 + "` found for struct `" + rt + "`",
+                fnode.line, fnode.col)
     if m == nil:
         for a in args:
             ck_expr(a)
         return "int"
     if m.d != nil and ck_in_list(m.d.tas, "deprecated"):
-        push(c_warns, fmt_error("warning", "", "use of deprecated method `" + base + "." + m.name + "`", pos[0], pos[1]))
+        push(c_warns, fmt_error("warning", "",
+            "use of deprecated method `" + base + "." + m.name + "`", pos[0], pos[1]))
     if m.self_mut and fnode.x.tag == "var":
         let e = ck_lookup(fnode.x.s1)
         if e != nil and not e.rw:
-            ck_err("E0596", "cannot call mutating method `" + fnode.s1 + "` on `" + fnode.x.s1 + "`, as it is not declared as mutable", fnode.line, fnode.col)
+            ck_err("E0596",
+                "cannot call mutating method `" + fnode.s1 + "` on `" + fnode.x.s1 + "`, as it is not declared as mutable",
+                fnode.line, fnode.col)
     ck_ref_write_guard(fnode.x, fnode.line, fnode.col)
     let ptypes = ck_subst_all(m.ptypes, sd.tps, tas)
     let ret = ck_subst(m.ret, sd.tps, tas)
     let want = len(ptypes) - 1
     let n = len(args)
     if n != want:
-        ck_err("E0061", "this function takes " + arg_word(want) + " but " + str(n) + " arguments were supplied", pos[0], pos[1])
+        ck_err("E0061", "this function takes " + arg_word(want) + " but " + str(
+            n) + " arguments were supplied", pos[0], pos[1])
     let mut i = 0
     while i < n:
         let at = ck_expr(args[i])
         if i < want:
             let pt = ptypes[i + 1]
-            if not ck_is_ref(pt) and at != pt and at != "list[_]" and not ck_fit(pt, args[i]) and not ck_fit_array(pt, args[i]) and not ck_slice_fit(pt, at) and not ck_nil_or_wild_ptr(pt, at) and not ck_nil_into(pt, at):
-                ck_err("E0308", "mismatched types: expected `" + pt + "`, found `" + at + "`", args[i].line, args[i].col)
+            if not ck_is_ref(pt) and at != pt and at != "list[_]" and not ck_fit(pt, args[
+                i]) and not ck_fit_array(pt, args[i]) and not ck_slice_fit(pt,
+                at) and not ck_nil_or_wild_ptr(pt, at) and not ck_nil_into(pt, at):
+                ck_err("E0308", "mismatched types: expected `" + pt + "`, found `" + at + "`",
+                    args[i].line, args[i].col)
         i = i + 1
     ck_borrows_ok(ptypes, args, 1)
     if ret == "":
@@ -3888,12 +4133,10 @@ def ck_method_call(node: Node, fnode: Node) -> str:
     return ret
 
 def ck_str_methods() -> list[list[str]]:
-    return [["upper", "str"], ["lower", "str"], ["trim", "str"],
-            ["split", "list[str]", "str"], ["contains", "bool", "str"],
-            ["starts_with", "bool", "str"], ["ends_with", "bool", "str"],
-            ["replace", "str", "str", "str"], ["find", "int", "str"], ["find_from", "int", "str", "int"],
-            ["substr", "str", "int", "int"], ["repeat", "str", "int"],
-            ["chars", "list[str]"]]
+    return [ ["upper", "str"], ["lower", "str"], ["trim", "str"], ["split", "list[str]", "str"],
+        ["contains", "bool", "str"], ["starts_with", "bool", "str"], ["ends_with", "bool", "str"],
+        ["replace", "str", "str", "str"], ["find", "int", "str"], ["find_from", "int", "str",
+        "int"], ["substr", "str", "int", "int"], ["repeat", "str", "int"], ["chars", "list[str]"]]
 
 def ck_str_method(node: Node, fnode: Node) -> str:
     let mname = fnode.s1
@@ -3904,20 +4147,23 @@ def ck_str_method(node: Node, fnode: Node) -> str:
             m = e
             found = true
     if not found:
-        ck_err("E0599", "no method named `" + mname + "` found for type `str`", fnode.line, fnode.col)
+        ck_err("E0599", "no method named `" + mname + "` found for type `str`", fnode.line,
+            fnode.col)
         for a in node.xs:
             ck_expr(a)
         return "int"
     let want = len(m) - 2
     let n = len(node.xs)
     if n != want:
-        ck_err("E0061", "this function takes " + arg_word(want) + " but " + str(n) + " arguments were supplied", node.line, node.col)
+        ck_err("E0061", "this function takes " + arg_word(want) + " but " + str(
+            n) + " arguments were supplied", node.line, node.col)
     let mut i = 0
     while i < n and i < want:
         let at = ck_expr(node.xs[i])
         let pt = m[i + 2]
         if at != pt and at != "list[_]":
-            ck_err("E0308", "mismatched types: expected `" + pt + "`, found `" + at + "`", node.xs[i].line, node.xs[i].col)
+            ck_err("E0308", "mismatched types: expected `" + pt + "`, found `" + at + "`",
+                node.xs[i].line, node.xs[i].col)
         i = i + 1
     return m[1]
 
@@ -3929,7 +4175,8 @@ def ck_dict_method(node: Node, fnode: Node, rt: str) -> str:
     let n = len(node.xs)
     if mname == "keys" or mname == "values":
         if n != 0:
-            ck_err("E0061", "this function takes 0 arguments but " + str(n) + " were supplied", node.line, node.col)
+            ck_err("E0061", "this function takes 0 arguments but " + str(n) + " were supplied",
+                node.line, node.col)
         for a in node.xs:
             ck_expr(a)
         if mname == "keys":
@@ -3937,17 +4184,23 @@ def ck_dict_method(node: Node, fnode: Node, rt: str) -> str:
         return "list[" + v + "]"
     if mname == "has" or mname == "remove":
         if n != 1:
-            ck_err("E0061", "this function takes 1 argument but " + str(n) + " arguments were supplied", node.line, node.col)
+            ck_err("E0061", "this function takes 1 argument but " + str(
+                n) + " arguments were supplied", node.line, node.col)
         if n >= 1:
             let at = ck_expr(node.xs[0])
             if at != k:
-                ck_err("E0308", "mismatched types: expected a `" + k + "` key, found `" + at + "`", node.xs[0].line, node.xs[0].col)
+                ck_err("E0308",
+                    "mismatched types: expected a `" + k + "` key, found `" + at + "`", node.xs[
+                    0].line, node.xs[0].col)
         if mname == "remove" and fnode.x.tag == "var":
             let e = ck_lookup(fnode.x.s1)
             if e != nil and not e.rw:
-                ck_err("E0596", "cannot call mutating method `remove` on `" + fnode.x.s1 + "`, as it is not declared as mutable", fnode.line, fnode.col)
+                ck_err("E0596",
+                    "cannot call mutating method `remove` on `" + fnode.x.s1 + "`, as it is not declared as mutable",
+                    fnode.line, fnode.col)
         return "bool"
-    ck_err("E0599", "no method named `" + mname + "` found for type `" + rt + "`", fnode.line, fnode.col)
+    ck_err("E0599", "no method named `" + mname + "` found for type `" + rt + "`", fnode.line,
+        fnode.col)
     for a in node.xs:
         ck_expr(a)
     return "int"
@@ -3965,7 +4218,9 @@ def ck_call(node: Node) -> str:
             if ed != nil:
                 let v = ck_enum_var(ed, fnode.s1)
                 if v == nil:
-                    ck_err("E0433", "could not find `" + fnode.s1 + "` in enum `" + fnode.x.s1 + "`", node.line, node.col)
+                    ck_err("E0433",
+                        "could not find `" + fnode.s1 + "` in enum `" + fnode.x.s1 + "`",
+                        node.line, node.col)
                     for a in args:
                         ck_expr(a)
                     return "int"
@@ -3975,9 +4230,13 @@ def ck_call(node: Node) -> str:
                 let mut i = 0
                 while i < len(args) and i < len(v.ptypes):
                     let at = ck_expr(args[i])
-                    if at != v.ptypes[i] and at != "list[_]" and not ck_fit(v.ptypes[i], args[i]) and not ck_fit_array(v.ptypes[i], args[i]) and not ck_slice_fit(v.ptypes[i], at) and not ck_nil_or_wild_ptr(v.ptypes[i], at) and not ck_nil_into(v.ptypes[i], at):
+                    if at != v.ptypes[i] and at != "list[_]" and not ck_fit(v.ptypes[i], args[
+                        i]) and not ck_fit_array(v.ptypes[i], args[i]) and not ck_slice_fit(
+                        v.ptypes[i], at) and not ck_nil_or_wild_ptr(v.ptypes[i],
+                        at) and not ck_nil_into(v.ptypes[i], at):
                         let apos = args[i]
-                        ck_err("E0308", "mismatched types: expected `" + v.ptypes[i] + "`, found `" + at + "`", apos.line, apos.col)
+                        ck_err("E0308", "mismatched types: expected `" + v.ptypes[
+                            i] + "`, found `" + at + "`", apos.line, apos.col)
                     i = i + 1
                 return fnode.x.s1
         return ck_method_call(node, fnode)
@@ -4003,8 +4262,11 @@ def ck_call(node: Node) -> str:
     if name == "len":
         ck_arity(1, n, pos)
         let t = ck_expr(args[0])
-        if t != "str" and substr(t, 0, 5) != "list[" and substr(t, 0, 5) != "dict[" and not ck_is_arr(t) and not ck_is_slice(t) and not ck_is_own(t):
-            ck_err("E0308", "expected `str`, a list, an array, a slice, an owned buffer or a dict, found `" + t + "`", pos[0], pos[1])
+        if t != "str" and substr(t, 0, 5) != "list[" and substr(t, 0,
+            5) != "dict[" and not ck_is_arr(t) and not ck_is_slice(t) and not ck_is_own(t):
+            ck_err("E0308",
+                "expected `str`, a list, an array, a slice, an owned buffer or a dict, found `" + t + "`",
+                pos[0], pos[1])
         return "int"
     if name == "str":
         ck_arity(1, n, pos)
@@ -4015,32 +4277,39 @@ def ck_call(node: Node) -> str:
         ck_arity(1, n, pos)
         let t = ck_expr(args[0])
         if t != "str" and t != "int" and t != "f64" and t != "f32":
-            ck_err("E0308", "expected `str`, `int`, `f64` or `f32`, found `" + t + "`", pos[0], pos[1])
+            ck_err("E0308", "expected `str`, `int`, `f64` or `f32`, found `" + t + "`", pos[0],
+                pos[1])
         return "int"
     if name == "f64":
         ck_arity(1, n, pos)
         let t = ck_expr(args[0])
         if t != "str" and t != "int" and t != "f64" and t != "f32":
-            ck_err("E0308", "expected `str`, `int`, `f64` or `f32`, found `" + t + "`", pos[0], pos[1])
+            ck_err("E0308", "expected `str`, `int`, `f64` or `f32`, found `" + t + "`", pos[0],
+                pos[1])
         return "f64"
     if ck_is_width(name):
         ck_arity(1, n, pos)
         let t = ck_expr(args[0])
         if t != "int" and t != "f64" and not ck_is_width(t):
-            ck_err("E0308", "expected a number in " + name + "(), found `" + t + "`", pos[0], pos[1])
+            ck_err("E0308", "expected a number in " + name + "(), found `" + t + "`", pos[0],
+                pos[1])
         return name
     if name == "abs":
         ck_arity(1, n, pos)
         let t = ck_expr(args[0])
         if t != "int" and t != "f64" and t != "f32" and not ck_is_width(t):
-            ck_err("E0308", "expected `int`, `f64`, `f32` or a fixed-width integer, found `" + t + "`", pos[0], pos[1])
+            ck_err("E0308",
+                "expected `int`, `f64`, `f32` or a fixed-width integer, found `" + t + "`", pos[0],
+                pos[1])
         return t
     if name == "min" or name == "max":
         ck_arity(2, n, pos)
         let t1 = ck_expr(args[0])
         let t2 = ck_expr(args[1])
         if t1 != t2 or (t1 != "int" and t1 != "f64" and t1 != "f32" and not ck_is_width(t1)):
-            ck_err("E0308", name + "() expects two numbers of the same type, found `" + t1 + "` and `" + t2 + "`", pos[0], pos[1])
+            ck_err("E0308",
+                name + "() expects two numbers of the same type, found `" + t1 + "` and `" + t2 + "`",
+                pos[0], pos[1])
         return t1
     if name == "f32":
         ck_arity(1, n, pos)
@@ -4061,25 +4330,35 @@ def ck_call(node: Node) -> str:
         ck_arity(2, n, pos)
         let t = ck_expr(args[0])
         if substr(t, 0, 5) != "list[":
-            ck_err("E0308", name + "() expects a `list` as its first argument, found `" + t + "`", pos[0], pos[1])
+            ck_err("E0308",
+                name + "() expects a `list` as its first argument, found `" + t + "`", pos[0], pos[
+                1])
             for a in args:
                 ck_expr(a)
             return "int"
         let elem = substr(t, 5, len(t) - 6)
         let ft = ck_expr(args[1])
         if not ck_is_fn(ft):
-            ck_err("E0308", name + "() expects a function as its second argument, found `" + ft + "`", args[1].line, args[1].col)
+            ck_err("E0308",
+                name + "() expects a function as its second argument, found `" + ft + "`", args[
+                1].line, args[1].col)
             return "int"
         let ps = ck_fn_params(ft)
         let ret = ck_fn_ret(ft)
         if len(ps) != 1:
-            ck_err("E0308", name + "() expects a `fn(" + elem + ") -> ...` with exactly one parameter, found `" + ft + "`", args[1].line, args[1].col)
+            ck_err("E0308",
+                name + "() expects a `fn(" + elem + ") -> ...` with exactly one parameter, found `" + ft + "`",
+                args[1].line, args[1].col)
             return "int"
         if elem != "_" and ps[0] != elem:
-            ck_err("E0308", "mismatched types: `" + name + "` expects `fn(" + elem + ") -> ...`, found `" + ft + "`", args[1].line, args[1].col)
+            ck_err("E0308",
+                "mismatched types: `" + name + "` expects `fn(" + elem + ") -> ...`, found `" + ft + "`",
+                args[1].line, args[1].col)
             return "int"
         if name == "filter" and ret != "bool":
-            ck_err("E0308", "filter() expects a predicate of type `fn(" + elem + ") -> bool`, found `" + ft + "`", args[1].line, args[1].col)
+            ck_err("E0308",
+                "filter() expects a predicate of type `fn(" + elem + ") -> bool`, found `" + ft + "`",
+                args[1].line, args[1].col)
             return "int"
         if name == "map":
             return "list[" + ret + "]"
@@ -4096,7 +4375,9 @@ def ck_call(node: Node) -> str:
         if bi > 0:
             base = substr(elem, 0, bi)
         if base != "int" and base != "f64" and base != "str" and not ck_is_width(base):
-            ck_err("E0308", "sort() expects a list of `int`, `f64` or `str`, found a list of `" + elem + "`", pos[0], pos[1])
+            ck_err("E0308",
+                "sort() expects a list of `int`, `f64` or `str`, found a list of `" + elem + "`",
+                pos[0], pos[1])
             return "int"
         return t
     if name == "chr":
@@ -4115,15 +4396,20 @@ def ck_call(node: Node) -> str:
         ck_arity(2, n, pos)
         let lt = ck_expr(args[0])
         if substr(lt, 0, 5) != "list[":
-            ck_err("E0308", "expected a list as the first argument of `push`, found `" + lt + "`", pos[0], pos[1])
+            ck_err("E0308",
+                "expected a list as the first argument of `push`, found `" + lt + "`", pos[0], pos[
+                1])
             ck_expr(args[1])
             return "nil"
         let et = ck_elem(lt)
         if lt == "list[_]":
             ck_err("E0282", "type annotations needed", pos[0], pos[1])
         let vt = ck_expr(args[1])
-        if vt != et and vt != "list[_]" and not ck_fit(et, args[1]) and not ck_fit_array(et, args[1]) and not ck_result_wild(et, vt) and not ck_nil_or_wild_ptr(et, vt) and not ck_nil_into(et, vt):
-            ck_err("E0308", "mismatched types: expected `" + et + "`, found `" + vt + "`", pos[0], pos[1])
+        if vt != et and vt != "list[_]" and not ck_fit(et, args[1]) and not ck_fit_array(et,
+            args[1]) and not ck_result_wild(et, vt) and not ck_nil_or_wild_ptr(et,
+            vt) and not ck_nil_into(et, vt):
+            ck_err("E0308", "mismatched types: expected `" + et + "`, found `" + vt + "`", pos[
+                0], pos[1])
         return lt
     if name == "pop":
         ck_arity(1, n, pos)
@@ -4165,21 +4451,28 @@ def ck_call(node: Node) -> str:
         return "bool"
     if name == "spawn":
         if n < 1:
-            ck_err("E0061", "spawn takes a function and its arguments, but none were supplied", pos[0], pos[1])
+            ck_err("E0061", "spawn takes a function and its arguments, but none were supplied",
+                pos[0], pos[1])
             return "thread[nil]"
         for sa in args:
             if ck_has_stack(sa):
                 ck_err("E0628", "a stack buffer cannot cross a spawn boundary", sa.line, sa.col)
         let ft = ck_expr(args[0])
         if not ck_is_fn(ft):
-            ck_err("E0308", "spawn expects a function as its first argument, found `" + ft + "`", args[0].line, args[0].col)
+            ck_err("E0308",
+                "spawn expects a function as its first argument, found `" + ft + "`", args[0].line,
+                args[0].col)
             return "thread[nil]"
         for spt in ck_fn_params(ft):
             if ck_is_ref(spt):
-                ck_err("E0625", "cannot spawn `" + ft + "`: a reference parameter cannot cross a thread boundary", args[0].line, args[0].col)
+                ck_err("E0625",
+                    "cannot spawn `" + ft + "`: a reference parameter cannot cross a thread boundary",
+                    args[0].line, args[0].col)
                 return "thread[nil]"
             if ck_is_own(spt):
-                ck_err("E0625", "cannot spawn `" + ft + "`: an owned buffer cannot cross a thread boundary", args[0].line, args[0].col)
+                ck_err("E0625",
+                    "cannot spawn `" + ft + "`: an owned buffer cannot cross a thread boundary",
+                    args[0].line, args[0].col)
                 return "thread[nil]"
         let mut rest: list[Node] = []
         let mut si = 1
@@ -4194,7 +4487,8 @@ def ck_call(node: Node) -> str:
         ck_arity(1, n, pos)
         let t = ck_expr(args[0])
         if not ck_is_thread(t):
-            ck_err("E0308", "join expects a thread handle, found `" + t + "`", args[0].line, args[0].col)
+            ck_err("E0308", "join expects a thread handle, found `" + t + "`", args[0].line,
+                args[0].col)
             return "int"
         return ck_thread_ret(t)
     if name == "mutex_new":
@@ -4204,13 +4498,15 @@ def ck_call(node: Node) -> str:
         ck_arity(1, n, pos)
         ck_typed_arg(args[0], "Mutex")
         if c_unsafe == 0:
-            ck_err("E0133", "call to `mutex_lock` is unsafe and requires an `unsafe` block", pos[0], pos[1])
+            ck_err("E0133", "call to `mutex_lock` is unsafe and requires an `unsafe` block",
+                pos[0], pos[1])
         return "nil"
     if name == "mutex_unlock":
         ck_arity(1, n, pos)
         ck_typed_arg(args[0], "Mutex")
         if c_unsafe == 0:
-            ck_err("E0133", "call to `mutex_unlock` is unsafe and requires an `unsafe` block", pos[0], pos[1])
+            ck_err("E0133", "call to `mutex_unlock` is unsafe and requires an `unsafe` block",
+                pos[0], pos[1])
         return "nil"
     if name == "atomic_new":
         ck_arity(1, n, pos)
@@ -4403,7 +4699,8 @@ def ck_call(node: Node) -> str:
         return "nil"
     if name == "args":
         if n != 0:
-            ck_err("E0061", "this function takes 0 arguments but " + str(n) + " were supplied", pos[0], pos[1])
+            ck_err("E0061", "this function takes 0 arguments but " + str(n) + " were supplied",
+                pos[0], pos[1])
         return "list[str]"
     if name == "fatal":
         ck_arity(1, n, pos)
@@ -4417,7 +4714,8 @@ def ck_call(node: Node) -> str:
         if not c_infor:
             ck_err("E0308", "`range` is only allowed in `for` loops", pos[0], pos[1])
         if n < 1 or n > 3:
-            ck_err("E0061", "this function takes 1 to 3 arguments but " + str(n) + " were supplied", pos[0], pos[1])
+            ck_err("E0061", "this function takes 1 to 3 arguments but " + str(
+                n) + " were supplied", pos[0], pos[1])
         for a in args:
             ck_typed_arg(a, "int")
         return "range"
@@ -4435,18 +4733,22 @@ def ck_call(node: Node) -> str:
         ck_typed_arg(args[0], "int")
         let mut et = ck_fill_elem(args[1], "own_new", pos)
         if et == "nil":
-            ck_err("E0282", "type annotations needed: `nil` does not determine the element type of `own_new`", pos[0], pos[1])
+            ck_err("E0282",
+                "type annotations needed: `nil` does not determine the element type of `own_new`",
+                pos[0], pos[1])
             et = "int"
         return "own[" + et + "]"
     if name == "own_free":
         ck_arity(1, n, pos)
         let ft0 = ck_expr(args[0])
         if not ck_is_own(ft0):
-            ck_err("E0308", "expected an owned buffer in own_free(), found `" + ft0 + "`", pos[0], pos[1])
+            ck_err("E0308", "expected an owned buffer in own_free(), found `" + ft0 + "`", pos[
+                0], pos[1])
         return "nil"
     if name == "arena_new":
         if n != 0:
-            ck_err("E0061", "this function takes 0 arguments but " + str(n) + " were supplied", pos[0], pos[1])
+            ck_err("E0061", "this function takes 0 arguments but " + str(n) + " were supplied",
+                pos[0], pos[1])
         return "Arena"
     if name == "arena_alloc":
         ck_arity(3, n, pos)
@@ -4457,7 +4759,8 @@ def ck_call(node: Node) -> str:
         ck_arity(1, n, pos)
         ck_typed_arg(args[0], "Arena")
         if c_unsafe == 0:
-            ck_err("E0133", "call to `arena_free` is unsafe and requires an `unsafe` block", pos[0], pos[1])
+            ck_err("E0133", "call to `arena_free` is unsafe and requires an `unsafe` block",
+                pos[0], pos[1])
         return "int"
     if name == "alloc_new":
         ck_arity(1, n, pos)
@@ -4472,13 +4775,15 @@ def ck_call(node: Node) -> str:
         ck_arity(1, n, pos)
         ck_typed_arg(args[0], "Allocator")
         if c_unsafe == 0:
-            ck_err("E0133", "call to `alloc_reset` is unsafe and requires an `unsafe` block", pos[0], pos[1])
+            ck_err("E0133", "call to `alloc_reset` is unsafe and requires an `unsafe` block",
+                pos[0], pos[1])
         return "int"
     if name == "alloc_free":
         ck_arity(1, n, pos)
         ck_typed_arg(args[0], "Allocator")
         if c_unsafe == 0:
-            ck_err("E0133", "call to `alloc_free` is unsafe and requires an `unsafe` block", pos[0], pos[1])
+            ck_err("E0133", "call to `alloc_free` is unsafe and requires an `unsafe` block",
+                pos[0], pos[1])
         return "int"
     if name == "alloc_total":
         ck_arity(1, n, pos)
@@ -4488,7 +4793,8 @@ def ck_call(node: Node) -> str:
         ck_arity(1, n, pos)
         let ut = ck_expr(args[0])
         if not ck_is_union(ut):
-            ck_err("E0308", "expected a union in union_active(), found `" + ut + "`", pos[0], pos[1])
+            ck_err("E0308", "expected a union in union_active(), found `" + ut + "`", pos[0],
+                pos[1])
         return "str"
     if name == "ptr_len":
         ck_arity(1, n, pos)
@@ -4515,7 +4821,9 @@ def ck_call(node: Node) -> str:
             if v.kind == "module":
                 ck_err("E0618", "module `" + name + "` is not callable", pos[0], pos[1])
             else:
-                ck_err("E0618", "cannot call non-function value `" + name + "` of type `" + v.ty + "`", pos[0], pos[1])
+                ck_err("E0618",
+                    "cannot call non-function value `" + name + "` of type `" + v.ty + "`", pos[0],
+                    pos[1])
         else:
             ck_err("E0425", "cannot find function `" + name + "` in this scope", pos[0], pos[1])
         for a in args:
@@ -4528,12 +4836,15 @@ def ck_call(node: Node) -> str:
 
 def ck_arity(want: int, got: int, pos: list[int]):
     if want != got:
-        ck_err("E0061", "this function takes " + arg_word(want) + " but " + str(got) + " arguments were supplied", pos[0], pos[1])
+        ck_err("E0061", "this function takes " + arg_word(want) + " but " + str(
+            got) + " arguments were supplied", pos[0], pos[1])
 
 def ck_fill_elem(arg: Node, name: str, pos: list[int]) -> str:
     let mut ft = ck_expr(arg)
     if ft == "list[_]" or ft == "dict[_,_]":
-        ck_err("E0282", "type annotations needed: cannot infer the element type of `" + name + "`", pos[0], pos[1])
+        ck_err("E0282",
+            "type annotations needed: cannot infer the element type of `" + name + "`", pos[0],
+            pos[1])
         ft = "int"
     return ft
 
@@ -4551,4 +4862,5 @@ def ck_ptr_arg(arg: Node, name: str):
 def ck_typed_arg(node: Node, want: str):
     let t = ck_expr(node)
     if t != want and not ck_fit(want, node):
-        ck_err("E0308", "mismatched types: expected `" + want + "`, found `" + t + "`", node.line, node.col)
+        ck_err("E0308", "mismatched types: expected `" + want + "`, found `" + t + "`",
+            node.line, node.col)

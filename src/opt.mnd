@@ -156,13 +156,11 @@ def o_scan_def(d: Node, idx: int):
         scanlocals[p.a] = true
     o_scan_stmts(d.xs, idx, false, scanlocals)
 
-def o_scan_stmts(stmts: list[Node], idx: int, inloop: bool,
-                 scanlocals: dict[str, bool]):
+def o_scan_stmts(stmts: list[Node], idx: int, inloop: bool, scanlocals: dict[str, bool]):
     for st in stmts:
         o_scan_stmt(st, idx, inloop, scanlocals)
 
-def o_scan_stmt(st: Node, idx: int, inloop: bool,
-                scanlocals: dict[str, bool]):
+def o_scan_stmt(st: Node, idx: int, inloop: bool, scanlocals: dict[str, bool]):
     let tag = st.tag
     if tag == "let" or tag == "const":
         o_expr_scan(st.x, idx)
@@ -596,8 +594,8 @@ def o_record(st: Node, p: int, blk: int, inloop: bool):
         o_reads_expr(st.x, p)
         if not o_locals.has(st.s1):
             o_locals[st.s1] = p
-        let s = OStore{name: st.s1, pos: p, blk: blk, loop: inloop,
-                       islet: true, isexpr: false, node: st}
+        let s = OStore{name: st.s1, pos: p, blk: blk, loop: inloop, islet: true, isexpr: false,
+            node: st}
         push(o_stores, s)
         return
     if tag == "for":
@@ -608,8 +606,8 @@ def o_record(st: Node, p: int, blk: int, inloop: bool):
     if tag == "assign":
         if st.x.tag == "var" and o_locals.has(st.x.s1) and o_locals[st.x.s1] < p:
             o_reads_expr(st.y, p)
-            let s = OStore{name: st.x.s1, pos: p, blk: blk, loop: inloop,
-                           islet: false, isexpr: false, node: st}
+            let s = OStore{name: st.x.s1, pos: p, blk: blk, loop: inloop, islet: false,
+                isexpr: false, node: st}
             push(o_stores, s)
         else:
             o_reads_target(st.x, p)
@@ -617,8 +615,8 @@ def o_record(st: Node, p: int, blk: int, inloop: bool):
         return
     if tag == "expr":
         o_reads_expr(st.x, p)
-        let s = OStore{name: "", pos: p, blk: blk, loop: inloop,
-                       islet: false, isexpr: true, node: st}
+        let s = OStore{name: "", pos: p, blk: blk, loop: inloop, islet: false, isexpr: true,
+            node: st}
         push(o_stores, s)
         return
     if tag == "return":
@@ -734,7 +732,8 @@ def o_decide_stores():
         if s.isexpr:
             continue
         if s.islet:
-            if not o_reads.has(s.name) and not counts.has(s.name) and lets[s.name] == 1 and o_is_pure_expr(s.node.x):
+            if not o_reads.has(s.name) and not counts.has(s.name) and lets[
+                s.name] == 1 and o_is_pure_expr(s.node.x):
                 o_decide[s.pos] = true
             continue
         if s.loop:

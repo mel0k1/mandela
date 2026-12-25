@@ -61,7 +61,7 @@ def civil_from_days(z: int) -> Civil:
 
 ## True for Gregorian leap years.
 def is_leap(y: int) -> bool:
-    return(y % 4 == 0 and y % 100 != 0) or y % 400 == 0
+    return (y % 4 == 0 and y % 100 != 0) or y % 400 == 0
 
 ## Number of days in a month.
 def days_in_month(y: int, m: int) -> int:

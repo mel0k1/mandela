@@ -1,10 +1,9 @@
-
 def squares2(n: int) -> int:
-    let buf = stack_alloc(n, 0)    
+    let buf = stack_alloc(n, 0)
     let mut i = 0
     unsafe:
         while i < n:
-            buf[i] = i * i         
+            buf[i] = i * i
             i = i + 1
     let mut s = 0
     let mut j = 0
@@ -12,16 +11,16 @@ def squares2(n: int) -> int:
         while j < n:
             s = s + buf[j]
             j = j + 1
-    return s                       
+    return s
 
-print(squares2(6))                 
+print(squares2(6))
 
 def probe(x: int) -> int:
     let o = own_new(1, x)
     defer own_free(o)
     if x > 10:
-        return o[0] * 2            
+        return o[0] * 2
     return o[0]
 
-print(probe(21))                   
-print(probe(4))                    
+print(probe(21))
+print(probe(4))

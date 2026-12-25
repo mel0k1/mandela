@@ -114,9 +114,8 @@ struct Saved:
     lines: list[str]
 
 def mk_node(tag: str, line: int, col: int) -> Node:
-    return Node{tag: tag, s1: "", s2: "", b1: false, i1: 0, f1: 0.0, x: nil,
-                y: nil, xs: [], ps: [], tps: [], tas: [], line: line, col: col,
-                ty: "", ab: false}
+    return Node{tag: tag, s1: "", s2: "", b1: false, i1: 0, f1: 0.0, x: nil, y: nil, xs: [],
+        ps: [], tps: [], tas: [], line: line, col: col, ty: "", ab: false}
 
 def mk_pair(a: str, b: str, m: bool, line: int, col: int) -> Pair:
     return Pair{a: a, b: b, m: m, k: nil, v: nil, line: line, col: col}
@@ -144,8 +143,8 @@ def mk_from(path: str, names: list[Pair], line: int, col: int) -> Node:
     n.ps = names
     return n
 
-def mk_struct(name: str, tps: list[str], fields: list[Pair],
-              methods: list[Node], line: int, col: int) -> Node:
+def mk_struct(name: str, tps: list[str], fields: list[Pair], methods: list[Node], line: int,
+    col: int) -> Node:
     let mut n = mk_node("struct", line, col)
     n.s1 = name
     n.tps = tps
@@ -153,8 +152,8 @@ def mk_struct(name: str, tps: list[str], fields: list[Pair],
     n.xs = methods
     return n
 
-def mk_def(name: str, tps: list[str], params: list[Pair], ret: str,
-           body: list[Node], line: int, col: int) -> Node:
+def mk_def(name: str, tps: list[str], params: list[Pair], ret: str, body: list[Node], line: int,
+    col: int) -> Node:
     let mut n = mk_node("def", line, col)
     n.s1 = name
     n.s2 = ret
@@ -163,8 +162,8 @@ def mk_def(name: str, tps: list[str], params: list[Pair], ret: str,
     n.xs = body
     return n
 
-def mk_extern(name: str, params: list[Pair], ret: str, body: list[Node],
-              line: int, col: int) -> Node:
+def mk_extern(name: str, params: list[Pair], ret: str, body: list[Node], line: int,
+    col: int) -> Node:
     let mut n = mk_node("extern", line, col)
     n.s1 = name
     n.s2 = ret
@@ -230,8 +229,7 @@ def mk_while(cond: Node, body: list[Node], line: int, col: int) -> Node:
     n.xs = body
     return n
 
-def mk_for(name: str, iter: Node, body: list[Node], line: int,
-           col: int) -> Node:
+def mk_for(name: str, iter: Node, body: list[Node], line: int, col: int) -> Node:
     let mut n = mk_node("for", line, col)
     n.s1 = name
     n.x = iter
@@ -288,8 +286,7 @@ def mk_union(name: str, fields: list[Pair], line: int, col: int) -> Node:
     n.ps = fields
     return n
 
-def mk_call(callee: Node, tas: list[str], args: list[Node],
-            line: int, col: int) -> Node:
+def mk_call(callee: Node, tas: list[str], args: list[Node], line: int, col: int) -> Node:
     let mut n = mk_node("call", line, col)
     n.x = callee
     n.tas = tas
@@ -321,10 +318,8 @@ def mk_un(op: str, e: Node, line: int, col: int) -> Node:
     n.x = e
     return n
 
-def mk_fnsig(name: str, ptypes: list[str], ret: str, tps: list[str],
-             d: Node) -> FnSig:
-    return FnSig{name: name, ptypes: ptypes, ret: ret, tps: tps, b1: false,
-                 d: d}
+def mk_fnsig(name: str, ptypes: list[str], ret: str, tps: list[str], d: Node) -> FnSig:
+    return FnSig{name: name, ptypes: ptypes, ret: ret, tps: tps, b1: false, d: d}
 
 def mk_structdef(name: str, tps: list[str]) -> StructDef:
     return StructDef{name: name, tps: tps, fields: [], methods: []}
@@ -332,18 +327,15 @@ def mk_structdef(name: str, tps: list[str]) -> StructDef:
 def mk_fielddef(name: str, ty: str) -> FieldDef:
     return FieldDef{name: name, ty: ty}
 
-def mk_methsig(name: str, ptypes: list[str], ret: str, self_mut: bool,
-               d: Node) -> MethSig:
-    return MethSig{name: name, ptypes: ptypes, ret: ret, self_mut: self_mut,
-                   d: d}
+def mk_methsig(name: str, ptypes: list[str], ret: str, self_mut: bool, d: Node) -> MethSig:
+    return MethSig{name: name, ptypes: ptypes, ret: ret, self_mut: self_mut, d: d}
 
-def mk_binding(name: str, ty: str, rw: bool, kind: str, lam: int,
-               line: int, col: int, cv: str) -> Binding:
-    return Binding{name: name, ty: ty, rw: rw, uses: 0, kind: kind, lam: lam,
-                   line: line, col: col, cv: cv}
+def mk_binding(name: str, ty: str, rw: bool, kind: str, lam: int, line: int, col: int,
+    cv: str) -> Binding:
+    return Binding{name: name, ty: ty, rw: rw, uses: 0, kind: kind, lam: lam, line: line,
+        col: col, cv: cv}
 
-def mk_fnexpr(params: list[Pair], ret: str, body: list[Node],
-              line: int, col: int) -> Node:
+def mk_fnexpr(params: list[Pair], ret: str, body: list[Node], line: int, col: int) -> Node:
     let mut n = mk_node("fnexpr", line, col)
     n.ps = params
     n.s2 = ret
@@ -365,8 +357,7 @@ struct EnumDef:
 def mk_evar(name: str, ptypes: list[str], line: int, col: int) -> EVar:
     return EVar{name: name, ptypes: ptypes, line: line, col: col}
 
-def mk_enumdef(name: str, variants: list[EVar], line: int,
-               col: int) -> EnumDef:
+def mk_enumdef(name: str, variants: list[EVar], line: int, col: int) -> EnumDef:
     return EnumDef{name: name, variants: variants, line: line, col: col}
 
 def mk_enum(name: str, variants: list[Node], line: int, col: int) -> Node:
@@ -394,8 +385,7 @@ def mk_case(pat: Node, cond: Node, body: list[Node], line: int, col: int) -> Nod
     n.xs = body
     return n
 
-def mk_forpair(k: str, v: str, iter: Node, body: list[Node], line: int,
-               col: int) -> Node:
+def mk_forpair(k: str, v: str, iter: Node, body: list[Node], line: int, col: int) -> Node:
     let mut n = mk_node("forpair", line, col)
     n.s1 = k
     n.s2 = v
@@ -409,8 +399,7 @@ def mk_pat_lit(e: Node, line: int, col: int) -> Node:
     n.x = e
     return n
 
-def mk_pat_variant(enum_name: str, vname: str, subs: list[Node],
-                   line: int, col: int) -> Node:
+def mk_pat_variant(enum_name: str, vname: str, subs: list[Node], line: int, col: int) -> Node:
     let mut n = mk_node("pat", line, col)
     n.s1 = "variant"
     n.x = mk_var(enum_name, line, col)
@@ -437,13 +426,11 @@ def mk_subref(name: str, dotted: str) -> SubRef:
 
 def mk_modrec(dotted: str, path: str) -> ModRec:
 
-    return ModRec{dotted: dotted, path: path, fns: [], structs: [],
-                  enums: [], lets: [], submods: [], warns: [], failed: false}
+    return ModRec{dotted: dotted, path: path, fns: [], structs: [], enums: [], lets: [],
+        submods: [], warns: [], failed: false}
 
-def mk_saved(fns: list[FnSig], structs: list[StructDef],
-             enums: list[EnumDef], scopes: list[list[Binding]], loop: int,
-             fn: bool, infor: bool, unsc: int, ret: str, retc: int,
-             path: str, lines: list[str]) -> Saved:
-    return Saved{fns: fns, structs: structs, enums: enums, scopes: scopes,
-                 loop: loop, fn: fn, infor: infor, unsc: unsc, ret: ret,
-                 retc: retc, path: path, lines: lines}
+def mk_saved(fns: list[FnSig], structs: list[StructDef], enums: list[EnumDef], scopes: list[
+    list[Binding]], loop: int, fn: bool, infor: bool, unsc: int, ret: str, retc: int, path: str,
+    lines: list[str]) -> Saved:
+    return Saved{fns: fns, structs: structs, enums: enums, scopes: scopes, loop: loop, fn: fn,
+        infor: infor, unsc: unsc, ret: ret, retc: retc, path: path, lines: lines}

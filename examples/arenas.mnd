@@ -1,4 +1,3 @@
-
 struct Vec:
     data: ptr[int]
     len: int
@@ -34,19 +33,19 @@ struct Vec:
         self.len = self.len + 1
 
 def make_vec() -> Vec:
-    return Vec { data: alloc(4, 0), len: 0, cap: 4 }
+    return Vec{data: alloc(4, 0), len: 0, cap: 4}
 
 def main():
     let a = arena_new()
     let mut v = make_vec()
     for i in range(1, 21):
         v.push(a, i * i)
-    print(v.len_of())          
-    print(v.cap)               
-    print(v.get(0))            
-    print(v.get(19))           
-    print(v.sum())             
+    print(v.len_of())
+    print(v.cap)
+    print(v.get(0))
+    print(v.get(19))
+    print(v.sum())
     unsafe:
-        print(arena_free(a))   
+        print(arena_free(a))
 
 main()

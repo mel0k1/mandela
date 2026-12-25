@@ -1,5 +1,5 @@
 struct Sample:
-    readings: [f64; 3]
+    readings: [f64 ; 3]
     label: str
 
     def mean(self) -> f64:
@@ -8,19 +8,19 @@ struct Sample:
             s = s + v
         return s / 3.0
 
-def dot(x: [f64; 3], y: [f64; 3]) -> f64:
+def dot(x: [f64 ; 3], y: [f64 ; 3]) -> f64:
     return x[0] * y[0] + x[1] * y[1] + x[2] * y[2]
 
-let base: [f64; 3] = [1.0, 2.0, 3.0]
+let base: [f64 ; 3] = [1.0, 2.0, 3.0]
 print(dot(base, base))
-let mut grid: [[int; 2]; 2] = [[1, 0], [0, 1]]
+let mut grid: [ [int ; 2] ; 2] = [ [1, 0], [0, 1]]
 grid[0][1] = 7
 print(grid)
-let s = Sample { readings: [2.5, 3.5, 4.0], label: "a" }
+let s = Sample{readings: [2.5, 3.5, 4.0], label: "a"}
 print(s.mean())
-let ref_readings: [f64; 3] = [2.5, 3.5, 4.0]
+let ref_readings: [f64 ; 3] = [2.5, 3.5, 4.0]
 print(s.readings == ref_readings)
-let mut bytes: [u8; 4] = [0, 0, 0, 0]
+let mut bytes: [u8 ; 4] = [0, 0, 0, 0]
 for i in range(0, 4):
     bytes[i] = u8(i + 1)
 print(bytes)

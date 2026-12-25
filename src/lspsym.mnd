@@ -85,8 +85,10 @@ def sy_id_char(c: str) -> bool:
         return true
     return c == "_"
 
-def sy_decl(name: str, kind: str, sig: str, doc: str, line: int, col: int, ty: str, parent: str, file: str, d: Node) -> SyDecl:
-    return SyDecl{name: name, kind: kind, sig: sig, doc: doc, line: line, col: col, ty: ty, parent: parent, file: file, d: d}
+def sy_decl(name: str, kind: str, sig: str, doc: str, line: int, col: int, ty: str, parent: str,
+    file: str, d: Node) -> SyDecl:
+    return SyDecl{name: name, kind: kind, sig: sig, doc: doc, line: line, col: col, ty: ty,
+        parent: parent, file: file, d: d}
 
 ## Indexes one file: top-level declarations with their docs, struct
 ## fields and methods, enum variants and import aliases.
@@ -94,7 +96,8 @@ def sy_index_build(path: str, text: str) -> SyIdx:
     let lines = split(text, "\n")
     let program = parser.parse(lexer.lex(text))
     let toks = lexer.lex(text)
-    let mut idx = SyIdx{path: path, text: text, lines: lines, program: program, toks: toks, decls: [], imports: []}
+    let mut idx = SyIdx{path: path, text: text, lines: lines, program: program, toks: toks,
+        decls: [], imports: []}
     for it in program.xs:
         if it.tag == "import":
             let dotted = it.s1
@@ -103,35 +106,45 @@ def sy_index_build(path: str, text: str) -> SyIdx:
                 nm = substr(dotted, 0, dotted.find("."))
             if it.s2 != "":
                 nm = it.s2
-            push(idx.imports, sy_decl(nm, "module", "module " + dotted, "", it.line, it.col, "", dotted, path, it))
+            push(idx.imports, sy_decl(nm, "module", "module " + dotted, "", it.line, it.col, "",
+                dotted, path, it))
         elif it.tag == "from":
             for p in it.ps:
                 let mut nm = p.a
                 if p.b != "":
                     nm = p.b
-                push(idx.imports, sy_decl(nm, "fnimport", nm, "", it.line, it.col, "", it.s1, path, it))
+                push(idx.imports, sy_decl(nm, "fnimport", nm, "", it.line, it.col, "", it.s1,
+                    path, it))
         elif it.tag == "def" or it.tag == "extern":
-            push(idx.decls, sy_decl(it.s1, it.tag, dg_signature(it), dg_decl_doc(lines, it.line), it.line, it.col, it.s2, "", path, it))
+            push(idx.decls, sy_decl(it.s1, it.tag, dg_signature(it), dg_decl_doc(lines,
+                it.line), it.line, it.col, it.s2, "", path, it))
         elif it.tag == "const" or it.tag == "let":
             let mut sig = it.s1
             if it.s2 != "":
                 sig = sig + ": " + it.s2
-            push(idx.decls, sy_decl(it.s1, it.tag, sig, dg_decl_doc(lines, it.line), it.line, it.col, it.s2, "", path, it))
+            push(idx.decls, sy_decl(it.s1, it.tag, sig, dg_decl_doc(lines, it.line), it.line,
+                it.col, it.s2, "", path, it))
         elif it.tag == "struct":
-            push(idx.decls, sy_decl(it.s1, it.tag, "struct " + it.s1, dg_decl_doc(lines, it.line), it.line, it.col, "", "", path, it))
+            push(idx.decls, sy_decl(it.s1, it.tag, "struct " + it.s1, dg_decl_doc(lines,
+                it.line), it.line, it.col, "", "", path, it))
             for p in it.ps:
-                push(idx.decls, sy_decl(p.a, "field", p.a + ": " + p.b, dg_decl_doc(lines, p.line), p.line, p.col, p.b, it.s1, path, nil))
+                push(idx.decls, sy_decl(p.a, "field", p.a + ": " + p.b, dg_decl_doc(lines,
+                    p.line), p.line, p.col, p.b, it.s1, path, nil))
             for m in it.xs:
-                push(idx.decls, sy_decl(m.s1, "method", it.s1 + "." + dg_signature(m), dg_decl_doc(lines, m.line), m.line, m.col, m.s2, it.s1, path, m))
+                push(idx.decls, sy_decl(m.s1, "method", it.s1 + "." + dg_signature(m),
+                    dg_decl_doc(lines, m.line), m.line, m.col, m.s2, it.s1, path, m))
         elif it.tag == "union":
-            push(idx.decls, sy_decl(it.s1, it.tag, "union " + it.s1, dg_decl_doc(lines, it.line), it.line, it.col, "", "", path, it))
+            push(idx.decls, sy_decl(it.s1, it.tag, "union " + it.s1, dg_decl_doc(lines,
+                it.line), it.line, it.col, "", "", path, it))
             for p in it.ps:
                 let mut fsig = p.a
                 if p.b != "":
                     fsig = p.a + ": " + p.b
-                push(idx.decls, sy_decl(p.a, "field", fsig, dg_decl_doc(lines, p.line), p.line, p.col, p.b, it.s1, path, nil))
+                push(idx.decls, sy_decl(p.a, "field", fsig, dg_decl_doc(lines, p.line), p.line,
+                    p.col, p.b, it.s1, path, nil))
         elif it.tag == "enum":
-            push(idx.decls, sy_decl(it.s1, it.tag, "enum " + it.s1, dg_decl_doc(lines, it.line), it.line, it.col, "", "", path, it))
+            push(idx.decls, sy_decl(it.s1, it.tag, "enum " + it.s1, dg_decl_doc(lines, it.line),
+                it.line, it.col, "", "", path, it))
             for v in it.xs:
                 let mut vsig = it.s1 + "." + v.s1
                 let mut k = 0
@@ -147,9 +160,11 @@ def sy_index_build(path: str, text: str) -> SyIdx:
                     if k == len(v.ps) - 1:
                         vsig = vsig + ")"
                     k = k + 1
-                push(idx.decls, sy_decl(v.s1, "variant", vsig, dg_decl_doc(lines, v.line), v.line, v.col, "", it.s1, path, v))
+                push(idx.decls, sy_decl(v.s1, "variant", vsig, dg_decl_doc(lines, v.line),
+                    v.line, v.col, "", it.s1, path, v))
         elif it.tag == "macrodef":
-            push(idx.decls, sy_decl(it.s1, it.tag, it.s1, dg_decl_doc(lines, it.line), it.line, it.col, "", "", path, it))
+            push(idx.decls, sy_decl(it.s1, it.tag, it.s1, dg_decl_doc(lines, it.line), it.line,
+                it.col, "", "", path, it))
     return idx
 
 ## Cached index for (path, text): re-parsing the same buffer on
@@ -279,7 +294,8 @@ def sy_resolve(idx: SyIdx, name: str, line1: int, col0: int) -> SyDecl:
     let imp = sy_find(idx.imports, name, "")
     if imp != nil:
         if imp.kind == "module":
-            let mut m = sy_decl("module " + imp.parent, "module", "module " + imp.parent, "", 1, 1, "", imp.parent, imp.file, imp.d)
+            let mut m = sy_decl("module " + imp.parent, "module", "module " + imp.parent, "", 1,
+                1, "", imp.parent, imp.file, imp.d)
             let mi = sy_mod_idx(idx.path, imp.parent)
             if mi != nil:
                 m.doc = dg_moddoc(mi.lines)

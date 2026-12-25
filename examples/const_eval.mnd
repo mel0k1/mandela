@@ -10,13 +10,13 @@ const def fact(n: int) -> int:
 
 const SIX = fact(3)
 
-def total[N: int](xs: [int; N]) -> int:
+def total[N: int](xs: [int ; N]) -> int:
     let mut s = 0
     for x in xs:
         s = s + x
     return s
 
-let buf: [int; SIZE] = [2, 4, 6, 8, 12, 14, 16, 18, 22, 24]
+let buf: [int ; SIZE] = [2, 4, 6, 8, 12, 14, 16, 18, 22, 24]
 print(fact(5))
 print(SIX)
 print(total[SIZE](buf))

@@ -35,6 +35,9 @@ jobs:
       - name: full test suite (all legs, both engines)
         run: make test
 
+      - name: format check over the tree (src, stdlib, examples)
+        run: ./bin/mandela fmt --check src stdlib examples
+
       - name: benchmark harness (reference workload, parity-checked)
         run: |
           CC=gcc bash scripts/bench.sh

@@ -9,7 +9,7 @@ import lsp
 import testrun
 from ast import Node, Token, Pair
 
-let VERSION: str = "2.2.0"
+let VERSION: str = "2.3.0"
 
 def dbg_pad(s: str, w: int) -> str:
     let mut out = s
@@ -166,7 +166,8 @@ def main_cli():
         fatal("usage: mandela <lex|ast|check|build> <file.mnd>")
     let cmd = a[0]
     if cmd != "lex" and cmd != "ast" and cmd != "check" and cmd != "build" and cmd != "deps" and cmd != "fmt" and cmd != "doc" and cmd != "test" and cmd != "lsp":
-        fatal("unknown command `" + cmd + "` (expected lex, ast, check, build, deps, fmt, test or lsp)")
+        fatal(
+            "unknown command `" + cmd + "` (expected lex, ast, check, build, deps, fmt, test or lsp)")
     if cmd == "build":
         let mut sdir = ""
         let mut libmode = false
@@ -183,14 +184,13 @@ def main_cli():
             else:
                 bi = bi + 1
         if sdir != "" and libmode:
-            fatal("--emit lib builds use the single-file path and cannot be combined with --split-dir")
+            fatal(
+                "--emit lib builds use the single-file path and cannot be combined with --split-dir")
         if sdir != "":
             codegen.set_split_dir(sdir)
         if libmode:
             codegen.set_lib_mode(true)
-        
-        
-        
+
         checker.set_quiet()
         let text = read_file(a[1])
         err.err_set_source(a[1], split(text, "\n"))

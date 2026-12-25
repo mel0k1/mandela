@@ -1,7 +1,7 @@
 macro sq(x) = x * x
 macro clamp(v, lo, hi) = 0
 
-const LIMIT = sq!(9)
+const LIMIT = sq! (9)
 
 def louder(s: str) -> str:
     return s + "!"
@@ -9,9 +9,9 @@ def louder(s: str) -> str:
 macro shout(s) = louder(s)
 
 def main():
-    print(sq!(12))
+    print(sq! (12))
     print(LIMIT)
-    print(shout!("mandela"))
+    print(shout! ("mandela"))
     let n = 5
-    print(sq!(n) + sq!(n + 1))
+    print(sq! (n) + sq! (n + 1))
 main()
