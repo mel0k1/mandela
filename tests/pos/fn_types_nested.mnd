@@ -1,0 +1,24 @@
+def apply_ls(f: fn(list[int]) -> bool) -> bool:
+    return f([1, 2, 3])
+
+def wrap(f: fn(list[int]) -> bool) -> bool:
+    return apply_ls(f)
+
+def apply_g(f: fn(dict[str, int]) -> int) -> int:
+    return f( {"a": 1})
+
+def pick(f: fn(list[int]) -> int) -> int:
+    return f([10, 20])
+
+def main():
+    print(wrap(fn(xs: list[int]) -> bool: return len(xs) == 3))
+    print(apply_ls(fn(xs: list[int]) -> bool: return xs[0] == 1))
+    print(apply_ls(fn(xs: list[int]) -> bool: return xs[0] == 9))
+    print(apply_g(fn(d: dict[str, int]) -> int: return d["a"]))
+    print(pick(fn(xs: list[int]) -> int: return xs[1]))
+    let fns: list[fn(list[int]) -> bool] = [fn(xs: list[int]) -> bool: return len(xs) > 0, fn(
+        xs: list[int]) -> bool: return len(xs) > 5]
+    print(fns[0]([1]))
+    print(fns[1]([1]))
+
+main()

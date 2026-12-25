@@ -2838,6 +2838,24 @@ def ck_res_lengths(t: str) -> str:
             return "dict[" + ck_res_lengths(substr(inner, 0, ci)) + "," + ck_res_lengths(substr(
                 inner, ci + 1, len(inner) - ci - 1)) + "]"
         return t
+    if ck_is_fn(t):
+        let ci = ck_fn_paren_end(t)
+        if ci >= 0:
+            let inner = substr(t, 3, ci - 3)
+            let mut out = "fn("
+            if inner != "":
+                let args = ck_split_targs(inner)
+                let mut j = 0
+                while j < len(args):
+                    if j > 0:
+                        out = out + ","
+                    out = out + ck_res_lengths(args[j])
+                    j = j + 1
+            out = out + ")->"
+            let rest = substr(t, ci + 1, len(t) - ci - 1)
+            if len(rest) >= 2 and substr(rest, 0, 2) == "->":
+                return out + ck_res_lengths(substr(rest, 2, len(rest) - 2))
+            return t
     let bi = ck_top_bracket(t)
     if bi >= 0:
         let base = substr(t, 0, bi)
