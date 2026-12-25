@@ -363,6 +363,9 @@ def ck_valid_type(t: str) -> bool:
                     return false
         return ck_valid_type(substr(t, ci + 3, len(t) - ci - 3))
     if ck_find_enum(t) != nil:
+        let mut ie = ck_lookup(t)
+        if ie != nil and ie.kind == "import":
+            ie.uses = ie.uses + 1
         return true
     if ck_in_list(c_tps, t):
         return true
@@ -413,6 +416,9 @@ def ck_valid_type(t: str) -> bool:
     if bi >= 0:
         let gsd = ck_find_struct(substr(t, 0, bi))
         if gsd != nil:
+            let mut ie = ck_lookup(substr(t, 0, bi))
+            if ie != nil and ie.kind == "import":
+                ie.uses = ie.uses + 1
             let args = ck_split_targs(substr(t, bi + 1, len(t) - bi - 2))
             if len(args) != len(gsd.tps):
                 return false

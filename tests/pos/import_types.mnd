@@ -1,0 +1,34 @@
+import collections
+from collections import Stack
+import toml
+from toml import TomlVal
+
+def peek(s: Stack[int]) -> int:
+    return collections.stack_size[int](s)
+
+def count(d: dict[str, TomlVal]) -> int:
+    return len(d)
+
+def take(v: TomlVal) -> int:
+    match v:
+        case TInt(i):
+            return i
+        case _:
+            return 0
+
+def main():
+    let st = collections.stack_new[int]()
+    collections.stack_push[int](st, 5)
+    print(peek(st))
+    match toml.toml_parse("x = 7"):
+        case Ok(d):
+            print(count(d))
+            match toml.toml_get(d, "x"):
+                case Err(e):
+                    print(e)
+                case Ok(v):
+                    print(take(v))
+        case Err(e):
+            print(e)
+
+main()
