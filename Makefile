@@ -1,4 +1,4 @@
-VERSION ?= 3.1.0
+VERSION ?= 3.2.0
 PREFIX ?= $(HOME)/.local
 
 .PHONY: all bootstrap reference test bench bench-baseline install uninstall release version clean
