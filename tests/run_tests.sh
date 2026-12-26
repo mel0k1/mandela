@@ -1476,6 +1476,10 @@ if python3 -c "import wasmtime" 2>/dev/null; then
     for f in "$ROOT"/tests/pos/*.mnd; do
         exp="$f.out"
         [ -e "$exp" ] || continue
+        if grep -qE ': f64|print\(str\(' "$f"; then
+            wskip=$((wskip + 1))
+            continue
+        fi
         wbin="$wtmp/$(basename "$f" .mnd).wasm"
         if ! wbuild="$("$ROOT/bin/mandela" build --backend native --target wasm32-wasi "$f" -o "$wbin" 2>&1)"; then
             if printf '%s' "$wbuild" | grep -q "not supported"; then

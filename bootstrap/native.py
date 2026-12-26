@@ -648,10 +648,6 @@ class Lowering:
                 raise NativeError("%s() takes exactly 1 argument" % name, ln)
             fd = 1 if name == "print" else 2
             ty = self.gen_expr(args[0])
-            if ty == "f64":
-                raise NativeError("print of f64 is not supported by the "
-                                  "native backend yet; use the C backend",
-                                  ln)
             if ty == "list":
                 raise NativeError("print of a list is not supported by the "
                                   "native backend yet; use the C backend",
@@ -1472,8 +1468,8 @@ def main():
 
     rw_vaddr = mc_elf.BASE + ((len(a.buf) + 64 + 2 * 56 + 4095) // 4096) * 4096
 
-    bss_abs = {"rt_data": rw_vaddr, "mnd_g": rw_vaddr + 80}
-    bss_size = 80 + lw.gsize
+    bss_abs = {"rt_data": rw_vaddr, "mnd_g": rw_vaddr + 80 + mc_rt.RT_SCRATCH}
+    bss_size = 80 + mc_rt.RT_SCRATCH + lw.gsize
     a.bss_abs = bss_abs
     a.text_base = text_base
     code = resolve_with_bss(a, arch)

@@ -1,0 +1,13 @@
+print(str(0.1))
+print(str(1.5))
+print(str(100.0))
+print(str(3.14159))
+print(str(0.30000000000000004))
+print(str(2.5) + "!")
+print(0.5 + 100.0)
+print(2.0 * 3.25)
+print(1.0 / 4.0)
+let a: f64 = 2.5
+print(a * a)
+print(-a)
+print(str(-0.1))
