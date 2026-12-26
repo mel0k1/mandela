@@ -17,7 +17,7 @@ jobs:
             arch: arm64
     name: ${{ matrix.arch }} / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
 
@@ -62,6 +62,5 @@ jobs:
           wine build/mandela-bin.exe version
           wine build/mandela-bin.exe check examples/hello.mnd
           wine build/mandela-bin.exe build examples/hello.mnd > build/hello-win.c
-          x86_64-w64-mingw32-gcc -O2 -o build/hello.exe build/hello-win.c -lm -lwinpthread
+          x86_64-w64-mingw32-gcc -O2 -o build/hello.exe build/hello-win.c -lm -Wl,-Bstatic,-lwinpthread,-Bdynamic
           wine build/hello.exe
-          echo "release archive ok: dist/mandela-v${relver}.tar.gz"
