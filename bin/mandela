@@ -60,8 +60,8 @@ usage() {
     echo "       mandela map <file.mnd|dir> [-o out.md] [--docs]"
     echo "       mandela lint <file.mnd|dir> [--deny]"
     echo "       mandela build <file.mnd> [-o out] [--emit c|asm|bin|lib] [--static] [--minsize] [--debug]"
-    echo "       mandela build --backend native <file.mnd> [-o out] [--target x86_64-linux|aarch64-linux]"
-    echo "       mandela build --freestanding <file.mnd> [-o out] [--target x86_64-linux|aarch64-linux]"
+    echo "       mandela build --backend native <file.mnd> [-o out] [--target x86_64-linux|aarch64-linux|wasm32-wasi]"
+    echo "       mandela build --freestanding <file.mnd> [-o out] [--target x86_64-linux|aarch64-linux|wasm32-wasi]"
     echo "       mandela test [dir|file ...] [--list] [--filter SUB] [--last] [--report FILE]"
     echo "       mandela pkg <init|add|lock|verify>"
     echo "       mandela workspace <test|fmt|check> [args...]"
@@ -622,6 +622,8 @@ case "$cmd" in
         while [ $i -lt ${#args[@]} ]; do
             a="${args[$i]}"
             case "$a" in
+                --backend) i=$((i+2));;
+                --backend=*) i=$((i+1));;
                 -o) out="${args[$((i+1))]:-}"; i=$((i+2));;
                 -o*) out="${a#-o}"; i=$((i+1));;
                 --emit) emit="${args[$((i+1))]:-}"; i=$((i+2));;
