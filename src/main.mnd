@@ -10,7 +10,7 @@ import lsp
 import testrun
 from ast import Node, Token, Pair
 
-let VERSION: str = "3.2.0"
+let VERSION: str = "3.3.0"
 
 def dbg_pad(s: str, w: int) -> str:
     let mut out = s
