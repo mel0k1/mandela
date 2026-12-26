@@ -1,5 +1,6 @@
 VERSION ?= 3.2.0
 PREFIX ?= $(HOME)/.local
+LDLIBS ?= -lm $(if $(findstring mingw,$(CC)),-lwinpthread)
 
 .PHONY: all bootstrap reference test bench bench-baseline install uninstall release version clean
 
@@ -10,12 +11,12 @@ bootstrap:
 	@echo "stage 0: the compiler source, hosted on python, compiles itself to C"
 	@python3 bootstrap/mandela.py src/main.mnd -- build src/main.mnd > build/mandela-stage0.c
 	@echo "stage 1: cc builds the first native compiler"
-	@$(CC) -O2 -o build/mandela-stage1 build/mandela-stage0.c -lm
+	@$(CC) -O2 -o build/mandela-stage1 build/mandela-stage0.c $(LDLIBS)
 	@echo "stage 2: the compiler builds itself, nothing but itself in the pipeline"
 	@./build/mandela-stage1 build src/main.mnd > build/mandela-stage2.c
 	@cmp -s build/mandela-stage0.c build/mandela-stage2.c || { \
 	    echo "self-build diverged: stage 2 C differs from stage 0's"; exit 1; }
-	@$(CC) -O2 -o build/mandela-bin build/mandela-stage2.c -lm
+	@$(CC) -O2 -o build/mandela-bin build/mandela-stage2.c $(LDLIBS)
 	@./build/mandela-bin check src/main.mnd
 	@echo "self-built compiler: build/mandela-bin ($$(./bin/mandela version)), no handwritten C in the pipeline"
 

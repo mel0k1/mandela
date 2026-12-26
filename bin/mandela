@@ -12,6 +12,10 @@ CODEGEN="$ROOT/bootstrap/codegen.py"
 NATIVE="$ROOT/bootstrap/native.py"
 ENTRY="$ROOT/src/main.mnd"
 CC_BIN="${CC:-cc}"
+case "$CC_BIN" in
+    *mingw*) WINP="-lwinpthread" ;;
+    *) WINP="" ;;
+esac
 LINKARGS=""
 BFLAGS="-O2"
 LSTRIP=""
@@ -24,7 +28,7 @@ selfbuild_bin() {
     tmpd="$(mktemp -d "${TMPDIR:-/tmp}/.mandela_selfbuild.XXXXXX")" || return 1
     mkdir -p "$ROOT/build" || { rm -rf "$tmpd"; return 1; }
     python3 "$HOST" "$ENTRY" -- build "$ENTRY" > "$tmpd/mandela.c" || { rm -rf "$tmpd"; return 1; }
-    "$CC_BIN" -O2 -o "$ROOT/build/mandela-bin.new" "$tmpd/mandela.c" -lm 1>&2 || { rm -rf "$tmpd"; return 1; }
+    "$CC_BIN" -O2 -o "$ROOT/build/mandela-bin.new" "$tmpd/mandela.c" $WINP -lm 1>&2 || { rm -rf "$tmpd"; return 1; }
     mv "$ROOT/build/mandela-bin.new" "$ROOT/build/mandela-bin"
     rm -rf "$tmpd"
     return 0
@@ -270,10 +274,10 @@ wrapper_split_cc() {
             cat "$d"/*.log 2>/dev/null >&2 || true
             return 1
         fi
-        "$CC_BIN" $BFLAGS -o "$d/prog" "$d"/rt.o "$d"/m_*.o -lm $LINKARGS $LSTRIP 1>&2 || return 1
+        "$CC_BIN" $BFLAGS -o "$d/prog" "$d"/rt.o "$d"/m_*.o -lm $WINP $LINKARGS $LSTRIP 1>&2 || return 1
         return 0
     fi
-    "$CC_BIN" $BFLAGS -o "$d/prog" "$d/prog.c" -lm $LINKARGS $LSTRIP 1>&2 || return 1
+    "$CC_BIN" $BFLAGS -o "$d/prog" "$d/prog.c" -lm $WINP $LINKARGS $LSTRIP 1>&2 || return 1
 }
 
 wrapper_check_manifest() {
@@ -687,7 +691,7 @@ case "$cmd" in
             }
             wrapper_check "$f"
             "$nb" build "$f" > "$base.c"
-            "$CC_BIN" -O0 -g -fno-omit-frame-pointer -o "$base" "$base.c" -lm $LINKARGS 1>&2 || {
+            "$CC_BIN" -O0 -g -fno-omit-frame-pointer -o "$base" "$base.c" -lm $WINP $LINKARGS 1>&2 || {
                 echo "error: C compiler failed while building '$base'" >&2
                 exit 1
             }
@@ -737,7 +741,7 @@ case "$cmd" in
                                 echo "error: cannot find a C compiler (\`$CC_BIN\`); set \$CC" >&2
                                 exit 1
                             }
-                            "$CC_BIN" -O2 -S -o "$p" "$CACHE_DIR/obj/$key/prog.c" -lm 1>&2 || {
+                            "$CC_BIN" -O2 -S -o "$p" "$CACHE_DIR/obj/$key/prog.c" $WINP -lm 1>&2 || {
                                 echo "error: C compiler failed while building '$p'" >&2
                                 exit 1
                             }
@@ -794,12 +798,12 @@ case "$cmd" in
                     *.s) p="$base" ;;
                     *) p="$base.s" ;;
                 esac
-                "$CC_BIN" -O2 -S -o "$p" "$tmpd/prog.c" -lm 1>&2 || {
+                "$CC_BIN" -O2 -S -o "$p" "$tmpd/prog.c" $WINP -lm 1>&2 || {
                     echo "error: C compiler failed while building '$p'" >&2
                     exit 1
                 }
             elif [ "$emit" = "lib" ]; then
-                "$CC_BIN" -O2 -o "$tmpd/prog" "$tmpd/prog.c" -lm $LINKARGS 1>&2 || {
+                "$CC_BIN" -O2 -o "$tmpd/prog" "$tmpd/prog.c" -lm $WINP $LINKARGS 1>&2 || {
                     echo "error: C compiler failed while building '$base'" >&2
                     exit 1
                 }
@@ -841,12 +845,12 @@ case "$cmd" in
                 *.s) p="$base" ;;
                 *) p="$base.s" ;;
             esac
-            "$CC_BIN" -O2 -S -o "$p" "$tmpd/src.c" -lm 1>&2 || {
+            "$CC_BIN" -O2 -S -o "$p" "$tmpd/src.c" $WINP -lm 1>&2 || {
                 echo "error: C compiler failed while building '$p'" >&2
                 exit 1
             }
         else
-            "$CC_BIN" -O2 -o "$base" "$tmpd/src.c" -lm $LINKARGS 1>&2 || {
+            "$CC_BIN" -O2 -o "$base" "$tmpd/src.c" -lm $WINP $LINKARGS 1>&2 || {
                 echo "error: C compiler failed while building '$base'" >&2
                 exit 1
             }
