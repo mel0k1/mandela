@@ -831,6 +831,43 @@ else
 fi
 rm -f "$doc_idx1" "$doc_idx2"
 
+mp_tmp="$(mktemp)"
+mp_tmp2="$(mktemp)"
+"$ROOT/bin/mandela" map "$ROOT/tests/doclib.mnd" -o "$mp_tmp" >/dev/null 2>&1
+"$ROOT/bin/mandela" map "$ROOT/tests/doclib.mnd" --docs -o "$mp_tmp2" >/dev/null 2>&1
+if grep -qF 'def greet(name: str) -> str' "$mp_tmp" \
+   && grep -qF 'const LIMIT: int' "$mp_tmp" \
+   && grep -qF 'struct Named' "$mp_tmp" \
+   && grep -qF '  label: str' "$mp_tmp" \
+   && grep -qF '  def show() -> str' "$mp_tmp" \
+   && grep -qF 'enum Mode' "$mp_tmp" \
+   && grep -qF '  pool(limit: int)' "$mp_tmp" \
+   && ! grep -qF 'Warm greeting.' "$mp_tmp" \
+   && grep -qF '  > Warm greeting.' "$mp_tmp2" \
+   && grep -qF '> Sample library used by the doc-generator test leg: exercises' "$mp_tmp2" \
+   && grep -qF '  > Internal helper, still documented.' "$mp_tmp2" \
+   && cmp -s "$mp_tmp" <("$ROOT/bin/mandela" map "$ROOT/tests/doclib.mnd"); then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL map: file outline wrong, docs leak without --docs or output nondeterministic"
+fi
+mp_dir1="$(mktemp)"
+mp_dir2="$(mktemp)"
+"$ROOT/bin/mandela" map "$ROOT/stdlib" -o "$mp_dir1" >/dev/null 2>&1
+"$ROOT/bin/mandela" map "$ROOT/stdlib" -o "$mp_dir2" >/dev/null 2>&1
+if head -1 "$mp_dir1" | grep -qF '# stdlib' \
+   && grep -qF '## chan' "$mp_dir1" \
+   && grep -qF 'def chan_send[T](c: Chan[T], v: T) -> bool' "$mp_dir1" \
+   && grep -qF 'struct Set[T]' "$mp_dir1" \
+   && cmp -s "$mp_dir1" "$mp_dir2"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL map (dir): module outline missing or nondeterministic"
+fi
+rm -f "$mp_tmp" "$mp_tmp2" "$mp_dir1" "$mp_dir2"
+
 ## test runner (v2.5.0): --list, --filter, failure report and --last
 ## rerun, the report refreshed after every run.
 tr_tmp="$(mktemp -d /tmp/mandela_runner.XXXXXX)"
@@ -1092,6 +1129,97 @@ if tbin="$(mktemp /tmp/mandela_tmin.XXXXXX)" && dbin="$(mktemp /tmp/mandela_tdfl
     rm -f "$tbin" "$dbin"
 fi
 rm -f "$tgt_mnd"
+
+mc_mnd="$(mktemp /tmp/mandela_mc.XXXXXX.mnd)"
+cat > "$mc_mnd" <<'MC_EOF'
+def total(xs: list[int]) -> int:
+    let mut s: int = 0
+    for x in xs:
+        s = s + x
+    return s
+
+def main():
+    let xs: list[int] = [1, 2, 3]
+    push(xs, 4)
+    print(len(xs))
+    print(total(xs))
+    xs[0] = 10
+    print(xs[0] + xs[3])
+    print(pop(xs))
+    print(len(xs))
+    let ys: list[int] = []
+    for i in range(5):
+        push(ys, i * i)
+    let mut acc: int = 0
+    for v in ys:
+        acc = acc + v
+    print(acc)
+    let zs: list[int] = []
+    print(len(zs))
+
+main()
+MC_EOF
+mc_exp="$("$ROOT/bin/mandela" run "$mc_mnd" 2>&1)"
+if mc_bin="$(mktemp /tmp/mandela_mcx.XXXXXX)"; then
+    if "$ROOT/bin/mandela" build "$mc_mnd" --backend native -o "$mc_bin" >/dev/null 2>&1 && \
+            [ "$("$mc_bin" 2>&1)" = "$mc_exp" ]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+        echo "FAIL mc lists: native backend output differs from the interpreter"
+        printf '%s\n' "$mc_exp"
+        printf '%s\n' "$("$mc_bin" 2>&1)"
+    fi
+    if "$ROOT/bin/mandela" build "$mc_mnd" --backend native -o "$mc_bin" --target aarch64-linux >/dev/null 2>&1 && \
+            [ "$(od -An -tx1 -j18 -N2 "$mc_bin" | tr -d ' ')" = "b700" ]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+        echo "FAIL mc lists: aarch64 cross build"
+    fi
+    rm -f "$mc_bin"
+fi
+mc_panic_mnd="$(mktemp /tmp/mandela_mcp.XXXXXX.mnd)"
+mc_panic_exp="$(mktemp /tmp/mandela_mce.XXXXXX)"
+printf 'def main():\n    let xs: list[int] = [1, 2]\n    print(xs[5])\n\nmain()\n' > "$mc_panic_mnd"
+printf 'index out of bounds: the len is 2 but the index is 5\n' > "$mc_panic_exp"
+if mc_bin="$(mktemp /tmp/mandela_mcb.XXXXXX)"; then
+    if "$ROOT/bin/mandela" build "$mc_panic_mnd" --backend native -o "$mc_bin" >/dev/null 2>&1; then
+        out="$("$mc_bin" 2>&1)"
+        rc=$?
+        if [ "$rc" -eq 101 ] && printf '%s' "$out" | grep -qF "$(cat "$mc_panic_exp")"; then
+            pass=$((pass + 1))
+        else
+            fail=$((fail + 1))
+            echo "FAIL mc lists: index panic wrong (rc=$rc)"
+            printf '%s\n' "$out"
+        fi
+    else
+        fail=$((fail + 1))
+        echo "FAIL mc lists: panic fixture build failed"
+    fi
+    rm -f "$mc_bin"
+fi
+printf 'def main():\n    let xs: list[int] = []\n    print(pop(xs))\n\nmain()\n' > "$mc_panic_mnd"
+printf 'pop from an empty list\n' > "$mc_panic_exp"
+if mc_bin="$(mktemp /tmp/mandela_mcb.XXXXXX)"; then
+    if "$ROOT/bin/mandela" build "$mc_panic_mnd" --backend native -o "$mc_bin" >/dev/null 2>&1; then
+        out="$("$mc_bin" 2>&1)"
+        rc=$?
+        if [ "$rc" -eq 101 ] && printf '%s' "$out" | grep -qF "$(cat "$mc_panic_exp")"; then
+            pass=$((pass + 1))
+        else
+            fail=$((fail + 1))
+            echo "FAIL mc lists: pop panic wrong (rc=$rc)"
+            printf '%s\n' "$out"
+        fi
+    else
+        fail=$((fail + 1))
+        echo "FAIL mc lists: pop fixture build failed"
+    fi
+    rm -f "$mc_bin"
+fi
+rm -f "$mc_mnd" "$mc_panic_mnd" "$mc_panic_exp"
 
 if command -v "${CC:-cc}" >/dev/null 2>&1; then
     libdir="$(mktemp -d /tmp/mandela_lib.XXXXXX)"
