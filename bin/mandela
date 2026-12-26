@@ -53,6 +53,7 @@ usage() {
     echo "Mandela"
     echo "usage: mandela <run|check|build|deps|lex|ast|doc|version> <file.mnd> [args...]"
     echo "       mandela doc <file.mnd|dir> [-o out.md]"
+    echo "       mandela map <file.mnd|dir> [-o out.md] [--docs]"
     echo "       mandela build <file.mnd> [-o out] [--emit c|asm|bin|lib] [--static] [--minsize] [--debug]"
     echo "       mandela build --backend native <file.mnd> [-o out] [--target x86_64-linux|aarch64-linux]"
     echo "       mandela build --freestanding <file.mnd> [-o out] [--target x86_64-linux|aarch64-linux]"
@@ -525,7 +526,7 @@ case "$cmd" in
         fi
         exec python3 "$HOST" "$ENTRY" -- "$cmd" "$f"
         ;;
-    fmt|doc|test|lsp)
+    fmt|doc|map|test|lsp)
         if nb="$(native_bin)"; then
             exec "$nb" "$cmd" "$@"
         fi

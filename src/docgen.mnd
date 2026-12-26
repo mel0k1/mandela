@@ -421,3 +421,150 @@ def dg_cli(a: list[str]):
         write_file(outfile, out)
     else:
         write_stdout(out)
+
+def dg_doc_first(doc: str) -> str:
+    let n = len(doc)
+    let mut e = n
+    let mut i = 0
+    while i < n:
+        if doc[i] == "\n":
+            e = i
+            i = n
+        else:
+            i = i + 1
+    return substr(doc, 0, e)
+
+def mp_variant(v: Node) -> str:
+    let mut out = v.s1
+    let mut i = 0
+    while i < len(v.ps):
+        if i == 0:
+            out = out + "("
+        else:
+            out = out + ", "
+        out = out + v.ps[i].a
+        if v.ps[i].b != "":
+            out = out + ": " + v.ps[i].b
+        i = i + 1
+    if len(v.ps) > 0:
+        out = out + ")"
+    return out
+
+def mp_file(path: str, docs: bool, level: str) -> str:
+    let text = read_file(path)
+    let lines = split(text, "\n")
+    let program = parser.parse(lexer.lex(text))
+    let mut name = path
+    let mut slash = path.find_from("/", 0)
+    while slash >= 0:
+        name = substr(path, slash + 1, len(path) - slash - 1)
+        slash = path.find_from("/", slash + 1)
+    if dg_ends_with(name, ".mnd"):
+        name = substr(name, 0, len(name) - 4)
+    let mut out = level + name + "\n"
+    if docs:
+        let md = dg_moddoc(lines)
+        if md != "":
+            out = out + "> " + dg_doc_first(md) + "\n"
+    for it in program.xs:
+        let mut docline = ""
+        if docs:
+            let doc = dg_decl_doc(lines, it.line)
+            if doc != "":
+                docline = "  > " + dg_doc_first(doc) + "\n"
+        if it.tag == "struct":
+            out = out + "struct " + it.s1 + dg_tp_list(it.tps) + "\n"
+            for p in it.ps:
+                out = out + "  " + p.a + ": " + p.b + "\n"
+            for m in it.xs:
+                out = out + "  def " + dg_signature(m) + "\n"
+        elif it.tag == "union":
+            out = out + "union " + it.s1 + "\n"
+            for p in it.ps:
+                let mut f = "  " + p.a
+                if p.b != "":
+                    f = f + ": " + p.b
+                out = out + f + "\n"
+        elif it.tag == "enum":
+            out = out + "enum " + it.s1 + "\n"
+            for v in it.xs:
+                out = out + "  " + mp_variant(v) + "\n"
+        elif it.tag == "const":
+            let mut sig = "const " + it.s1
+            if it.s2 != "":
+                sig = sig + ": " + it.s2
+            out = out + sig + "\n"
+        elif it.tag == "let":
+            let mut sig = "let"
+            if it.b1:
+                sig = sig + " mut"
+            sig = sig + " " + it.s1
+            if it.s2 != "":
+                sig = sig + ": " + it.s2
+            out = out + sig + "\n"
+        elif it.tag == "def":
+            out = out + "def " + dg_signature(it) + "\n"
+        elif it.tag == "extern":
+            out = out + "extern " + dg_signature(it) + "\n"
+        elif it.tag == "macrodef":
+            out = out + "macro " + it.s1 + dg_params(it.ps) + "\n"
+        out = out + docline
+    return out
+
+def mp_generate(path: str, docs: bool) -> str:
+    if dir_exists(path):
+        let names = sort(list_dir(path))
+        let mut picked: list[str] = []
+        for n in names:
+            if dg_ends_with(n, ".mnd") and n != "__init__.mnd":
+                push(picked, n)
+        if len(picked) == 0:
+            fatal("map: no .mnd files in `" + path + "`")
+        let mut dname = path
+        while dg_ends_with(dname, "/"):
+            dname = substr(dname, 0, len(dname) - 1)
+        let mut base = dname
+        let mut slash = dname.find_from("/", 0)
+        while slash >= 0:
+            base = substr(dname, slash + 1, len(dname) - slash - 1)
+            slash = dname.find_from("/", slash + 1)
+        let mut out = "# " + base + "\n"
+        for n in picked:
+            out = out + "\n" + mp_file(path + "/" + n, docs, "## ")
+        return out
+    if file_exists(path):
+        return mp_file(path, docs, "# ")
+    fatal("map: no such file or directory: `" + path + "`")
+
+def mp_cli(a: list[str]):
+    let mut files: list[str] = []
+    let mut outfile = ""
+    let mut docs = false
+    let mut i = 1
+    while i < len(a):
+        if a[i] == "-o":
+            if i + 1 >= len(a):
+                fatal("map: `-o` requires a file name")
+            outfile = a[i + 1]
+            i = i + 2
+        elif a[i] == "--docs":
+            docs = true
+            i = i + 1
+        elif a[i] == "--":
+            let mut j = i + 1
+            while j < len(a):
+                push(files, a[j])
+                j = j + 1
+            break
+        elif substr(a[i], 0, 1) == "-":
+            fatal("unknown map option `" + a[i] + "`")
+        else:
+            push(files, a[i])
+            i = i + 1
+    if len(files) != 1:
+        fatal("usage: mandela map <file.mnd|dir> [-o out.md] [--docs]")
+    let out = mp_generate(files[0], docs)
+    if outfile != "":
+        write_file(outfile, out)
+    else:
+        write_stdout(out)
