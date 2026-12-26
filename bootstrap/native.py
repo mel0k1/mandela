@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mandela
 import mc_isa
 import mc_rt
+import mc_wasm
 import mc_x64
 import mc_a64
 import mc_elf
@@ -1337,12 +1338,15 @@ TARGETS = {
     "arm64-linux": "arm64",
     "aarch64": "arm64",
     "arm64": "arm64",
+    "wasm32-wasi": "wasm",
+    "wasm32-wasi-preview1": "wasm",
+    "wasm32": "wasm",
 }
 
 def target_arch(t):
     a = TARGETS.get(t)
     if a is None:
-        known = "x86_64-linux, aarch64-linux"
+        known = "x86_64-linux, aarch64-linux, wasm32-wasi"
         sys.stderr.write("error: unknown target triple '%s' (supported: "
                          "%s)\n" % (t, known))
         sys.exit(2)
@@ -1399,12 +1403,14 @@ def main():
                              "--target x86_64-linux or "
                              "--target aarch64-linux\n")
             sys.exit(2)
-    if arch not in ("x86-64", "arm64"):
+    if arch not in ("x86-64", "arm64", "wasm"):
         sys.stderr.write("error: unknown architecture '%s' (expected "
-                         "x86-64 or arm64)\n" % arch)
+                         "x86-64, arm64 or wasm)\n" % arch)
         sys.exit(2)
     if out is None:
         out = src[:-4] if src.endswith(".mnd") else src
+    if arch == "wasm" and not out.endswith(".wasm"):
+        out += ".wasm"
     try:
         with open(src, encoding="utf-8") as fh:
             text = fh.read()
@@ -1419,7 +1425,7 @@ def main():
         sys.stderr.write("error: %s\n  --> %s:%d:%d\n"
                          % (e.msg, src, e.line, e.col))
         sys.exit(1)
-    lw = Lowering(arch)
+    lw = Lowering("x86-64" if arch == "wasm" else arch)
     try:
         lw.program(ast)
     except NativeError as e:
@@ -1432,6 +1438,12 @@ def main():
     ops = rt_ops + lw.ops
     ro = dict(rt_ro)
     ro.update(lw.ro)
+
+    if arch == "wasm":
+        blob = mc_wasm.build_wasm(ops, ro, lw.gsize)
+        with open(out, "wb") as fh:
+            fh.write(blob)
+        return
 
     if arch == "x86-64":
         a = mc_x64.Asm()
@@ -1531,9 +1543,10 @@ def resolve_with_bss(a, arch):
 def usage():
     sys.stderr.write(
         "usage: mandela build --backend native <file.mnd> [-o out] "
-        "[--target x86_64-linux|aarch64-linux] [--arch x86-64|arm64]\n"
+        "[--target x86_64-linux|aarch64-linux|wasm32-wasi] "
+        "[--arch x86-64|arm64|wasm]\n"
         "       the native backend emits freestanding static ELF with "
-        "direct syscalls, no libc\n")
+        "direct syscalls, no libc; wasm32-wasi emits a WASI module\n")
     sys.exit(2)
 
 if __name__ == "__main__":
