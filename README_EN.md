@@ -10,8 +10,8 @@ English | [Русский](README.md)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/mel0k1/mandela/actions/workflows/ci.yml/badge.svg)](https://github.com/mel0k1/mandela/actions/workflows/ci.yml)
-[![Stage](https://img.shields.io/badge/stage-v3.2%20workspace%20lint%20caps-blue.svg)]()
-[![Tests](https://img.shields.io/badge/tests-686%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v3.3%20wasm32-blue.svg)]()
+[![Tests](https://img.shields.io/badge/tests-699%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -195,12 +195,13 @@ after that, only add-ons.
 | v3.0 | `tasks` (scope, race, timeout, cancellation), `@derive`, the incremental checker and `check dir`, the Windows target - done; wasm32 deferred |
 | v3.1 | `mandela map` (module and directory outline, `--docs`), `list[int]` in the direct backend - done |
 | v3.2 | `Mandela.workspace` (shared lockfile, root-level vendor), `mandela workspace test/fmt/check`, `mandela lint` (imports, names, manifest caps) - done |
-| v3.3+ | Candidates: wasm32 via our own emitter, JSON derive, methods through generics, a tree-sitter grammar, release archives in CI |
+| v3.3 | wasm32-wasi via our own emitter (`mc_wasm.py`, no WASI toolchain), a runner and a CI leg - done |
+| v3.4+ | Candidates: JSON derive, methods through generics, a tree-sitter grammar, f64 printing in the direct backend, release archives in CI |
 
 ## Development
 
 ```bash
-make test        # 686 legs: positive (two engines), negative, panics,
+make test        # 699 legs: positive (two engines), negative, panics,
                  # modules, toolchain, targets, engine parity, self-build
 make reference   # the Python host must emit the same C as the native compiler
 make bench       # timings: self-build, reference compile, both engines
@@ -211,7 +212,7 @@ make release     # archive in dist/ with MANIFEST.sha256
 src/*.mnd            the Mandela compiler (lexer, parser, checker, codegen,
                      cruntime, fmt, lsp, docgen)
 bootstrap/mandela.py reference interpreter and build stage 0
-bootstrap/native.py  direct machine-code backend (x86-64/ARM64)
+bootstrap/native.py  direct machine-code backend (x86-64/ARM64/wasm32-wasi)
 stdlib/              the standard library in pure Mandela
 spec/SPEC.md         the language specification
 tests/               pos/neg/panic, modules, toolchain

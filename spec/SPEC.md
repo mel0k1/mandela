@@ -2724,3 +2724,56 @@ the manifest (rendered against the manifest source). Without a
 `caps` declaration the rule stays silent, matching the opt-in,
 non-blocking design: the checker core never rejects a program over
 capabilities.
+
+## 41. The wasm32-wasi target (v3.3.0)
+
+### 41.1 The emitter
+
+`build --backend native --target wasm32-wasi` lowers through the same
+machine-code IR as the ELF backends and renders it as a binary WebAssembly
+module (`mc_wasm.py` beside `mc_elf.py`). The WASI toolchain is not
+involved: the module imports exactly two preview1 functions,
+`fd_write` and `proc_exit`; linear memory grows with `memory.grow`
+instead of `mmap`; a single mutable i64 global holds the stack pointer;
+read-only data, runtime state, globals and the stack are laid out in
+one data segment, the heap following the grown pages. The module
+exports `memory` and `_start`; a zero-argument wrapper seeds the
+seventeen machine registers and calls the program entry.
+
+### 41.2 Control flow and calls
+
+IR labels become nested wasm blocks; a `br_table` over a state local
+dispatches to the block of the target label, falling through from one
+label to the next stays a sequential fallthrough into the neighbour
+case, and a jump writes the state local and branches back to the
+dispatch loop. Calls use the same seventeen-parameter ABI as the
+machine backends (nine i64, eight f64). A function returns two i64
+results; the pair carries `RET` first and `RET2` second, so the call
+site pops `RET2` off the top before `RET` - the order mismatch here
+was the composition bug that made `print(int)` and string
+concatenation emit garbage while every runtime function worked in
+isolation.
+
+### 41.3 Runtime emulation
+
+`write` builds a one-entry iovec in scratch memory and calls
+`fd_write`; the returned errno is dropped and the number of written
+bytes is read back from the `nwritten` pointer, matching the x64
+syscall return. `exit` maps to `proc_exit` carrying the code, so a
+panic keeps its 101 exit status under wasmtime. `mmap` rounds the
+request up to pages and calls `memory.grow`, returning the previous
+page count shifted into a byte address. Floating point uses native
+f64 instructions; `fneg`/`fabs` go through reinterpret-broadcast
+constants, `fround` is structural (truncation plus sign branches),
+and `mulu128` multiplies through 32-bit halves.
+
+### 41.4 Running modules
+
+`scripts/wasm_run.py` executes a module under wasmtime with inherited
+stdout and stderr; a WASI exit is translated back into the process
+exit code. The test suite gains a wasm leg: every positive test that
+the direct backend can lower is built to wasm and run through
+wasmtime, and its output must match the expected file byte for byte
+(13 green; 64 skipped on the same direct-backend gaps as x64 - dicts,
+structs, match). Without the `wasmtime` package the leg skips
+silently.

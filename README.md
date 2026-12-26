@@ -10,8 +10,8 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/mel0k1/mandela/actions/workflows/ci.yml/badge.svg)](https://github.com/mel0k1/mandela/actions/workflows/ci.yml)
-[![Stage](https://img.shields.io/badge/stage-v3.2%20workspace%20lint%20caps-blue.svg)]()
-[![Tests](https://img.shields.io/badge/tests-686%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v3.3%20wasm32-blue.svg)]()
+[![Tests](https://img.shields.io/badge/tests-699%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -193,12 +193,13 @@ C-сигнатуры, `--emit lib` строит разделяемую библ�
 | v3.0 | `tasks` (scope, race, таймаут, отмена), `@derive`, инкрементальный чекер и `check dir`, цель Windows - готово; wasm32 отложен |
 | v3.1 | `mandela map` (план модуля и каталога, `--docs`), `list[int]` в прямом бэкенде - готово |
 | v3.2 | `Mandela.workspace` (общий lockfile, vendor на корень), `mandela workspace test/fmt/check`, `mandela lint` (импорты, имена, caps в манифесте) - готово |
-| v3.3 и дальше | Кандидаты: wasm32 своим эмиттером, JSON-derive, методы сквозь дженерики, tree-sitter-грамматика, архивы релиза в CI |
+| v3.3 | wasm32-wasi своим эмиттером (`mc_wasm.py`, без WASI-тулчейна), раннер и CI-лега - готово |
+| v3.4 и дальше | Кандидаты: JSON-derive, методы сквозь дженерики, tree-sitter-грамматика, печать f64 в прямом бэкенде, архивы релиза в CI |
 
 ## Разработка
 
 ```bash
-make test        # 686 лег: позитивные (два движка), негативные, паники,
+make test        # 699 лег: позитивные (два движка), негативные, паники,
                  # модули, тулчейн, цели, паритет движков, самосборка
 make reference   # питон-хостинг обязан выдать тот же C, что и нативный компилятор
 make bench       # замеры: самосборка, компиляция эталона, оба движка
@@ -209,7 +210,7 @@ make release     # архив в dist/ с MANIFEST.sha256
 src/*.mnd            компилятор Mandela (lexer, parser, checker, codegen,
                      cruntime, fmt, lsp, docgen)
 bootstrap/mandela.py эталонный интерпретатор и стадия 0 сборки
-bootstrap/native.py  прямой бэкенд машинного кода (x86-64/ARM64)
+bootstrap/native.py  прямой бэкенд машинного кода (x86-64/ARM64/wasm32-wasi)
 stdlib/              стандартная библиотека на Mandela
 spec/SPEC.md         спецификация языка
 tests/               поз/нег/паники, модули, тулчейн
