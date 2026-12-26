@@ -2493,7 +2493,7 @@ static MndValue mnd_bi_unix_listen(MndValue pathv) {
     (void)pathv;
     mnd_panic("unix_listen is not supported on windows");
     return mnd_nil_v();
-#endif
+#else
     if (pathv.tag != MND_STR)
         mnd_panic("unix_listen expects a str path");
     const char *p = pathv.u.s->data;
@@ -2516,6 +2516,7 @@ static MndValue mnd_bi_unix_listen(MndValue pathv) {
         mnd_panic("unix_listen: listen failed");
     }
     return mnd_int_v(fd);
+#endif
 }
 
 static MndValue mnd_bi_unix_connect(MndValue pathv) {
@@ -2523,7 +2524,7 @@ static MndValue mnd_bi_unix_connect(MndValue pathv) {
     (void)pathv;
     mnd_panic("unix_connect is not supported on windows");
     return mnd_nil_v();
-#endif
+#else
     if (pathv.tag != MND_STR)
         mnd_panic("unix_connect expects a str path");
     const char *p = pathv.u.s->data;
@@ -2541,6 +2542,7 @@ static MndValue mnd_bi_unix_connect(MndValue pathv) {
         mnd_panic("unix_connect: cannot connect");
     }
     return mnd_int_v(fd);
+#endif
 }
 
 static MndValue mnd_bi_sock_send(MndValue fdv, MndValue data) {
