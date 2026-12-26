@@ -42,7 +42,6 @@ UNSUPPORTED_STMT = {
     "from": "module imports",
 }
 UNSUPPORTED_EXPR = {
-    "list": "list literals",
     "dict": "dict literals",
     "slit": "struct literals",
     "field": "field access",
@@ -52,9 +51,11 @@ UNSUPPORTED_EXPR = {
 def type_of_ann(ann, ln):
     if ann in ("int", "f64", "bool", "str", "nil", ""):
         return ann if ann else "nil"
+    if ann == "list[int]":
+        return "list"
     raise NativeError("native backend: type `%s` is not supported yet "
-                      "(lists, dicts, structs and pointers stay on the C "
-                      "backend in v0.6)" % ann, ln, 0)
+                      "(dicts, structs, pointers and other list element "
+                      "types stay on the C backend)" % ann, ln, 0)
 
 class Lowering:
     def __init__(self, arch):
@@ -191,8 +192,19 @@ class Lowering:
             bt = self.expr_type(n[1])
             if bt == "str":
                 return "str"
+            if bt == "list":
+                return "int"
             raise NativeError("native backend: indexing is only supported on "
-                              "`str` in v0.6")
+                              "`str` and `list[int]`")
+        if tag == "list":
+            if len(n[1]) == 0:
+                return "list"
+            et = self.expr_type(n[1][0])
+            if et != "int":
+                ln = n[-1] if isinstance(n[-1], int) else 0
+                raise NativeError("native backend: list literals other than "
+                                  "`list[int]` are not supported", ln)
+            return "list"
         raise NativeError("native backend: unsupported expression `%s`"
                           % UNSUPPORTED_EXPR.get(tag, tag))
 
@@ -220,6 +232,29 @@ class Lowering:
             if name == "abs":
                 return self.expr_type(n[2][0])
             return sig[name]
+        if name == "push":
+            if len(n[2]) != 2:
+                ln = n[-1] if isinstance(n[-1], int) else 0
+                raise NativeError("push() takes exactly 2 arguments", ln)
+            at = self.expr_type(n[2][0])
+            if at != "list":
+                ln = n[-1] if isinstance(n[-1], int) else 0
+                raise NativeError("native backend: `push` expects a list", ln)
+            vt = self.expr_type(n[2][1])
+            if vt != "int":
+                ln = n[-1] if isinstance(n[-1], int) else 0
+                raise NativeError("native backend: only `int` values can be "
+                                  "pushed onto a list here", ln)
+            return "list"
+        if name == "pop":
+            if len(n[2]) != 1:
+                ln = n[-1] if isinstance(n[-1], int) else 0
+                raise NativeError("pop() takes exactly 1 argument", ln)
+            at = self.expr_type(n[2][0])
+            if at != "list":
+                ln = n[-1] if isinstance(n[-1], int) else 0
+                raise NativeError("native backend: `pop` expects a list", ln)
+            return "int"
         if name in self.fns:
             return self.fns[name][1]
         raise NativeError("native backend: `%s` is not supported yet" % name)
@@ -249,10 +284,14 @@ class Lowering:
             ty = self.expr_type(n[3])
             self.scopes[-1][n[1]] = (0, ty, False)
         elif tag == "assign":
-            if n[1][0] != "var":
-                raise NativeError("native backend: only plain variables can "
-                                  "be assigned in v0.6", ln)
-            self.expr_type_gate(n[2])
+            if n[1][0] == "index":
+                self.expr_type_gate(n[1][1])
+                self.expr_type_gate(n[1][2])
+            else:
+                if n[1][0] != "var":
+                    raise NativeError("native backend: only plain variables can "
+                                      "be assigned in v0.6", ln)
+                self.expr_type_gate(n[2])
         elif tag == "expr":
             self.expr_type_gate(n[1])
         elif tag == "return":
@@ -285,6 +324,8 @@ class Lowering:
                 self.scopes[-1][n[1]] = (0, "int", False)
             else:
                 vt = self.expr_type(it)
+                if vt == "list":
+                    vt = "int"
                 self.newscope()
                 self.scopes[-1][n[1]] = (0, vt, False)
             for s in n[3]:
@@ -305,7 +346,7 @@ class Lowering:
                 raise NativeError("native backend: method calls are not "
                                   "supported yet", ln)
             name = f[1]
-            if name in ("push", "pop", "split", "read_file", "write_file",
+            if name in ("split", "read_file", "write_file",
                         "args", "pow", "alloc", "arena_new", "arena_alloc",
                         "arena_free", "ptr_len", "is_null", "spawn", "join",
                         "mutex_new", "mutex_lock", "mutex_unlock",
@@ -335,11 +376,14 @@ class Lowering:
             self.expr_type_gate(n[2])
         elif tag == "index":
             bt = self.expr_type(n[1])
-            if bt != "str":
+            if bt not in ("str", "list"):
                 raise NativeError("native backend: indexing is only "
-                                  "supported on `str` in v0.6", ln)
+                                  "supported on `str` and `list[int]`", ln)
             self.expr_type_gate(n[1])
             self.expr_type_gate(n[2])
+        elif tag == "list":
+            for el in n[1]:
+                self.expr_type_gate(el)
         elif tag == "var":
             self.expr_type(n)
 
@@ -417,6 +461,17 @@ class Lowering:
             entry = self.spill
             bt = self.expr_type(n[1])
             self.gen_expr(n[1])
+            if bt == "list":
+                sb = self.spill_alloc(1)
+                self.stslot("R0", sb)
+                self.spill = sb + 1
+                self.gen_expr(n[2])
+                self.emit("mov", "A1", "R0")
+                self.ldslot("A0", sb)
+                self.spill = entry
+                self.emit("call", "rt_list_get")
+                self.emit("mov", "R0", "RET")
+                return "int"
             sb = self.spill_alloc(2)
             self.stslot("R0", sb)
             self.stslot(self.strret2, sb + 1)
@@ -430,6 +485,26 @@ class Lowering:
             self.emit("mov", self.strret2, "RET2")
             self.emit("mov", "R0", "RET")
             return "str"
+        if tag == "list":
+            ln = n[-1] if isinstance(n[-1], int) else 0
+            items = n[1]
+            entry = self.spill
+            self.emit("set", "A0", len(items))
+            self.emit("call", "rt_list_new")
+            h = self.spill_alloc(1)
+            self.stslot("RET", h)
+            self.spill = h + 1
+            for it in items:
+                if self.expr_type(it) != "int":
+                    raise NativeError("native backend: list literals other "
+                                      "than `list[int]` are not supported", ln)
+                self.gen_expr(it)
+                self.ldslot("A0", h)
+                self.emit("mov", "A1", "R0")
+                self.emit("call", "rt_list_push")
+            self.spill = entry
+            self.ldslot("R0", h)
+            return "list"
         raise NativeError("native backend: unsupported expression `%s`" % tag)
 
     def gen_bin(self, n):
@@ -453,6 +528,9 @@ class Lowering:
             return "bool"
         lt = self.expr_type(n[2])
         rt = self.expr_type(n[3])
+        if lt == "list" or rt == "list":
+            raise NativeError("native backend: binary operations on lists "
+                              "are not supported yet", ln)
         if op == "+" and lt == "str" and rt == "str":
             return self.gen_str_concat(n)
         if lt == "f64" or rt == "f64":
@@ -573,6 +651,10 @@ class Lowering:
                 raise NativeError("print of f64 is not supported by the "
                                   "native backend yet; use the C backend",
                                   ln)
+            if ty == "list":
+                raise NativeError("print of a list is not supported by the "
+                                  "native backend yet; use the C backend",
+                                  ln)
             self.emit("set", "A0", fd)
             if ty == "f64":
                 self.emit("call", "rt_print_f64")
@@ -595,9 +677,33 @@ class Lowering:
             self.gen_expr(args[0])
             if ty == "str":
                 self.emit("mov", "R0", self.strret2)
+            elif ty == "list":
+                self.emit("load", "R0", "R0", 0)
+            return "int"
+        if name == "push":
+            entry = self.spill
+            self.gen_expr(args[0])
+            sb = self.spill_alloc(1)
+            self.stslot("R0", sb)
+            self.spill = sb + 1
+            self.gen_expr(args[1])
+            self.emit("mov", "A1", "R0")
+            self.ldslot("A0", sb)
+            self.spill = entry
+            self.emit("call", "rt_list_push")
+            self.emit("mov", "R0", "RET")
+            return "list"
+        if name == "pop":
+            self.gen_expr(args[0])
+            self.emit("mov", "A0", "R0")
+            self.emit("call", "rt_list_pop")
+            self.emit("mov", "R0", "RET")
             return "int"
         if name == "str":
             ty = self.expr_type(args[0])
+            if ty == "list":
+                raise NativeError("str() of a list is not supported by the "
+                                  "native backend yet; use the C backend", ln)
             self.gen_expr(args[0])
             if ty == "int":
                 self.emit("mov", "A0", "R0")
@@ -825,6 +931,25 @@ class Lowering:
                 self.stslot("R0", idx)
             return
         if tag == "assign":
+            if n[1][0] == "index":
+                bt = self.expr_type(n[1][1])
+                if bt != "list":
+                    raise NativeError("native backend: indexed assignment is "
+                                      "only supported on `list[int]` here")
+                entry = self.spill
+                self.gen_expr(n[1][1])
+                sb = self.spill_alloc(2)
+                self.stslot("R0", sb)
+                self.spill = sb + 2
+                self.gen_expr(n[1][2])
+                self.stslot("R0", sb + 1)
+                self.gen_expr(n[2])
+                self.emit("mov", "A2", "R0")
+                self.ldslot("A1", sb + 1)
+                self.ldslot("A0", sb)
+                self.spill = entry
+                self.emit("call", "rt_list_set")
+                return
             v = self.lookup(n[1][1])
             if v is None:
                 raise NativeError("undefined variable `%s`" % n[1][1])
@@ -976,9 +1101,45 @@ class Lowering:
             return
 
         ty = self.expr_type(it)
+        if ty == "list":
+            self.gen_expr(it)
+            sb = self.slot
+            self.slot += 3
+            self.maxslot = max(self.maxslot, self.slot)
+            self.stslot("R0", sb)
+            self.ldslot("R0", sb)
+            self.emit("load", "R0", "R0", 0)
+            self.stslot("R0", sb + 1)
+            self.emit("set", "R0", 0)
+            self.stslot("R0", sb + 2)
+            self.newscope()
+            idx = self.declare(name, "int")
+            cond_l = self.uniq() + "lc"
+            body_l = self.uniq() + "lb"
+            end_l = self.uniq() + "le"
+            self.L(cond_l)
+            self.ldslot("R0", sb + 2)
+            self.ldslot("R1", sb + 1)
+            self.emit("cj", "R0", "R1", "ge", end_l)
+            self.L(body_l)
+            self.ldslot("A0", sb)
+            self.ldslot("A1", sb + 2)
+            self.emit("call", "rt_list_get")
+            self.stslot("RET", idx)
+            self.loopstack.append((end_l, cond_l))
+            for s in body:
+                self.gen_stmt(s)
+            self.loopstack.pop()
+            self.ldslot("R0", sb + 2)
+            self.emit("add", "R0", "R0", 1)
+            self.stslot("R0", sb + 2)
+            self.emit("jmp", cond_l)
+            self.L(end_l)
+            self.endscope()
+            return
         if ty != "str":
-            raise NativeError("native backend: `for` over `str` only in "
-                              "v0.6 (use range() for numbers)")
+            raise NativeError("native backend: `for` over `str` and "
+                              "`list[int]` only (use range() for numbers)")
         self.gen_expr(it)
         sb = self.slot
         self.slot += 3
