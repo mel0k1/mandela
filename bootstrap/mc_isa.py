@@ -249,11 +249,24 @@ def emit_x64(a, op):
         else:
             a.movsd_mr(b, op[3], X64_F[op[1]])
     elif k in ("fadd", "fsub", "fmul", "fdiv"):
-        d, s2 = X64_F[op[1]], X64_F[op[3]]
-        if d != X64_F[op[2]]:
-            a.movsd_rr(d, X64_F[op[2]])
-        {"fadd": a.addsd, "fsub": a.subsd,
-         "fmul": a.mulsd, "fdiv": a.divsd}[k](d, s2)
+        d, sa, sb = X64_F[op[1]], X64_F[op[2]], X64_F[op[3]]
+        comm = k in ("fadd", "fmul")
+        if d == sa:
+            {"fadd": a.addsd, "fsub": a.subsd,
+             "fmul": a.mulsd, "fdiv": a.divsd}[k](d, sb)
+        elif d == sb:
+            if comm:
+                {"fadd": a.addsd, "fsub": a.subsd,
+                 "fmul": a.mulsd, "fdiv": a.divsd}[k](d, sa)
+            else:
+                a.movsd_rr(X64_F["F7"], d)
+                a.movsd_rr(d, sa)
+                {"fadd": a.addsd, "fsub": a.subsd,
+                 "fmul": a.mulsd, "fdiv": a.divsd}[k](d, X64_F["F7"])
+        else:
+            a.movsd_rr(d, sa)
+            {"fadd": a.addsd, "fsub": a.subsd,
+             "fmul": a.mulsd, "fdiv": a.divsd}[k](d, sb)
     elif k in ("fneg", "fabs", "fneg_f", "fabs_f"):
         d, s = X64_F[op[1]], X64_F[op[2]]
         neg = k in ("fneg", "fneg_f")
