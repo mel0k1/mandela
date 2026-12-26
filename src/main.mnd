@@ -2,6 +2,7 @@ import docgen
 import err
 import fmt
 import lexer
+import lint
 import parser
 import checker
 import codegen
@@ -175,9 +176,9 @@ def main_cli():
     if len(a) < 2 and a[0] != "lsp" and a[0] != "test":
         fatal("usage: mandela <lex|ast|check|build> <file.mnd>")
     let cmd = a[0]
-    if cmd != "lex" and cmd != "ast" and cmd != "check" and cmd != "build" and cmd != "deps" and cmd != "fmt" and cmd != "doc" and cmd != "map" and cmd != "test" and cmd != "lsp":
+    if cmd != "lex" and cmd != "ast" and cmd != "check" and cmd != "build" and cmd != "deps" and cmd != "fmt" and cmd != "doc" and cmd != "map" and cmd != "test" and cmd != "lsp" and cmd != "lint":
         fatal(
-            "unknown command `" + cmd + "` (expected lex, ast, check, build, deps, fmt, doc, map, test or lsp)")
+            "unknown command `" + cmd + "` (expected lex, ast, check, build, deps, fmt, doc, map, test, lsp or lint)")
     if cmd == "build":
         let mut sdir = ""
         let mut libmode = false
@@ -221,6 +222,9 @@ def main_cli():
         exit(0)
     if cmd == "test":
         testrun.ts_cli(a)
+        exit(0)
+    if cmd == "lint":
+        lint.li_cli(a)
         exit(0)
     if cmd == "lsp":
         lsp.lsp_serve()

@@ -1,0 +1,288 @@
+##! `mandela lint`: style and hygiene warnings on top of the type
+##! checker. Three rules, all on by default and switchable from the
+##! `[lint]` section of Mandela.toml: unused imports (checker
+##! warnings surfaced in capture mode), naming conventions and
+##! capability usage - when the manifest declares `[package] caps`,
+##! a call to a builtin that touches files, network or processes
+##! outside the declared list warns. Warnings never fail the run
+##! unless `--deny` is passed.
+
+import lexer
+import parser
+import checker
+from ast import Node, Token
+from err import fmt_error, err_set_source
+
+let LI_CAP_OF: dict[str, str] = {"read_file": ".Fs", "write_file": ".Fs", "list_dir": ".Fs",
+    "file_size": ".Fs", "rename_file": ".Fs", "remove_file": ".Fs", "file_exists": ".Fs",
+    "dir_exists": ".Fs", "fd_read": ".Fs", "fd_write": ".Fs", "fd_close": ".Fs",
+    "tcp_listen": ".Net", "tcp_accept": ".Net", "tcp_connect": ".Net", "sock_port": ".Net",
+    "sock_send": ".Net", "sock_recv": ".Net", "unix_listen": ".Net", "unix_connect": ".Net",
+    "poll_read": ".Net", "poll_write": ".Net", "poll_many": ".Net", "exec": ".Process",
+    "exec_capture": ".Process", "spawn": ".Process", "pid_kill": ".Process",
+    "pipe_pair": ".Process", "sig_watch": ".Process", "sig_last": ".Process",
+    "sig_default": ".Process", "raise_sig": ".Process", "shm_create": ".Process",
+    "shm_map": ".Process", "shm_unmap": ".Process", "shm_unlink": ".Process",
+    "shm_get_i64": ".Process", "shm_set_i64": ".Process"}
+
+let LI_KNOWN = [".Fs", ".Net", ".Process"]
+
+let mut li_mf_cache: dict[str, str] = {}
+
+## True when a def-style name is lower snake case or UPPER_SNAKE.
+def li_snake(name: str) -> bool:
+    if len(name) == 0:
+        return false
+    let c0 = substr(name, 0, 1)
+    if c0 >= "A" and c0 <= "Z":
+        let mut j = 1
+        while j < len(name):
+            let c = substr(name, j, 1)
+            if not ((c >= "A" and c <= "Z") or (c >= "0" and c <= "9") or c == "_"):
+                return false
+            j = j + 1
+        return true
+    if not ((c0 >= "a" and c0 <= "z") or c0 == "_"):
+        return false
+    let mut i = 1
+    while i < len(name):
+        let c = substr(name, i, 1)
+        if not ((c >= "a" and c <= "z") or (c >= "0" and c <= "9") or c == "_"):
+            return false
+        i = i + 1
+    return true
+
+## True when a type-style name is CamelCase.
+def li_camel(name: str) -> bool:
+    if len(name) == 0:
+        return false
+    let c0 = substr(name, 0, 1)
+    if not (c0 >= "A" and c0 <= "Z"):
+        return false
+    let mut i = 1
+    while i < len(name):
+        let c = substr(name, i, 1)
+        if not ((c >= "a" and c <= "z") or (c >= "A" and c <= "Z") or (c >= "0" and c <= "9")):
+            return false
+        i = i + 1
+    return true
+
+def li_in_list(xs: list[str], v: str) -> bool:
+    for x in xs:
+        if x == v:
+            return true
+    return false
+
+## Collects every .mnd file under `dir` recursively into `out`.
+def li_walk(dir: str, out: list[str]):
+    for e in list_dir(dir):
+        let p = dir + "/" + e
+        if dir_exists(p):
+            li_walk(p, out)
+        elif len(e) > 4 and substr(e, len(e) - 4, 4) == ".mnd":
+            push(out, p)
+    return
+
+## Parent directory of `dir`; "." at the top of a relative path.
+def li_parent(dir: str) -> str:
+    let mut i = len(dir) - 1
+    while i > 0:
+        if substr(dir, i, 1) == "/":
+            return substr(dir, 0, i)
+        i = i - 1
+    return "."
+
+## Directory part of a file path, "." when the file has no slash.
+def li_dir_of(path: str) -> str:
+    let mut i = len(path) - 1
+    while i > 0:
+        if substr(path, i, 1) == "/":
+            return substr(path, 0, i)
+        i = i - 1
+    return "."
+
+## Nearest Mandela.toml above `dir`, looked up once per run; ""
+## when there is no manifest.
+def li_manifest_for(dir: str) -> str:
+    if li_mf_cache.has(dir):
+        return li_mf_cache[dir]
+    let mut cur = dir
+    let mut found = ""
+    while true:
+        let p = cur + "/Mandela.toml"
+        if file_exists(p):
+            found = p
+            break
+        let parent = li_parent(cur)
+        if parent == cur:
+            break
+        cur = parent
+    li_mf_cache[dir] = found
+    return found
+
+## Value of `key` inside `[section]` of the manifest; "" when absent.
+def li_manifest_value(path: str, section: str, key: str) -> str:
+    if path == "":
+        return ""
+    let lines = split(read_file(path), "\n")
+    let mut cur = ""
+    for raw in lines:
+        let line = raw.trim()
+        if len(line) == 0 or substr(line, 0, 1) == "#":
+            continue
+        if substr(line, 0, 1) == "[" and substr(line, len(line) - 1, 1) == "]":
+            cur = substr(line, 1, len(line) - 2).trim()
+            continue
+        if cur != section:
+            continue
+        let eq = line.find("=")
+        if eq < 0:
+            continue
+        if substr(line, 0, eq).trim() == key:
+            return substr(line, eq + 1, len(line) - eq - 1).trim()
+    return ""
+
+## `[lint] key` switch: on unless the manifest says `false`.
+def li_flag(path: str, key: str) -> bool:
+    return li_manifest_value(path, "lint", key) != "false"
+
+## Quoted items of a manifest array value like `[ ".Fs", ".Net" ]`.
+def li_caps_list(v: str) -> list[str]:
+    let mut out: list[str] = []
+    let parts = split(v, "\"")
+    let mut i = 1
+    while i < len(parts):
+        push(out, parts[i])
+        i = i + 2
+    return out
+
+def li_check_name(name: str, kind: str, line: int, col: int, out: list[str]):
+    if len(name) == 0 or substr(name, 0, 1) == "_":
+        return
+    if li_snake(name):
+        return
+    push(out, fmt_error("warning", "",
+        kind + " `" + name + "` should be snake_case or UPPER_SNAKE", line, col))
+
+def li_check_type(name: str, kind: str, line: int, col: int, out: list[str]):
+    if len(name) == 0 or substr(name, 0, 1) == "_":
+        return
+    if li_camel(name):
+        return
+    push(out, fmt_error("warning", "", kind + " `" + name + "` should be CamelCase", line, col))
+
+## Naming warnings over top-level items, struct methods and enum
+## variants.
+def li_naming(ast: Node, out: list[str]):
+    for it in ast.xs:
+        let tag = it.tag
+        if tag == "def" or tag == "extern" or tag == "macrodef":
+            li_check_name(it.s1, "def", it.line, it.col, out)
+        elif tag == "let" or tag == "const":
+            li_check_name(it.s1, tag, it.line, it.col, out)
+        elif tag == "struct" or tag == "union":
+            li_check_type(it.s1, tag, it.line, it.col, out)
+            for m in it.xs:
+                li_check_name(m.s1, "method", m.line, m.col, out)
+        elif tag == "enum":
+            li_check_type(it.s1, tag, it.line, it.col, out)
+            for v in it.xs:
+                li_check_type(v.s1, "variant", v.line, v.col, out)
+    return
+
+## Capability warnings: every builtin call that touches files, network
+## or processes outside the declared caps list.
+def li_caps(toks: list[Token], caps: list[str], out: list[str]):
+    let mut i = 0
+    while i < len(toks):
+        let t = toks[i]
+        if t.kind == "id" and LI_CAP_OF.has(t.val) and i + 1 < len(toks):
+            let n = toks[i + 1]
+            let cap = LI_CAP_OF[t.val]
+            if n.kind == "op" and n.val == "(" and not li_in_list(caps, cap):
+                push(out, fmt_error("warning", "",
+                    "`" + t.val + "` uses capability " + cap + " which is not declared in Mandela.toml",
+                    t.line, t.col))
+        i = i + 1
+    return
+
+## Warnings for manifest caps entries outside the known set.
+def li_caps_manifest(manifest: str, caps: list[str], out: list[str]):
+    for c in caps:
+        if not li_in_list(LI_KNOWN, c):
+            push(out, fmt_error("warning", "",
+                "unknown capability `" + c + "` (known: .Fs, .Net, .Process)", 1, 1))
+    return
+
+## Drops unused-import warnings when the manifest turns the rule off.
+def li_keep(warns: list[str], imports: bool) -> list[str]:
+    if imports:
+        return warns
+    let mut out: list[str] = []
+    for w in warns:
+        if not w.contains("warning: unused import `"):
+            push(out, w)
+    return out
+
+## CLI entry: `mandela lint <file.mnd|dir> [--deny]`.
+def li_cli(a: list[str]):
+    let mut target = ""
+    let mut deny = false
+    let mut i = 1
+    while i < len(a):
+        if a[i] == "--deny":
+            deny = true
+            i = i + 1
+        else:
+            target = a[i]
+            i = i + 1
+    if target == "":
+        fatal("usage: mandela lint <file.mnd|dir> [--deny]")
+    let mut files: list[str] = []
+    if dir_exists(target):
+        li_walk(target, files)
+        if len(files) == 0:
+            print("no .mnd files found")
+            exit(0)
+    else:
+        push(files, target)
+    checker.set_lint_capture()
+    let mut nwarn = 0
+    let mut nfail = 0
+    for f in files:
+        let manifest = li_manifest_for(li_dir_of(f))
+        let imports = li_flag(manifest, "unused-imports")
+        let naming = li_flag(manifest, "naming")
+        let capson = li_flag(manifest, "caps")
+        let caps = li_caps_list(li_manifest_value(manifest, "package", "caps"))
+        let text = read_file(f)
+        err_set_source(f, split(text, "\n"))
+        let toks = lexer.lex(text)
+        let ast = parser.parse(toks)
+        let nerr = checker.check_program(ast)
+        let mut warns: list[str] = []
+        if nerr == 0:
+            for w in checker.lint_warnings():
+                push(warns, w)
+            if naming:
+                li_naming(ast, warns)
+            if capson and len(caps) > 0:
+                li_caps(toks, caps, warns)
+            if capson and len(caps) > 0 and manifest != "":
+                err_set_source(manifest, split(read_file(manifest), "\n"))
+                li_caps_manifest(manifest, caps, warns)
+                err_set_source(f, split(text, "\n"))
+        warns = li_keep(warns, imports)
+        if nerr > 0:
+            nfail = nfail + 1
+            print("=== " + f + " fail (" + str(nerr) + " errors)")
+        else:
+            print("=== " + f + " ok")
+            for w in warns:
+                print(w)
+            nwarn = nwarn + len(warns)
+    let head = "linted " + str(len(files)) + " files: " + str(nwarn) + " warnings"
+    print(head + ", " + str(nfail) + " failed")
+    if nfail > 0 or (deny and nwarn > 0):
+        exit(1)
+    exit(0)

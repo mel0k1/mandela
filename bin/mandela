@@ -54,11 +54,13 @@ usage() {
     echo "usage: mandela <run|check|build|deps|lex|ast|doc|version> <file.mnd> [args...]"
     echo "       mandela doc <file.mnd|dir> [-o out.md]"
     echo "       mandela map <file.mnd|dir> [-o out.md] [--docs]"
+    echo "       mandela lint <file.mnd|dir> [--deny]"
     echo "       mandela build <file.mnd> [-o out] [--emit c|asm|bin|lib] [--static] [--minsize] [--debug]"
     echo "       mandela build --backend native <file.mnd> [-o out] [--target x86_64-linux|aarch64-linux]"
     echo "       mandela build --freestanding <file.mnd> [-o out] [--target x86_64-linux|aarch64-linux]"
     echo "       mandela test [dir|file ...] [--list] [--filter SUB] [--last] [--report FILE]"
     echo "       mandela pkg <init|add|lock|verify>"
+    echo "       mandela workspace <test|fmt|check> [args...]"
     echo "       mandela version"
 }
 
@@ -526,7 +528,7 @@ case "$cmd" in
         fi
         exec python3 "$HOST" "$ENTRY" -- "$cmd" "$f"
         ;;
-    fmt|doc|map|test|lsp)
+    fmt|doc|map|test|lint|lsp)
         if nb="$(native_bin)"; then
             exec "$nb" "$cmd" "$@"
         fi
@@ -543,6 +545,9 @@ case "$cmd" in
         ;;
     pkg)
         exec python3 "$ROOT/bootstrap/packages.py" "$@"
+        ;;
+    workspace)
+        exec python3 "$ROOT/bootstrap/packages.py" workspace "$@"
         ;;
     run)
         f="${1:-}"

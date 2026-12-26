@@ -37,6 +37,8 @@ let mut c_skip: list[str] = []
 let mut c_skipwarn: list[str] = []
 let mut c_report = false
 let mut c_quiet = false
+let mut c_lintcap = false
+let mut c_lintout: list[str] = []
 let mut c_macros: dict[str, Node] = {}
 let mut c_memo_text: dict[str, str] = {}
 let mut c_memo_rec: dict[str, ModRec] = {}
@@ -2189,6 +2191,9 @@ def ck_load_module(dotted: str, line: int, col: int) -> ModRec:
     let vd = edir + "/vendor"
     if dir_exists(vd) and not ck_in_list(bases, vd):
         push(bases, vd)
+    let ven = env_get("MANDELA_VENDOR")
+    if ven != "" and dir_exists(ven) and not ck_in_list(bases, ven):
+        push(bases, ven)
     let sl = env_get("MANDELA_STDLIB")
     if sl != "" and dir_exists(sl) and not ck_in_list(bases, sl):
         push(bases, sl)
@@ -2337,6 +2342,15 @@ def set_report():
 def set_quiet():
     c_quiet = true
 
+## Keep the entry module's warnings for `mandela lint` instead of
+## printing them; module warnings stay in their records.
+def set_lint_capture():
+    c_lintcap = true
+
+## Warnings of the last check_program under capture mode.
+def lint_warnings() -> list[str]:
+    return c_lintout
+
 def ck_skip_warnfile(path: str) -> str:
     let mut i = 0
     while i < len(c_skip):
@@ -2406,6 +2420,8 @@ def check_program(ast: Node) -> int:
     c_err_lines = []
     c_err_cols = []
     c_warns = []
+    if c_lintcap:
+        c_lintout = []
     c_scopes = [ck_new_scope()]
     c_loop = 0
     c_fn = false
@@ -2441,7 +2457,10 @@ def check_program(ast: Node) -> int:
         ck_verify_items(ast.xs)
     for e in c_errs:
         eprint(e)
-    if len(c_errs) == 0 and not c_quiet:
+    if len(c_errs) == 0 and c_lintcap:
+        for w in c_warns:
+            push(c_lintout, w)
+    elif len(c_errs) == 0 and not c_quiet:
         for rec in c_mods:
             for w in rec.warns:
                 eprint(w)
