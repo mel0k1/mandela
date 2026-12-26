@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import glob
 import hashlib
 import os
 import shutil
@@ -6,6 +7,7 @@ import subprocess
 import sys
 
 MANIFEST = "Mandela.toml"
+WORKSPACE = "Mandela.workspace"
 LOCKFILE = "mandela.lock"
 VENDOR = "vendor"
 
@@ -28,7 +30,16 @@ def usage():
         "  add <name> (--git URL|--path DIR) [--version RANGE]\n"
         "                                   add a dependency, vendor it and update the lockfile\n"
         "  lock                             re-resolve all dependencies and vendor them\n"
-        "  verify                           check vendor/ against the manifest and the lockfile\n")
+        "                                   (workspace-aware: one shared lockfile and\n"
+        "                                   vendor/ at the Mandela.workspace root)\n"
+        "  verify                           check vendor/ against the manifest and the lockfile\n"
+        "\n"
+        "usage: mandela workspace <command> [args...]\n"
+        "\n"
+        "commands:\n"
+        "  test [args...]                   run `mandela test` in every member\n"
+        "  fmt [args...]                    run `mandela fmt .` in every member\n"
+        "  check [args...]                  run `mandela check .` in every member\n")
 
 
 # ---- manifest subset (valid TOML: sections, key = value, single-line inline tables) ----
@@ -44,6 +55,9 @@ def parse_value(v):
                 k, vv = part.split("=", 1)
                 t[k.strip()] = parse_value(vv.strip())
         return t
+    if v.startswith("[") and v.endswith("]"):
+        return [parse_value(x) for x in split_top(v[1:-1].strip(), ",")
+                if x.strip()]
     if len(v) >= 2 and v[0] == '"' and v[-1] == '"':
         return v[1:-1].replace('\\"', '"').replace("\\\\", "\\")
     if v in ("true", "false"):
@@ -121,6 +135,8 @@ def emit_value(v):
         return "true" if v else "false"
     if isinstance(v, int):
         return str(v)
+    if isinstance(v, list):
+        return "[ %s ]" % ", ".join(emit_value(x) for x in v)
     if isinstance(v, dict):
         inner = ", ".join("%s = %s" % (k, emit_value(x)) for k, x in v.items())
         return "{ %s }" % inner
@@ -427,7 +443,11 @@ def resolve(root):
                      clone, name)
 
     for name in sorted(pkg_deps(man)):
-        walk(name, pkg_deps(man)[name], root, "manifest")
+        dep = pkg_deps(man)[name]
+        if not isinstance(dep, dict):
+            raise PkgError("dependency `%s` must be a table with `git` or "
+                           "`path`, found a bare string" % name)
+        walk(name, dep, root, "manifest")
     return man, locked, vendored
 
 
@@ -478,6 +498,210 @@ def check_manifest_freshness(root, man):
     got = lock.get("lock", {}).get("manifest", "")
     if got != want:
         die("Mandela.toml changed since the last lock; run `mandela pkg lock`")
+
+
+# ---- workspace ----
+
+def find_up(name):
+    d = os.getcwd()
+    while True:
+        if os.path.isfile(os.path.join(d, name)):
+            return d
+        parent = os.path.dirname(d)
+        if parent == d:
+            return None
+        d = parent
+
+
+def read_workspace(root):
+    path = os.path.join(root, WORKSPACE)
+    with open(path, encoding="utf-8") as fh:
+        man = parse_manifest(fh.read(), WORKSPACE)
+    ws = man.get("workspace")
+    if not isinstance(ws, dict) or not ws.get("members"):
+        raise PkgError("%s: missing [workspace] members" % path)
+    return ws
+
+
+def pkg_name_of(root):
+    return str(read_manifest(root)["package"]["name"])
+
+
+def expand_members(root, patterns):
+    if not isinstance(patterns, list) or not patterns:
+        raise PkgError("%s: [workspace] needs members = [ ... ]" % WORKSPACE)
+    found = {}
+    for pat in patterns:
+        hit = 0
+        for m in sorted(glob.glob(os.path.join(root, str(pat)), recursive=True)):
+            if not os.path.isdir(m) or os.path.samefile(m, root):
+                continue
+            if not os.path.isfile(os.path.join(m, MANIFEST)):
+                continue
+            hit += 1
+            mname = pkg_name_of(m)
+            ap = os.path.abspath(m)
+            if mname in found and found[mname] != ap:
+                raise PkgError("two members share the package name `%s`" % mname)
+            found[mname] = ap
+        if hit == 0:
+            raise PkgError("member pattern `%s` matched no packages" % pat)
+    members = []
+    for mname, ap in sorted(found.items()):
+        for oname, oap in sorted(found.items()):
+            if oname != mname and ap.startswith(oap + os.sep):
+                raise PkgError("member `%s` sits inside member `%s`" % (mname, oname))
+        members.append((mname, ap))
+    return members
+
+
+def ws_members_with_root(root, ws):
+    members = expand_members(root, ws.get("members"))
+    if os.path.isfile(os.path.join(root, MANIFEST)):
+        rname = pkg_name_of(root)
+        for mname, _ in members:
+            if mname == rname:
+                raise PkgError("member `%s` collides with the workspace "
+                               "root package name" % rname)
+        members.append((rname, os.path.abspath(root)))
+        members.sort()
+    return members
+
+
+def dep_ident(entry, base):
+    if entry.get("path") is not None:
+        return ("path", os.path.normpath(os.path.join(base, str(entry["path"]))))
+    return ("git", str(entry.get("url", "")), str(entry.get("rev", "")))
+
+
+def ws_manifest_hash(members):
+    h = hashlib.sha256()
+    for name, mdir in members:
+        man = read_manifest(mdir)
+        blob = "\n".join("%s = %s" % (k, emit_value(pkg_deps(man)[k]))
+                         for k in sorted(pkg_deps(man)))
+        h.update((name + "\n" + blob + "\n").encode("utf-8"))
+    return h.hexdigest()
+
+
+def cmd_lock_ws(ws_root):
+    ws = read_workspace(ws_root)
+    members = ws_members_with_root(ws_root, ws)
+    by_name = {}
+    order = []
+    vendored = {}
+    for mname, mdir in members:
+        _, locked, vnd = resolve(mdir)
+        for p in locked:
+            ident = dep_ident(p, mdir)
+            e = by_name.get(p["name"])
+            if e is None:
+                e = dict(p)
+                e["_members"] = [mname]
+                e["_ident"] = ident
+                by_name[p["name"]] = e
+                order.append(e)
+            elif e["_ident"] != ident:
+                raise PkgError("dependency `%s` is provided by two sources "
+                               "across members" % p["name"])
+            elif mname not in e["_members"]:
+                e["_members"].append(mname)
+        for dn, src in vnd.items():
+            if dn in vendored and vendored[dn] != src:
+                raise PkgError("dependency `%s` is vendored from two places" % dn)
+            vendored[dn] = src
+    write_vendor(vendored, ws_root)
+    doc = {"lock": {
+        "name": str(ws.get("name") or os.path.basename(os.path.abspath(ws_root))),
+        "manifest": ws_manifest_hash(members),
+    }}
+    entries = []
+    for e in order:
+        e2 = dict(e)
+        mem = sorted(e2.pop("_members"))
+        e2.pop("_ident")
+        e2.pop("via")
+        e2["required_by"] = "manifest"
+        e2["member"] = ", ".join(mem)
+        entries.append(e2)
+    doc["pkg"] = entries
+    with open(os.path.join(ws_root, LOCKFILE), "w", encoding="utf-8") as fh:
+        fh.write(emit_manifest(doc))
+    _last_locked[:] = [{k: v for k, v in e.items()
+                        if k not in ("_members", "_ident")} for e in order]
+    for e in order:
+        loc = e.get("url") or e.get("path")
+        print("locked %s %s (%s: %s)" % (e["name"], e["version"] or "?",
+              e["source"], loc))
+    print("workspace: %d member(s), %d package(s)" % (len(members), len(order)))
+
+
+def cmd_verify_ws(ws_root):
+    ws = read_workspace(ws_root)
+    members = ws_members_with_root(ws_root, ws)
+    lock = load_lock(ws_root)
+    if lock is None:
+        die("no %s; run `mandela pkg lock`" % LOCKFILE)
+    if lock.get("lock", {}).get("manifest", "") != ws_manifest_hash(members):
+        die("a member manifest changed since the last lock; run `mandela pkg lock`")
+    entries = {e["name"]: e for e in lock.get("pkg", [])}
+    n = 0
+    for mname, mdir in members:
+        man = read_manifest(mdir)
+        for dn, dep in sorted(pkg_deps(man).items()):
+            e = entries.get(dn)
+            if e is None:
+                die("dependency `%s` of member `%s` is not in %s" % (dn, mname, LOCKFILE))
+            if mname not in [m.strip() for m in e.get("member", "").split(",")]:
+                die("dependency `%s` of member `%s` is missing from the "
+                    "lockfile member list" % (dn, mname))
+            path = os.path.join(ws_root, VENDOR, dn)
+            if not os.path.isdir(path):
+                die("dependency `%s` is not vendored; run `mandela pkg lock`" % dn)
+            sha = tree_sha256(path)
+            if sha != e.get("sha256", ""):
+                die("dependency `%s` content differs from the lockfile" % dn)
+            if dep.get("path") is not None:
+                pkgroot = os.path.normpath(os.path.join(mdir, str(dep["path"])))
+                if os.path.isdir(pkgroot) and os.path.isfile(
+                        os.path.join(pkgroot, MANIFEST)):
+                    if tree_sha256(pkgroot) != sha:
+                        die("path dependency `%s` changed; run `mandela pkg lock`" % dn)
+            n += 1
+    print("ok: %d member(s), %d package(s) verified" % (len(members), n))
+
+
+def cmd_workspace(argv):
+    if not argv or argv[0] not in ("test", "fmt", "check"):
+        usage()
+        sys.exit(2)
+    tool, extra = argv[0], argv[1:]
+    ws_root = find_up(WORKSPACE)
+    if ws_root is None:
+        die("no %s here or above" % WORKSPACE)
+    ws = read_workspace(ws_root)
+    members = ws_members_with_root(ws_root, ws)
+    mandela_bin = os.environ.get("MANDALA_EXE") or os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "bin", "mandela")
+    if not os.path.isfile(mandela_bin):
+        mandela_bin = "mandela"
+    env = None
+    vd = os.path.join(ws_root, VENDOR)
+    if os.path.isdir(vd):
+        env = dict(os.environ)
+        env["MANDELA_VENDOR"] = vd
+    failed = []
+    for mname, mdir in members:
+        print("=== %s (%s)" % (mname, os.path.relpath(mdir, ws_root)))
+        args = [mandela_bin, tool] + extra
+        if tool != "test":
+            args.append(".")
+        if subprocess.run(args, cwd=mdir, env=env).returncode != 0:
+            failed.append(mname)
+    print("workspace: %d member(s), %d failed" % (len(members), len(failed)))
+    if failed:
+        sys.exit(1)
 
 
 # ---- commands ----
@@ -567,6 +791,13 @@ _last_locked = []
 
 
 def cmd_lock(argv):
+    ws_root = find_up(WORKSPACE)
+    if ws_root is not None:
+        try:
+            cmd_lock_ws(ws_root)
+        except PkgError as e:
+            die(str(e))
+        return
     if not os.path.isfile(MANIFEST):
         die("no %s here; run `mandela pkg init` first" % MANIFEST)
     try:
@@ -583,6 +814,10 @@ def cmd_lock(argv):
 
 
 def cmd_verify(argv):
+    ws_root = find_up(WORKSPACE)
+    if ws_root is not None:
+        cmd_verify_ws(ws_root)
+        return
     if not os.path.isfile(MANIFEST):
         die("no %s here" % MANIFEST)
     man = read_manifest(".")
@@ -618,7 +853,7 @@ def main():
         sys.exit(0 if args else 2)
     cmd, rest = args[0], args[1:]
     handlers = {"init": cmd_init, "add": cmd_add, "lock": cmd_lock,
-                "verify": cmd_verify}
+                "verify": cmd_verify, "workspace": cmd_workspace}
     if cmd not in handlers:
         usage()
         sys.exit(2)

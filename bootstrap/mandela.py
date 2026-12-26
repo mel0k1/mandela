@@ -3689,6 +3689,9 @@ class Interp:
         vd = os.path.join(self.entry_dir, "vendor")
         if os.path.isdir(vd) and vd not in bases:
             bases.append(vd)
+        ven = os.getenv("MANDELA_VENDOR", "")
+        if ven and os.path.isdir(ven) and ven not in bases:
+            bases.append(ven)
         sl = os.getenv("MANDELA_STDLIB", "")
         if sl and os.path.isdir(sl) and sl not in bases:
             bases.append(sl)

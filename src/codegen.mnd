@@ -231,6 +231,9 @@ def cg_bases(importer_dir: str) -> list[str]:
     let vd = u_entry_dir + "/vendor"
     if u_entry_dir != "" and dir_exists(vd) and not cg_lcontains(out, vd):
         push(out, vd)
+    let ven = env_get("MANDELA_VENDOR")
+    if ven != "" and dir_exists(ven) and not cg_lcontains(out, ven):
+        push(out, ven)
     let sl = env_get("MANDELA_STDLIB")
     if sl != "" and dir_exists(sl) and not cg_lcontains(out, sl):
         push(out, sl)
