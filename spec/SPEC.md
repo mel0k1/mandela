@@ -2643,3 +2643,84 @@ never been reached by a test leg. Everything outside this subset
 message and stays on the C backend; the acceptance legs run the same
 program through the interpreter and the freestanding build and
 require identical output, plus an aarch64 cross build.
+
+## 40. The workspace, lint and manifest capabilities (v3.2.0)
+
+### 40.1 `Mandela.workspace` and the shared lockfile
+
+A monorepo root carries `Mandela.workspace` with a `[workspace]`
+table: `name` is informational and `members` is a list of globs
+(`pkg/**`, `apps/*`) evaluated with recursive glob semantics from the
+workspace root. A member is a matched directory holding a
+`Mandela.toml` with a `[package] name`; the workspace root's own
+manifest, when present, makes the root one more member. A pattern
+that matches no package is an error, two members may not share a
+package name, and a member sitting inside another member is an error;
+members sort by package name and every listing is deterministic.
+
+`mandela pkg lock` and `mandela pkg verify` detect a workspace above
+the working directory and switch to the shared mode: one
+`mandela.lock` at the root, one `vendor/` at the root. Each locked
+entry records `member`, the comma-joined list of members that pull it
+in; the same dependency used by two members resolves once, and two
+members needing the same name from different sources fail the lock.
+The lockfile `manifest` hash covers every member's `[dependencies]`
+table, so `verify` flags any member manifest drift, checks each
+member's dependencies against the entry list, verifies vendored
+content by tree hash and keeps the path-dependency freshness rule per
+member. `pkg add`, `init` and per-member manifests keep their
+single-package behavior; adding a dependency inside a member then
+relocks the whole workspace.
+
+`mandela workspace <test|fmt|check> [args...]` runs the tool in every
+member directory in name order: `mandela test` (plus the extra
+arguments), `mandela fmt .` or `mandela check .`. A failing member
+does not stop the others; the summary line counts members and
+failures, and the exit code is 1 when any member failed. The runner
+points child processes at the shared vendor directory through the
+`MANDELA_VENDOR` environment variable, and all three engines (the
+checker, the code generator and the bootstrap interpreter) search
+that directory after the entry directory's own `vendor/`, next to
+`MANDELA_STDLIB`. The same variable works for any single command, so
+`mandela run` inside a member builds and executes against the
+workspace vendor.
+
+### 40.2 `mandela lint`
+
+`mandela lint <file.mnd|dir> [--deny]` reports style and hygiene
+warnings on top of the type checker; warnings never fail the run
+unless `--deny` turns any of them into exit code 1, and files with
+type errors still fail as usual with their errors printed. Over a
+directory it walks every `.mnd` file recursively and prints one
+`=== path ok|fail` line per file plus a
+`linted N files: W warnings, F failed` summary, matching the `check
+dir` layout.
+
+Three rules, all on by default and each switchable from the `[lint]`
+section of the nearest `Mandela.toml` above the linted file (`key =
+false` turns a rule off): `unused-imports`, `naming` and `caps`.
+Unused imports reuse the checker's own warnings: `set_lint_capture`
+keeps the entry module's warnings in a list instead of printing them,
+so `lint` reports `unused import \`x\`` with the same rendered spans
+as the compiler. The naming rule walks top-level declarations:
+`def`, `extern`, macros and `let`/`const` names must be lower snake
+case or UPPER_SNAKE, `struct`, `union`, `enum` and enum variants must
+be CamelCase, leading underscores are exempt, and struct methods are
+held to the function rule. The manifest is looked up once per
+directory per run.
+
+### 40.3 Manifest capabilities
+
+When the manifest declares `[package] caps = [".Fs", ".Net",
+".Process"]`, lint checks every call of a builtin that touches
+outside state: files (`read_file`, `write_file`, `list_dir`,
+`file_size`, `rename_file`, `remove_file`, `file_exists`,
+`dir_exists`, `fd_read`, `fd_write`, `fd_close`) need `.Fs`, network
+(`tcp_*`, `unix_*`, `sock_*`, `poll_*`) need `.Net`, and processes
+(`exec`, `exec_capture`, `spawn`, `pid_kill`, `pipe_pair`, signals,
+shared memory) need `.Process`. A call outside the declared list
+warns at the call site; a capability outside the known set warns at
+the manifest (rendered against the manifest source). Without a
+`caps` declaration the rule stays silent, matching the opt-in,
+non-blocking design: the checker core never rejects a program over
+capabilities.
