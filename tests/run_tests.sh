@@ -624,6 +624,193 @@ else
 fi
 rm -rf "$pkroot"
 
+ldir="$(mktemp -d /tmp/mandela_lint.XXXXXX)"
+mkdir -p "$ldir/sub"
+cat > "$ldir/Mandela.toml" <<'LINT_EOF'
+[package]
+name = "probe"
+version = "0.1.0"
+caps = [".Fs"]
+
+[lint]
+naming = true
+LINT_EOF
+cat > "$ldir/helper.mnd" <<'LINT_EOF'
+def helper_add(a: int, b: int) -> int:
+    return a + b
+LINT_EOF
+cat > "$ldir/bad.mnd" <<'LINT_EOF'
+import helper
+from helper import helper_add
+
+def BadName(x: int) -> int:
+    return helper_add(x, 1)
+LINT_EOF
+cat > "$ldir/sub/net.mnd" <<'LINT_EOF'
+def dial(host: str, port: int) -> int:
+    return tcp_connect(host, port)
+LINT_EOF
+
+lint_out="$(cd "$ldir" && "$ROOT/bin/mandela" lint bad.mnd 2>&1)"
+if printf '%s\n' "$lint_out" | grep -q "warning: unused import \`helper\`" && \
+        printf '%s\n' "$lint_out" | grep -q "def \`BadName\` should be snake_case" && \
+        ! printf '%s\n' "$lint_out" | grep -q "tcp_connect"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL lint: unused import and naming rules"
+    printf '%s\n' "$lint_out"
+fi
+
+if ( cd "$ldir" && "$ROOT/bin/mandela" lint bad.mnd >/dev/null 2>&1 ); then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL lint: warnings must not fail the run without --deny"
+fi
+
+if ( cd "$ldir" && ! "$ROOT/bin/mandela" lint bad.mnd --deny >/dev/null 2>&1 ); then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL lint: --deny turns warnings into a failing exit code"
+fi
+
+lint_out="$(cd "$ldir" && "$ROOT/bin/mandela" lint sub 2>&1)"
+if printf '%s\n' "$lint_out" | grep -q "uses capability .Net which is not declared"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL lint: undeclared capability warning"
+    printf '%s\n' "$lint_out"
+fi
+
+printf '[package]\nname = "probe"\nversion = "0.1.0"\ncaps = [".Fs", ".Db"]\n\n[lint]\nnaming = true\n' \
+    > "$ldir/Mandela.toml"
+lint_out="$(cd "$ldir" && "$ROOT/bin/mandela" lint sub 2>&1)"
+if printf '%s\n' "$lint_out" | grep -q "unknown capability \`.Db\`" && \
+        printf '%s\n' "$lint_out" | grep -q "uses capability .Net"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL lint: unknown capability warning"
+    printf '%s\n' "$lint_out"
+fi
+
+printf '[package]\nname = "probe"\nversion = "0.1.0"\n\n[lint]\nnaming = false\ncaps = false\n' \
+    > "$ldir/Mandela.toml"
+lint_out="$(cd "$ldir" && "$ROOT/bin/mandela" lint bad.mnd 2>&1)"
+if ! printf '%s\n' "$lint_out" | grep -q "should be snake_case" && \
+        printf '%s\n' "$lint_out" | grep -q "unused import"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL lint: [lint] toggles switch the rules off"
+    printf '%s\n' "$lint_out"
+fi
+
+if "$ROOT/bin/mandela" lint "$ROOT/src" >/dev/null 2>&1 && \
+        "$ROOT/bin/mandela" lint "$ROOT/stdlib" >/dev/null 2>&1 && \
+        "$ROOT/bin/mandela" lint "$ROOT/examples" >/dev/null 2>&1; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL lint: the compiler tree lints clean"
+fi
+rm -rf "$ldir"
+
+wsroot="$(mktemp -d /tmp/mandela_ws.XXXXXX)"
+mkdir -p "$wsroot/pkg/core" "$wsroot/apps/cli"
+cat > "$wsroot/Mandela.workspace" <<'WS_EOF'
+[workspace]
+name = "wsprobe"
+members = ["pkg/**", "apps/*"]
+WS_EOF
+cat > "$wsroot/pkg/core/Mandela.toml" <<'WS_EOF'
+[package]
+name = "core"
+version = "0.2.0"
+
+[dependencies]
+WS_EOF
+printf 'def core_twice(x: int) -> int:\n    return x + x\n' > "$wsroot/pkg/core/__init__.mnd"
+cat > "$wsroot/apps/cli/Mandela.toml" <<'WS_EOF'
+[package]
+name = "cli"
+version = "0.1.0"
+
+[dependencies]
+core = { path = "../../pkg/core" }
+WS_EOF
+printf 'from core import core_twice\n\nprint(core_twice(20))\n' > "$wsroot/apps/cli/cli.mnd"
+printf 'print("ws test ok")\n' > "$wsroot/apps/cli/test_ws.mnd"
+
+if ( cd "$wsroot" && "$ROOT/bin/mandela" pkg lock >/dev/null && \
+        grep -q 'member = "cli"' mandela.lock && \
+        [ -f vendor/core/__init__.mnd ] ); then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL workspace: shared lockfile and vendor at the root"
+fi
+
+if ( cd "$wsroot" && "$ROOT/bin/mandela" pkg verify >/dev/null ); then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL workspace: pkg verify over members"
+fi
+
+ws_out="$(cd "$wsroot" && "$ROOT/bin/mandela" workspace check 2>&1)"
+if [ $? -eq 0 ] && printf '%s\n' "$ws_out" | grep -q "=== cli (" && \
+        printf '%s\n' "$ws_out" | grep -q "workspace: 2 member(s), 0 failed"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL workspace: check over members with MANDELA_VENDOR imports"
+    printf '%s\n' "$ws_out"
+fi
+
+ws_out="$(cd "$wsroot" && "$ROOT/bin/mandela" workspace test 2>&1)"
+if printf '%s\n' "$ws_out" | grep -q "workspace: 2 member(s), 0 failed" && \
+        printf '%s\n' "$ws_out" | grep -q "test_ws.mnd"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL workspace: test over members"
+    printf '%s\n' "$ws_out"
+fi
+
+printf 'broken )(\n' > "$wsroot/apps/cli/bad.mnd"
+if ( cd "$wsroot" && ! "$ROOT/bin/mandela" workspace check >/dev/null 2>&1 ); then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL workspace: failing member turns the run red"
+fi
+rm "$wsroot/apps/cli/bad.mnd"
+
+if ( cd "$wsroot" && printf '#x\n' >> vendor/core/__init__.mnd && \
+        ! "$ROOT/bin/mandela" pkg verify >/dev/null 2>&1 && \
+        "$ROOT/bin/mandela" pkg lock >/dev/null && \
+        "$ROOT/bin/mandela" pkg verify >/dev/null ); then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL workspace: tamper detection and relock restore"
+fi
+
+if ( cd "$wsroot/apps/cli" && sed -i '/^core = /d' Mandela.toml && \
+        ! "$ROOT/bin/mandela" pkg verify >/dev/null 2>&1 && \
+        "$ROOT/bin/mandela" pkg lock >/dev/null && \
+        "$ROOT/bin/mandela" pkg verify >/dev/null ); then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL workspace: member manifest freshness and lock from a nested dir"
+fi
+rm -rf "$wsroot"
+
 for f in "$ROOT"/tests/pos/*.mnd; do
     case "$f" in
         *mandelbrot*) continue ;;
