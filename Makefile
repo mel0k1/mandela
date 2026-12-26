@@ -1,6 +1,6 @@
 VERSION ?= 3.3.0
 PREFIX ?= $(HOME)/.local
-LDLIBS ?= -lm $(if $(findstring mingw,$(CC)),-lwinpthread)
+LDLIBS ?= -lm $(if $(findstring mingw,$(CC)),-Wl,-Bstatic,-lwinpthread,-Bdynamic)
 
 .PHONY: all bootstrap reference test bench bench-baseline install uninstall release version clean
 
