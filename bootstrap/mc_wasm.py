@@ -2,6 +2,8 @@
 
 import struct
 
+import mc_rt
+
 MAGIC = b"\x00asm\x01\x00\x00\x00"
 
 RO_BASE = 64
@@ -34,8 +36,8 @@ LOCALS = [(1, I_I64), (1, I_I32), (1, I_I32), (6, I_I64)]
 
 I64_BIN = {"add": 0x7C, "sub": 0x7D, "mul": 0x7E, "div": 0x7F, "rem": 0x81,
            "and": 0x83, "or": 0x84, "xor": 0x85}
-SHIFT_IMM = {"shl": 0x86, "shr": 0x87, "sar": 0x88}
-SHIFT_VAR = {"shlv": 0x86, "shrv": 0x87, "sarv": 0x88}
+SHIFT_IMM = {"shl": 0x86, "shr": 0x88, "sar": 0x87}
+SHIFT_VAR = {"shlv": 0x86, "shrv": 0x88, "sarv": 0x87}
 F64_BIN = {"fadd": 0xA0, "fsub": 0xA1, "fmul": 0xA2, "fdiv": 0xA3}
 INT_CC = {"e": 0x51, "ne": 0x52, "l": 0x53, "b": 0x54, "g": 0x55, "a": 0x56,
           "le": 0x57, "be": 0x58, "ge": 0x59, "ae": 0x5A}
@@ -350,6 +352,8 @@ class Emitter:
         o.append(0x87)
         o.append(0x7C)
         self.lget(sb)
+        self.lconst(32)
+        o.append(0x87)
         o.append(0x7C)
         self.eset(o, hi)
         self.eget(o, a)
@@ -665,7 +669,7 @@ def layout(ro, gsize):
     while off % 8:
         off += 1
     rt_data = off
-    off += RT_DATA_SIZE
+    off += RT_DATA_SIZE + mc_rt.RT_SCRATCH
     mnd_g = off
     off += gsize
     stack_top = ((off + 15) // 16) * 16 + STACK_BYTES
