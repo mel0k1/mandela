@@ -1469,5 +1469,39 @@ DRVEOF
     rm -rf "$libdir"
 fi
 
+if python3 -c "import wasmtime" 2>/dev/null; then
+    wtmp="$(mktemp -d /tmp/mandela_wasm.XXXXXX)"
+    trap 'rm -rf "$wtmp"' EXIT
+    wpass=0; wskip=0
+    for f in "$ROOT"/tests/pos/*.mnd; do
+        exp="$f.out"
+        [ -e "$exp" ] || continue
+        wbin="$wtmp/$(basename "$f" .mnd).wasm"
+        if ! wbuild="$("$ROOT/bin/mandela" build --backend native --target wasm32-wasi "$f" -o "$wbin" 2>&1)"; then
+            if printf '%s' "$wbuild" | grep -q "not supported"; then
+                wskip=$((wskip + 1))
+                continue
+            fi
+            fail=$((fail + 1))
+            echo "FAIL wasm build: $f"
+            printf '%s\n' "$wbuild" | tail -3
+            continue
+        fi
+        if wout="$(python3 "$ROOT/scripts/wasm_run.py" "$wbin" 2>&1)" && [ "$wout" = "$(cat "$exp")" ]; then
+            wpass=$((wpass + 1))
+        else
+            fail=$((fail + 1))
+            echo "FAIL wasm run: $f"
+            echo "--- expected ---"
+            head -6 "$exp"
+            echo "--- got ---"
+            printf '%s\n' "$wout" | head -6
+        fi
+        rm -f "$wbin"
+    done
+    echo "wasm leg: $wpass passed, $wskip skipped"
+    pass=$((pass + wpass))
+fi
+
 echo "passed: $pass, failed: $fail"
 [ "$fail" -eq 0 ]
