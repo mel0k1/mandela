@@ -1,0 +1,45 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  archives:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            arch: x86-64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+    name: ${{ matrix.arch }} archive
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc python3
+
+      - name: build and archive
+        id: rel
+        run: |
+          make bootstrap
+          relver="$("$PWD/build/mandela-bin" version | sed 's/^Mandela v//; s/ .*//')"
+          make release VERSION="$relver"
+          echo "ver=$relver" >> "$GITHUB_OUTPUT"
+          ls -la dist/
+
+      - name: attach archive to the release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          files: dist/mandela-v*.tar.gz
