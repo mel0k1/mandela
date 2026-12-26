@@ -2597,3 +2597,49 @@ under wine, then a built program compiled from the emitted C and run
 under wine. wasm32 stays deferred: the direct backend emits machine
 code, and a WASI toolchain would only serve the C backend, which the
 roadmap tracks as a separate candidate.
+
+## 39. The directory map and machine-code lists (v3.1.0)
+
+### 39.1 `mandela map`
+
+`mandela map <file.mnd|dir> [-o out.md] [--docs]` prints a compact
+outline: one line per top-level declaration in source order. A struct
+line carries its type parameters, indented field lines and indented
+method signatures; a union line carries indented variants; an enum
+carries variants with payload parentheses; `const` and `let` lines
+carry the annotated type, `let mut` keeps the `mut`; `def` and
+`extern` lines reuse the docgen signature form; macros carry their
+parameter list. `--docs` appends one indented `>` line under each
+documented declaration with the first line of its `##` block, and one
+`>` line under the file header with the first line of the `##!` module
+doc; declarations without docs and undocumented files stay silent.
+Over a directory, files sort by name, `__init__.mnd` is skipped, and
+the output starts with `# <dirname>` followed by `## <basename>`
+sections; a single file starts with `# <basename>`. Two runs on the
+same input are byte-identical. `map` never type-checks: it reads the
+syntax tree only, so an outline works on files the checker rejects.
+
+### 39.2 `list[int]` in the direct machine backend
+
+The freestanding backend (`mandela build --backend native`, ELF with
+direct syscalls, no libc and no C compiler) now lowers `list[int]`:
+literals, `len`, index read and element assignment, `push`, `pop`,
+`for` over a list, and lists as function parameters and return
+values. A list value is one slot holding a pointer to a header
+`{len, cap, items}` carved from the bump allocator; `push` doubles
+the capacity starting at four and copies the old slots; `pop` returns
+the last element and shrinks `len`. Evaluation order matches the C
+backend: base, key, then value. `for` snapshots the length once and
+fetches elements live from the header each iteration, so `push`
+inside the loop appends beyond the snapshot without changing its
+trip count, exactly like `mnd_iter_len` in the C runtime. Panics keep
+the C-backend texts byte-for-byte: `index out of bounds: the len is N
+but the index is I` (negative or past-the-end) and `pop from an empty
+list`, exit code 101. The fix also resurrects `rt_panic_index`, whose
+old code folded absolute addresses while gluing the message and had
+never been reached by a test leg. Everything outside this subset
+(dict, structs, match, for-pairs, imports, closures, fn values,
+`Result`) is still rejected with the backend's clear "not supported"
+message and stays on the C backend; the acceptance legs run the same
+program through the interpreter and the freestanding build and
+require identical output, plus an aarch64 cross build.

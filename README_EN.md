@@ -10,8 +10,8 @@ English | [Русский](README.md)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/mel0k1/mandela/actions/workflows/ci.yml/badge.svg)](https://github.com/mel0k1/mandela/actions/workflows/ci.yml)
-[![Stage](https://img.shields.io/badge/stage-v3.0%20tasks%20derive-blue.svg)]()
-[![Tests](https://img.shields.io/badge/tests-655%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v3.1%20map%20mc%20lists-blue.svg)]()
+[![Tests](https://img.shields.io/badge/tests-672%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -122,6 +122,7 @@ code list lives in the [specification](spec/SPEC.md).
 ./bin/mandela fmt -w file.mnd            # formatter (--check for CI)
 ./bin/mandela test .                     # test runner: --list, --filter, --last
 ./bin/mandela doc stdlib                 # Markdown reference from ## docs
+./bin/mandela map stdlib                 # compact outline of a directory (--docs)
 ./bin/mandela lsp                        # LSP: diagnostics, hover, definition, completion
 ./bin/mandela pkg init                   # packages: Mandela.toml, lockfile, vendoring
 ```
@@ -171,7 +172,8 @@ output must match.
 
 The backend lowers the AST to a self-contained intermediate source that
 `cc` compiles with `-O2`; there is also a direct ELF emitter
-(x86-64/ARM64) with no external toolchain. `run` and `build` cache
+(x86-64/ARM64) with no external toolchain - `--backend native`, no libc,
+scalars plus `list[int]`. `run` and `build` cache
 binaries keyed by sha256 of sources and toolchain. `export def` gives
 functions C signatures, `--emit lib` builds a shared library loadable
 from C and Python via `dlopen`. Panics print a Mandela call stack, the
@@ -189,12 +191,13 @@ after that, only add-ons.
 | --- | --- |
 | v2.5 | stdlib: `toml`, `path`, `iter`, `chan`, `proptest`; runner: `--list`, name filter, `--last` - done |
 | v3.0 | `tasks` (scope, race, timeout, cancellation), `@derive`, the incremental checker and `check dir`, the Windows target - done; wasm32 deferred |
-| v3.1+ | Candidates: methods and fn params through generics, the deterministic scheduler, the package index, `mandela map`, JSON derive |
+| v3.1 | `mandela map` (module and directory outline, `--docs`), `list[int]` in the direct backend - done |
+| v3.2+ | Candidates: monorepo workspace, manifest capabilities, `mandela lint`, wasm32 via our own emitter, JSON derive, methods through generics |
 
 ## Development
 
 ```bash
-make test        # 655 legs: positive (two engines), negative, panics,
+make test        # 672 legs: positive (two engines), negative, panics,
                  # modules, toolchain, targets, engine parity, self-build
 make reference   # the Python host must emit the same C as the native compiler
 make bench       # timings: self-build, reference compile, both engines

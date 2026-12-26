@@ -10,8 +10,8 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/mel0k1/mandela/actions/workflows/ci.yml/badge.svg)](https://github.com/mel0k1/mandela/actions/workflows/ci.yml)
-[![Stage](https://img.shields.io/badge/stage-v3.0%20tasks%20derive-blue.svg)]()
-[![Tests](https://img.shields.io/badge/tests-655%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v3.1%20map%20mc%20lists-blue.svg)]()
+[![Tests](https://img.shields.io/badge/tests-672%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -122,6 +122,7 @@ error[E0308]: mismatched types: expected `int`, found `str`
 ./bin/mandela fmt -w file.mnd            # форматтер (--check для CI)
 ./bin/mandela test .                     # тест-раннер: --list, --filter, --last
 ./bin/mandela doc stdlib                 # Markdown-справка из ##-док
+./bin/mandela map stdlib                 # компактный план каталога (--docs)
 ./bin/mandela lsp                        # LSP: диагностики, hover, definition, completion
 ./bin/mandela pkg init                   # пакеты: Mandela.toml, lockfile, vendoring
 ```
@@ -188,12 +189,13 @@ C-сигнатуры, `--emit lib` строит разделяемую библ�
 | --- | --- |
 | v2.5 | stdlib: `toml`, `path`, `iter`, `chan`, `proptest`; раннер: `--list`, фильтр, `--last` - готово |
 | v3.0 | `tasks` (scope, race, таймаут, отмена), `@derive`, инкрементальный чекер и `check dir`, цель Windows - готово; wasm32 отложен |
-| v3.1 и дальше | Кандидаты: методы и fn-параметры сквозь дженерики, детерминированный планировщик конкуренции, пакетный индекс, `mandela map`, JSON-derive |
+| v3.1 | `mandela map` (план модуля и каталога, `--docs`), `list[int]` в прямом бэкенде - готово |
+| v3.2 и дальше | Кандидаты: workspace для монорепо, capabilities в манифесте, `mandela lint`, wasm32 своим эмиттером, JSON-derive, методы сквозь дженерики |
 
 ## Разработка
 
 ```bash
-make test        # 655 лег: позитивные (два движка), негативные, паники,
+make test        # 672 лег: позитивные (два движка), негативные, паники,
                  # модули, тулчейн, цели, паритет движков, самосборка
 make reference   # питон-хостинг обязан выдать тот же C, что и нативный компилятор
 make bench       # замеры: самосборка, компиляция эталона, оба движка
