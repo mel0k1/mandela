@@ -10,7 +10,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/mel0k1/mandela/actions/workflows/ci.yml/badge.svg)](https://github.com/mel0k1/mandela/actions/workflows/ci.yml)
-[![Stage](https://img.shields.io/badge/stage-v3.3%20wasm32-blue.svg)]()
+[![Stage](https://img.shields.io/badge/stage-v3.4%20wasm32-blue.svg)]()
 [![Tests](https://img.shields.io/badge/tests-700%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
@@ -194,7 +194,13 @@ C-сигнатуры, `--emit lib` строит разделяемую библ�
 | v3.1 | `mandela map` (план модуля и каталога, `--docs`), `list[int]` в прямом бэкенде - готово |
 | v3.2 | `Mandela.workspace` (общий lockfile, vendor на корень), `mandela workspace test/fmt/check`, `mandela lint` (импорты, имена, caps в манифесте) - готово |
 | v3.3 | wasm32-wasi своим эмиттером (`mc_wasm.py`, без WASI-тулчейна), раннер и CI-лега - готово |
-| v3.4 и дальше | Кандидаты: JSON-derive, методы сквозь дженерики, tree-sitter-грамматика, печать f64 в прямом бэкенде, архивы релиза в CI |
+| v3.5 | Дифференциальный генератор программ: лега с абсолютным оракулом (semantic reification) |
+| v3.6 | Типизированные мутации: pos→neg с предсказанием E-кода, pos→pos с байт-паритетом |
+| v3.7 | TRUST.md: доверенная база и границы; стабильность валидности в COMPAT.md |
+| v3.8 | Долги бэкендов: печать f64 на wasm32, dict[int] в прямом бэкенде |
+| v3.9 | Оптимизации замыканий перед C-бэкендом (плоские замыкания, FCC) |
+| v4.0 | Ядро: мономорфизация, снятие §30 (fn-параметры и методы сквозь дженерики) |
+| и дальше | Кандидаты: JSON-derive, tree-sitter-грамматика, детерминированный планировщик, пакетный индекс |
 
 ## Разработка
 
