@@ -1469,6 +1469,27 @@ DRVEOF
     rm -rf "$libdir"
 fi
 
+if command -v python3 >/dev/null 2>&1; then
+    dpass=0
+    for cfg in "5150 10 24" "2026 10 30"; do
+        dseed="${cfg%% *}"
+        drest="${cfg#* }"
+        dcount="${drest%% *}"
+        dstmts="${drest#* }"
+        if dout="$(python3 "$ROOT/scripts/diffgen.py" --seed "$dseed" --count "$dcount" --stmts "$dstmts" --quiet 2>&1)"; then
+            dpass=$((dpass + dcount))
+        else
+            dfail="$(printf '%s\n' "$dout" | tail -1 | sed -n 's/.*fail=\([0-9]*\).*/\1/p')"
+            [ -n "$dfail" ] || dfail=1
+            fail=$((fail + dfail))
+            echo "FAIL diffgen leg (seed $dseed): $dfail programs diverged from the oracle"
+            printf '%s\n' "$dout" | tail -6
+        fi
+    done
+    echo "diffgen leg: $dpass programs, oracle-checked on both engines"
+    pass=$((pass + dpass))
+fi
+
 if python3 -c "import wasmtime" 2>/dev/null; then
     wtmp="$(mktemp -d /tmp/mandela_wasm.XXXXXX)"
     trap 'rm -rf "$wtmp"' EXIT

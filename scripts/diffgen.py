@@ -674,6 +674,7 @@ def main():
     ap.add_argument("--bin", default=None)
     ap.add_argument("--dir", default=None)
     ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
 
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -712,7 +713,8 @@ def main():
                           "), artifacts in " + outdir))
         else:
             ok += 1
-            print("ok   prog_%03d" % i)
+            if not args.quiet:
+                print("ok   prog_%03d" % i)
     print("diffgen: seed=%d count=%d stmts=%d ok=%d fail=%d" %
           (args.seed, args.count, args.stmts, ok, len(fails)))
     for i, msg in fails:
