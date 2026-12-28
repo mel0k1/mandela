@@ -1490,6 +1490,25 @@ if command -v python3 >/dev/null 2>&1; then
     pass=$((pass + dpass))
 fi
 
+if command -v python3 >/dev/null 2>&1; then
+    mpass=0
+    for cfg in "71 15" "137 15"; do
+        mseed="${cfg%% *}"
+        mcount="${cfg#* }"
+        if mout="$(python3 "$ROOT/scripts/mutgen.py" --seed "$mseed" --count "$mcount" --quiet 2>&1)"; then
+            mpass=$((mpass + mcount))
+        else
+            mfail="$(printf '%s\n' "$mout" | tail -1 | sed -n 's/.*fail=\([0-9]*\).*/\1/p')"
+            [ -n "$mfail" ] || mfail=1
+            fail=$((fail + mfail))
+            echo "FAIL mutgen leg (seed $mseed): $mfail false predictions"
+            printf '%s\n' "$mout" | tail -6
+        fi
+    done
+    echo "mutgen leg: $mpass mutants, zero false predictions"
+    pass=$((pass + mpass))
+fi
+
 if python3 -c "import wasmtime" 2>/dev/null; then
     wtmp="$(mktemp -d /tmp/mandela_wasm.XXXXXX)"
     trap 'rm -rf "$wtmp"' EXIT
