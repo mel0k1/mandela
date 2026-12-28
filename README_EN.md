@@ -10,8 +10,8 @@ English | [Русский](README.md)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/mel0k1/mandela/actions/workflows/ci.yml/badge.svg)](https://github.com/mel0k1/mandela/actions/workflows/ci.yml)
-[![Stage](https://img.shields.io/badge/stage-v3.4%20wasm32-blue.svg)]()
-[![Tests](https://img.shields.io/badge/tests-699%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v3.5%20wasm32-blue.svg)]()
+[![Tests](https://img.shields.io/badge/tests-718%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -196,7 +196,7 @@ after that, only add-ons.
 | v3.1 | `mandela map` (module and directory outline, `--docs`), `list[int]` in the direct backend - done |
 | v3.2 | `Mandela.workspace` (shared lockfile, root-level vendor), `mandela workspace test/fmt/check`, `mandela lint` (imports, names, manifest caps) - done |
 | v3.3 | wasm32-wasi via our own emitter (`mc_wasm.py`, no WASI toolchain), a runner and a CI leg - done |
-| v3.5 | Differential program generator: a suite leg with an absolute oracle (semantic reification) |
+| v3.5 | Differential program generator: a suite leg with an absolute oracle (semantic reification) - done |
 | v3.6 | Typed mutations: pos→neg with predicted error codes, pos→pos with byte parity |
 | v3.7 | TRUST.md: trusted base and boundaries; validity stability in COMPAT.md |
 | v3.8 | Backend debts: f64 printing on wasm32, dict[int] in the direct backend |
@@ -207,7 +207,7 @@ after that, only add-ons.
 ## Development
 
 ```bash
-make test        # 699 legs: positive (two engines), negative, panics,
+make test        # 718 legs: positive (two engines), negative, panics,
                  # modules, toolchain, targets, engine parity, self-build
 make reference   # the Python host must emit the same C as the native compiler
 make bench       # timings: self-build, reference compile, both engines
