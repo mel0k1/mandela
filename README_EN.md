@@ -10,7 +10,7 @@ English | [Русский](README.md)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/mel0k1/mandela/actions/workflows/ci.yml/badge.svg)](https://github.com/mel0k1/mandela/actions/workflows/ci.yml)
-[![Stage](https://img.shields.io/badge/stage-v3.6%20wasm32-blue.svg)]()
+[![Stage](https://img.shields.io/badge/stage-v3.7%20wasm32-blue.svg)]()
 [![Tests](https://img.shields.io/badge/tests-748%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
@@ -186,8 +186,8 @@ function map lives in the ELF section `.mndmap`, `--debug` builds with
 
 The plan with a state audit and acceptance criteria is in
 [ROADMAP.md](ROADMAP.md). The core is frozen since 2.0 (compatibility in
-[COMPAT.md](COMPAT.md), migration notes in [MIGRATION.md](MIGRATION.md));
-after that, only add-ons.
+[COMPAT.md](COMPAT.md), migration notes in [MIGRATION.md](MIGRATION.md),
+the trusted base in [TRUST.md](TRUST.md)); after that, only add-ons.
 
 | Version | Plan |
 | --- | --- |
@@ -198,7 +198,7 @@ after that, only add-ons.
 | v3.3 | wasm32-wasi via our own emitter (`mc_wasm.py`, no WASI toolchain), a runner and a CI leg - done |
 | v3.5 | Differential program generator: a suite leg with an absolute oracle (semantic reification) - done |
 | v3.6 | Typed mutations: pos→neg with predicted error codes, pos→pos with byte parity - done |
-| v3.7 | TRUST.md: trusted base and boundaries; validity stability in COMPAT.md |
+| v3.7 | TRUST.md: trusted base and boundaries; validity stability in COMPAT.md - done |
 | v3.8 | Backend debts: f64 printing on wasm32, dict[int] in the direct backend |
 | v3.9 | Closure optimizations ahead of the C backend (flat closures, FCC) |
 | v4.0 | Core: monomorphization, lifting §30 (fn params and methods through generics) |
