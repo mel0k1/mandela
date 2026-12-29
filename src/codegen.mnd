@@ -401,6 +401,11 @@ let mut cg_lam_n = 0
 let mut cg_need_skip: dict[str, bool] = {}
 let mut cg_lam_queue: list[list[str]] = []
 let mut cg_fn_arity: dict[str, int] = {}
+let mut cg_wk: dict[str, str] = {}
+let mut cg_last_lam_cname = ""
+let mut cg_last_lam_k = 0
+let mut cg_last_lam_env = ""
+let mut cg_cur_fn_body: list[Node] = []
 let mut cg_enums: list[str] = []
 let mut cg_enummap: dict[str, str] = {"Result": "mnd_def_Result|Ok,Err|1,1"}
 let mut cg_struct_fields: dict[str, str] = {}
@@ -701,12 +706,26 @@ def cg_stmt(node: Node, out: list[str]):
         push(out, "mnd_trace_line(" + str(node.line) + ");")
     let tag = node.tag
     if tag == "let" or tag == "const":
+        let is_global = len(cg_scopes) == 1 and cg_globals.has(node.s1)
+        let want_wk = (not is_global) and node.x.tag == "fnexpr" and cg_wk_scan_ok(node.s1)
         let val = cg_expr(node.x)
-        if len(cg_scopes) == 1 and cg_globals.has(node.s1):
+        if is_global:
             push(out, cg_global_name(cg_globals[node.s1]) + " = " + val + ";")
         else:
             let cname = cg_declare(node.s1)
-            push(out, "MndValue " + cname + " = " + val + ";")
+            if want_wk and cg_last_lam_cname != "":
+                if cg_last_lam_env == "NULL":
+                    push(out, "MndValue " + cname + " = " + val + ";")
+                    cg_wk[cname] = cg_last_lam_cname + "|" + str(cg_last_lam_k) + "|NULL"
+                else:
+                    let wenv = cg_newname("cl_wk")
+                    push(out, "MndValue **" + wenv + " = " + cg_last_lam_env + ";")
+                    push(out,
+                        "MndValue " + cname + " = mnd_fn_val(" + cg_last_lam_cname + ", " + wenv + ", " + str(
+                        cg_last_lam_k) + ");")
+                    cg_wk[cname] = cg_last_lam_cname + "|" + str(cg_last_lam_k) + "|" + wenv
+            else:
+                push(out, "MndValue " + cname + " = " + val + ";")
     elif tag == "assign":
         cg_assign(node, out)
     elif tag == "expr":
@@ -1001,6 +1020,13 @@ def cg_value_call(cv: str, name: str, es: list[str]) -> str:
         arr = "(const MndValue[]){" + cg_join(cg_temps_out, ", ") + "}"
     return "({ " + pre + " mnd_call_value(" + cvv + ", " + cg_c_str_lit(name) + ", " + str(len(
         es)) + ", " + arr + "); })"
+
+def cg_wk_call(cname: str, cenv: str, es: list[str]) -> str:
+    if len(es) == 0:
+        return cname + "(" + cenv + ", 0, NULL)"
+    let pre = cg_temps(es)
+    return "({ " + pre + " " + cname + "(" + cenv + ", " + str(len(
+        es)) + ", (const MndValue[]){" + cg_join(cg_temps_out, ", ") + "}); })"
 
 def cg_module_ref(node: Node) -> int:
     if node.tag == "var":
@@ -1644,6 +1670,9 @@ def cg_gen_call(node: Node) -> str:
         return cg_gen_ext_call(cg_ext_find(name), es)
     let cv = cg_lookup_scope(name)
     if cv != "":
+        if cg_wk.has(cv):
+            let wkp = split(cg_wk[cv], "|")
+            return cg_wk_call(wkp[0], wkp[2], es)
         return cg_value_call(cv, name, es)
     if cg_globals.has(name):
         let b = cg_globals[name]
@@ -1835,6 +1864,93 @@ def cg_need_expr(e: Node, bound: dict[str, bool], out: dict[str, bool]):
             inner[p.a] = true
         cg_need_stmts(e.xs, inner, out)
 
+def cg_wk_expr_ok(e: Node, nm: str) -> bool:
+    if e == nil:
+        return true
+    let t = e.tag
+    if t == "var":
+        return e.s1 != nm
+    if t == "call":
+        if e.x.tag == "var" and e.x.s1 == nm:
+            for a in e.xs:
+                if not cg_wk_expr_ok(a, nm):
+                    return false
+            return true
+        if not cg_wk_expr_ok(e.x, nm):
+            return false
+        for a in e.xs:
+            if not cg_wk_expr_ok(a, nm):
+                return false
+        return true
+    if t == "fnexpr":
+        return true
+    if t == "bin" or t == "index":
+        return cg_wk_expr_ok(e.x, nm) and cg_wk_expr_ok(e.y, nm)
+    if t == "un" or t == "question" or t == "field":
+        return cg_wk_expr_ok(e.x, nm)
+    if t == "list":
+        for x in e.xs:
+            if not cg_wk_expr_ok(x, nm):
+                return false
+        return true
+    if t == "dict":
+        for kv in e.ps:
+            if not cg_wk_expr_ok(kv.k, nm) or not cg_wk_expr_ok(kv.v, nm):
+                return false
+        return true
+    if t == "slit":
+        for f in e.ps:
+            if not cg_wk_expr_ok(f.v, nm):
+                return false
+        return true
+    return true
+
+def cg_wk_stmts_ok(stmts: list[Node], nm: str) -> bool:
+    for s in stmts:
+        let t = s.tag
+        if t == "let" or t == "const":
+            if not cg_wk_expr_ok(s.x, nm):
+                return false
+        elif t == "assign":
+            if not cg_wk_expr_ok(s.x, nm) or not cg_wk_expr_ok(s.y, nm):
+                return false
+        elif t == "expr" or t == "defer":
+            if not cg_wk_expr_ok(s.x, nm):
+                return false
+        elif t == "return":
+            if s.x != nil and not cg_wk_expr_ok(s.x, nm):
+                return false
+        elif t == "if":
+            for br in s.xs:
+                if not cg_wk_expr_ok(br.x, nm) or not cg_wk_stmts_ok(br.xs, nm):
+                    return false
+            if s.y != nil and not cg_wk_stmts_ok(s.y.xs, nm):
+                return false
+        elif t == "while":
+            if not cg_wk_expr_ok(s.x, nm) or not cg_wk_stmts_ok(s.xs, nm):
+                return false
+        elif t == "for":
+            if not cg_wk_expr_ok(s.x, nm) or not cg_wk_stmts_ok(s.xs, nm):
+                return false
+        elif t == "forpair":
+            if not cg_wk_expr_ok(s.x, nm) or not cg_wk_stmts_ok(s.xs, nm):
+                return false
+        elif t == "match":
+            if not cg_wk_expr_ok(s.x, nm):
+                return false
+            for c in s.xs:
+                if not cg_wk_expr_ok(c.x, nm) or not cg_wk_expr_ok(c.y, nm):
+                    return false
+                if not cg_wk_stmts_ok(c.xs, nm):
+                    return false
+        elif t == "unsafe":
+            if not cg_wk_stmts_ok(s.xs, nm):
+                return false
+    return true
+
+def cg_wk_scan_ok(nm: str) -> bool:
+    return cg_wk_stmts_ok(cg_cur_fn_body, nm)
+
 def cg_gen_fnexpr(node: Node) -> str:
     let params = node.ps
     let body = node.xs
@@ -1894,8 +2010,11 @@ def cg_gen_fnexpr(node: Node) -> str:
     cg_fn_defers = []
     let saved_trace = cg_trace
     cg_trace = false
+    let saved_fnbody = cg_cur_fn_body
+    cg_cur_fn_body = body
     for s in body:
         cg_stmt(s, lam_body)
+    cg_cur_fn_body = saved_fnbody
     cg_emit_defers(lam_body)
     push(lam_body, "    return mnd_nil_v();")
     push(lam_body, "}")
@@ -1904,18 +2023,29 @@ def cg_gen_fnexpr(node: Node) -> str:
     cg_pop_scope()
     let k = len(params)
     if ncaps == 0:
+        cg_last_lam_cname = cname
+        cg_last_lam_k = k
+        cg_last_lam_env = "NULL"
         return "mnd_fn_val(" + cname + ", NULL, " + str(k) + ")"
-    let mut parts: list[str] = ["({ MndValue **cl_e = mnd_alloc(sizeof(MndValue *) * " + str(
-        ncaps) + ");"]
+    let mut parts: list[str] = [
+        "({ MndValue *cl_s = (MndValue *)mnd_alloc(sizeof(MndValue) * " + str(len(
+        caps)) + " + sizeof(MndValue *) * " + str(ncaps) + ");"]
+    push(parts, " MndValue **cl_e = (MndValue **)(cl_s + " + str(len(caps)) + ");")
     let mut ci = 0
+    let mut sj = 0
     for cap in caps:
         let cp = split(cap, " ")
-        push(parts, " cl_e[" + str(ci) + "] = mnd_box(" + cg_val_of(cp[1]) + ");")
+        push(parts, " cl_e[" + str(ci) + "] = &cl_s[" + str(sj) + "]; cl_s[" + str(
+            sj) + "] = " + cg_val_of(cp[1]) + ";")
         ci = ci + 1
+        sj = sj + 1
     for cap in mutcaps:
         let cp = split(cap, " ")
         push(parts, " cl_e[" + str(ci) + "] = &" + cg_val_of(cp[1]) + ";")
         ci = ci + 1
+    cg_last_lam_cname = cname
+    cg_last_lam_k = k
+    cg_last_lam_env = cg_join(parts, "") + " cl_e; })"
     push(parts, " mnd_fn_val(" + cname + ", cl_e, " + str(k) + "); })")
     return cg_join(parts, "")
 
@@ -1986,8 +2116,11 @@ def cg_gen_fn(uidx: int, f: Node, sname: str):
         push(cg_bodies, "    " + d)
     let saved_defers = cg_fn_defers
     cg_fn_defers = []
+    let saved_fnbody = cg_cur_fn_body
+    cg_cur_fn_body = body
     for s in body:
         cg_stmt(s, cg_bodies)
+    cg_cur_fn_body = saved_fnbody
     cg_emit_defers(cg_bodies)
     if cg_trace:
         push(cg_bodies, "mnd_trace_exit();")
@@ -2497,6 +2630,8 @@ def cg_emit_split(dir: str):
 
 def emit_entry(path: str):
     cg_entry_path = path
+    cg_wk = {}
+    cg_cur_fn_body = []
     cg_load_entry(path)
     let oitems: list[list[Node]] = []
     let onames: list[str] = []
