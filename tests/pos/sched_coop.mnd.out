@@ -1,0 +1,7 @@
+2
+100
+2
+50
+Result.Ok(11)
+Result.Ok(7)
+Result.Err("timeout")

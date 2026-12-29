@@ -1,0 +1,49 @@
+import tasks
+
+def fast() -> int:
+    return 11
+
+def slowish() -> int:
+    let end = mono_millis() + 300
+    while mono_millis() < end:
+        if mono_millis() >= end:
+            break
+    return 22
+
+def bump(a: Atomic) -> nil:
+    let mut i = 0
+    while i < 50:
+        atomic_add(a, 1)
+        i = i + 1
+    return
+
+def bump2(m: Mutex, a: Atomic) -> nil:
+    let mut i = 0
+    while i < 25:
+        unsafe:
+            mutex_lock(m)
+        atomic_add(a, 1)
+        unsafe:
+            mutex_unlock(m)
+        i = i + 1
+    return
+
+def main():
+    let sc = tasks.task_scope()
+    let a = atomic_new(0)
+    tasks.task_go(sc, fn() -> nil: return bump(a))
+    tasks.task_go(sc, fn() -> nil: return bump(a))
+    print(tasks.task_wait(sc))
+    print(atomic_get(a))
+    let sc2 = tasks.task_scope()
+    let b = atomic_new(0)
+    let mx = mutex_new()
+    tasks.task_go(sc2, fn() -> nil: return bump2(mx, b))
+    tasks.task_go(sc2, fn() -> nil: return bump2(mx, b))
+    print(tasks.task_wait(sc2))
+    print(atomic_get(b))
+    print(tasks.task_race_int([fn() -> int: return fast(), fn() -> int: return slowish()]))
+    print(tasks.task_timeout_int(fn() -> int: return 7, 2000))
+    print(tasks.task_timeout_int(fn() -> int: return slowish(), 40))
+
+main()
