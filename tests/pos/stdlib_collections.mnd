@@ -1,5 +1,14 @@
 import collections
 
+let nums = [5, 3, 8, 1, 2]
+
+def down(a: int, b: int) -> int:
+    return b - a
+
+def is_odd(x: int) -> bool:
+    return x % 2 == 1
+
+
 let mut h = collections.heap_min_int()
 collections.heap_push_int(h, 5)
 collections.heap_push_int(h, 1)
@@ -56,3 +65,21 @@ print(collections.any_int([1, 2], fn(x: int) -> bool:
 print(collections.all_str(["ab", "abc"], fn(w: str) -> bool:
     return w.starts_with("a")
 ))
+
+print(collections.sort_by[int](nums, down))
+print(collections.sort_by[int](nums, collections.cmp_int_asc))
+print(collections.min_by[int](nums, down))
+print(collections.max_by[int](nums, down))
+print(collections.any[int](nums, is_odd))
+print(collections.all[int](nums, is_odd))
+let h = collections.heap_new[int](collections.cmp_int_asc)
+collections.heap_push[int](h, 7)
+collections.heap_push[int](h, 2)
+collections.heap_push[int](h, 9)
+print(collections.heap_pop[int](h))
+print(collections.heap_pop[int](h))
+print(collections.heap_size[int](h))
+let hs = collections.heap_new[str](collections.cmp_str_desc)
+collections.heap_push[str](hs, "beta")
+collections.heap_push[str](hs, "alpha")
+print(collections.heap_pop[str](hs))
