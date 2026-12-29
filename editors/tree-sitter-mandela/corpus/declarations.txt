@@ -1,0 +1,608 @@
+==================
+Function and variable declarations
+==================
+
+let x = 10
+let mut count = 0
+let ratio: f64 = 2.5
+let mut names: list[str] = ["a", "b"]
+const SIZE = 10
+const GREETING: str = "hi" + str(7)
+
+def add(a: int, b: int) -> int:
+    return a + b
+
+def noop():
+    return
+
+def bump(mut self, by: int):
+    self.total = self.total + by
+
+---
+
+(module
+  (let_declaration
+    name: (identifier)
+    value: (integer))
+  (let_declaration
+    name: (identifier)
+    value: (integer))
+  (let_declaration
+    name: (identifier)
+    type: (type
+      (primitive_type))
+    value: (float))
+  (let_declaration
+    name: (identifier)
+    type: (type
+      (generic_type
+        name: (identifier)
+        (type_arguments
+          (type_argument
+            (type
+              (primitive_type))))))
+    value: (list
+      (string)
+      (string)))
+  (const_declaration
+    name: (identifier)
+    value: (integer))
+  (const_declaration
+    name: (identifier)
+    type: (type
+      (primitive_type))
+    value: (binary_expression
+      left: (string)
+      right: (call
+        function: (identifier)
+        arguments: (arguments
+          (integer)))))
+  (function_definition
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type
+          (primitive_type)))
+      (parameter
+        name: (identifier)
+        type: (type
+          (primitive_type))))
+    return_type: (type
+      (primitive_type))
+    body: (block
+      (return_statement
+        (binary_expression
+          left: (identifier)
+          right: (identifier)))))
+  (function_definition
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (return_statement)))
+  (function_definition
+    name: (identifier)
+    parameters: (parameters
+      (parameter)
+      (parameter
+        name: (identifier)
+        type: (type
+          (primitive_type))))
+    body: (block
+      (assignment
+        left: (lvalue
+          (identifier)
+          (identifier))
+        right: (binary_expression
+          left: (field_expression
+            (identifier)
+            field: (identifier))
+          right: (identifier))))))
+
+==================
+Imports, macros and extern
+==================
+
+import parser
+import util.helper
+import util.helper as h
+from parser import parse
+from util.nums import double as d2
+from geom import Point as P
+
+macro sq(x) = x * x
+
+let n = sq!(6)
+
+extern def strlen(s: str) -> int
+extern def getenv(name: str) -> str
+
+---
+
+(module
+  (import_statement
+    module: (identifier))
+  (import_statement
+    module: (identifier)
+    module: (identifier))
+  (import_statement
+    module: (identifier)
+    module: (identifier)
+    alias: (identifier))
+  (import_from_statement
+    module: (identifier)
+    (from_import_item
+      name: (identifier)))
+  (import_from_statement
+    module: (identifier)
+    module: (identifier)
+    (from_import_item
+      name: (identifier)
+      alias: (identifier)))
+  (import_from_statement
+    module: (identifier)
+    (from_import_item
+      name: (identifier)
+      alias: (identifier)))
+  (macro_definition
+    name: (identifier)
+    (identifier)
+    value: (binary_expression
+      left: (identifier)
+      right: (identifier)))
+  (let_declaration
+    name: (identifier)
+    value: (macro_call
+      name: (identifier)
+      (arguments
+        (integer))))
+  (extern_function_definition
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type
+          (primitive_type))))
+    return_type: (type
+      (primitive_type)))
+  (extern_function_definition
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type
+          (primitive_type))))
+    return_type: (type
+      (primitive_type))))
+
+==================
+Structs, enums, unions and attributes
+==================
+
+@packed
+struct P:
+    a: u8
+    b: u32
+
+struct Vec:
+    x: int
+    y: int
+
+    @inline
+    def len2(self) -> int:
+        return self.x * self.x + self.y * self.y
+
+@derive(show, default)
+struct Cfg:
+    name: str
+    limit: int
+
+enum Color:
+    red
+    green
+
+enum Shape:
+    circle(r: f64)
+    square(a: f64)
+    point
+
+union Cell:
+    as_int: int
+    as_f64: f64
+
+export def greeting(name: str) -> str:
+    return "hi, " + name + "!"
+
+const def fact(n: int) -> int:
+    let mut r = 1
+    let mut i = 2
+    while i <= n:
+        r = r * i
+        i = i + 1
+    return r
+
+---
+
+(module
+  (decorated_definition
+    (attribute
+      name: (identifier))
+    definition: (struct_definition
+      name: (identifier)
+      (block
+        (field_declaration
+          name: (identifier)
+          type: (type
+            (primitive_type)))
+        (field_declaration
+          name: (identifier)
+          type: (type
+            (primitive_type))))))
+  (struct_definition
+    name: (identifier)
+    (block
+      (field_declaration
+        name: (identifier)
+        type: (type
+          (primitive_type)))
+      (field_declaration
+        name: (identifier)
+        type: (type
+          (primitive_type)))
+      (decorated_definition
+        (attribute
+          name: (identifier))
+        definition: (function_definition
+          name: (identifier)
+          parameters: (parameters
+            (parameter))
+          return_type: (type
+            (primitive_type))
+          body: (block
+            (return_statement
+              (binary_expression
+                left: (binary_expression
+                  left: (field_expression
+                    (identifier)
+                    field: (identifier))
+                  right: (field_expression
+                    (identifier)
+                    field: (identifier)))
+                right: (binary_expression
+                  left: (field_expression
+                    (identifier)
+                    field: (identifier))
+                  right: (field_expression
+                    (identifier)
+                    field: (identifier))))))))))
+  (decorated_definition
+    (attribute
+      name: (identifier)
+      arguments: (attribute_arguments
+        (identifier)
+        (identifier)))
+    definition: (struct_definition
+      name: (identifier)
+      (block
+        (field_declaration
+          name: (identifier)
+          type: (type
+            (primitive_type)))
+        (field_declaration
+          name: (identifier)
+          type: (type
+            (primitive_type))))))
+  (enum_definition
+    name: (identifier)
+    (block
+      (enum_variant
+        name: (identifier))
+      (enum_variant
+        name: (identifier))))
+  (enum_definition
+    name: (identifier)
+    (block
+      (enum_variant
+        name: (identifier)
+        name: (identifier)
+        type: (type
+          (primitive_type)))
+      (enum_variant
+        name: (identifier)
+        name: (identifier)
+        type: (type
+          (primitive_type)))
+      (enum_variant
+        name: (identifier))))
+  (union_definition
+    name: (identifier)
+    (block
+      (field_declaration
+        name: (identifier)
+        type: (type
+          (primitive_type)))
+      (field_declaration
+        name: (identifier)
+        type: (type
+          (primitive_type)))))
+  (function_definition
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type
+          (primitive_type))))
+    return_type: (type
+      (primitive_type))
+    body: (block
+      (return_statement
+        (binary_expression
+          left: (binary_expression
+            left: (string)
+            right: (identifier))
+          right: (string)))))
+  (function_definition
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type
+          (primitive_type))))
+    return_type: (type
+      (primitive_type))
+    body: (block
+      (let_declaration
+        name: (identifier)
+        value: (integer))
+      (let_declaration
+        name: (identifier)
+        value: (integer))
+      (while_statement
+        condition: (binary_expression
+          left: (identifier)
+          right: (identifier))
+        body: (block
+          (assignment
+            left: (lvalue
+              (identifier))
+            right: (binary_expression
+              left: (identifier)
+              right: (identifier)))
+          (assignment
+            left: (lvalue
+              (identifier))
+            right: (binary_expression
+              left: (identifier)
+              right: (integer)))))
+      (return_statement
+        (identifier)))))
+
+==================
+Struct literals, dict and list literals
+==================
+
+def main():
+    let p = Point { x: 1, y: 2 }
+    let d: dict[str, int] = {"apples": 3, "bananas": 5}
+    let by_id: dict[int, str] = {1: "one"}
+    let xs = [1, 2, 3,]
+    let empty: list[int] = []
+    let b = Box[int]{val: 1, next: nil}
+    let m = Mat[int, 3]{}
+
+---
+
+(module
+  (function_definition
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (let_declaration
+        name: (identifier)
+        value: (struct_literal
+          name: (identifier)
+          field: (identifier)
+          value: (integer)
+          field: (identifier)
+          value: (integer)))
+      (let_declaration
+        name: (identifier)
+        type: (type
+          (generic_type
+            name: (identifier)
+            (type_arguments
+              (type_argument
+                (type
+                  (primitive_type)))
+              (type_argument
+                (type
+                  (primitive_type))))))
+        value: (dict
+          (string)
+          (integer)
+          (string)
+          (integer)))
+      (let_declaration
+        name: (identifier)
+        type: (type
+          (generic_type
+            name: (identifier)
+            (type_arguments
+              (type_argument
+                (type
+                  (primitive_type)))
+              (type_argument
+                (type
+                  (primitive_type))))))
+        value: (dict
+          (integer)
+          (string)))
+      (let_declaration
+        name: (identifier)
+        value: (list
+          (integer)
+          (integer)
+          (integer)))
+      (let_declaration
+        name: (identifier)
+        type: (type
+          (generic_type
+            name: (identifier)
+            (type_arguments
+              (type_argument
+                (type
+                  (primitive_type))))))
+        value: (list))
+      (let_declaration
+        name: (identifier)
+        value: (struct_literal
+          name: (identifier)
+          (type_arguments
+            (type_argument
+              (type
+                (primitive_type))))
+          field: (identifier)
+          value: (integer)
+          field: (identifier)
+          value: (nil)))
+      (let_declaration
+        name: (identifier)
+        value: (struct_literal
+          name: (identifier)
+          (type_arguments
+            (type_argument
+              (type
+                (primitive_type)))
+            (type_argument
+              (integer))))))))
+
+==================
+Type annotations of every shape
+==================
+
+def signatures(
+    a: int,
+    b: [int; 3],
+    c: [f64],
+    d: &Acc,
+    e: &mut Acc,
+    f: fn(int, int) -> int,
+    g: dict[str, list[int]],
+    h: ptr[int],
+    i: own[int],
+    j: thread[int],
+    k: Arena,
+) -> Result[int, str]:
+    return Ok(1)
+
+---
+
+(module
+  (function_definition
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type
+          (primitive_type)))
+      (parameter
+        name: (identifier)
+        type: (type
+          (array_type
+            element: (type
+              (primitive_type))
+            length: (integer))))
+      (parameter
+        name: (identifier)
+        type: (type
+          (slice_type
+            element: (type
+              (primitive_type)))))
+      (parameter
+        name: (identifier)
+        type: (type
+          (ref_type
+            inner: (type
+              (identifier)))))
+      (parameter
+        name: (identifier)
+        type: (type
+          (ref_type
+            inner: (type
+              (identifier)))))
+      (parameter
+        name: (identifier)
+        type: (type
+          (fn_type
+            (fn_word
+              (fn))
+            (type
+              (primitive_type))
+            (type
+              (primitive_type))
+            return_type: (type
+              (primitive_type)))))
+      (parameter
+        name: (identifier)
+        type: (type
+          (generic_type
+            name: (identifier)
+            (type_arguments
+              (type_argument
+                (type
+                  (primitive_type)))
+              (type_argument
+                (type
+                  (generic_type
+                    name: (identifier)
+                    (type_arguments
+                      (type_argument
+                        (type
+                          (primitive_type)))))))))))
+      (parameter
+        name: (identifier)
+        type: (type
+          (generic_type
+            name: (identifier)
+            (type_arguments
+              (type_argument
+                (type
+                  (primitive_type)))))))
+      (parameter
+        name: (identifier)
+        type: (type
+          (generic_type
+            name: (identifier)
+            (type_arguments
+              (type_argument
+                (type
+                  (primitive_type)))))))
+      (parameter
+        name: (identifier)
+        type: (type
+          (generic_type
+            name: (identifier)
+            (type_arguments
+              (type_argument
+                (type
+                  (primitive_type)))))))
+      (parameter
+        name: (identifier)
+        type: (type
+          (primitive_type))))
+    return_type: (type
+      (generic_type
+        name: (identifier)
+        (type_arguments
+          (type_argument
+            (type
+              (primitive_type)))
+          (type_argument
+            (type
+              (primitive_type))))))
+    body: (block
+      (return_statement
+        (call
+          function: (identifier)
+          arguments: (arguments
+            (integer)))))))

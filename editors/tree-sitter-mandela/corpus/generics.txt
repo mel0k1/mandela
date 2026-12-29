@@ -1,0 +1,337 @@
+==================
+Generic functions and structs
+==================
+
+def swap[T](a: T, b: T) -> list[T]:
+    return [b, a]
+
+let r: list[int] = swap[int](1, 2)
+
+struct Box[T]:
+    val: T
+    next: Box[T]
+
+    def get(self) -> T:
+        return self.val
+
+struct Mat[T, N: int]:
+    data: [T; N]
+
+let b = Box[int]{val: 1, next: nil}
+print(b.get())
+let m = Mat[int, 3]{data: [1, 2, 3]}
+
+def dot[FOUR](a: int, b: int) -> int:
+    return a * b
+
+print(dot[4, 4](2, 3))
+
+---
+
+(module
+  (function_definition
+    name: (identifier)
+    (type_parameters
+      (type_parameter
+        name: (identifier)))
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type
+          (identifier)))
+      (parameter
+        name: (identifier)
+        type: (type
+          (identifier))))
+    return_type: (type
+      (generic_type
+        name: (identifier)
+        (type_arguments
+          (type_argument
+            (type
+              (identifier))))))
+    body: (block
+      (return_statement
+        (list
+          (identifier)
+          (identifier)))))
+  (let_declaration
+    name: (identifier)
+    type: (type
+      (generic_type
+        name: (identifier)
+        (type_arguments
+          (type_argument
+            (type
+              (primitive_type))))))
+    value: (call
+      function: (index_expression
+        (identifier)
+        index: (identifier))
+      arguments: (arguments
+        (integer)
+        (integer))))
+  (struct_definition
+    name: (identifier)
+    (type_parameters
+      (type_parameter
+        name: (identifier)))
+    (block
+      (field_declaration
+        name: (identifier)
+        type: (type
+          (identifier)))
+      (field_declaration
+        name: (identifier)
+        type: (type
+          (generic_type
+            name: (identifier)
+            (type_arguments
+              (type_argument
+                (type
+                  (identifier)))))))
+      (function_definition
+        name: (identifier)
+        parameters: (parameters
+          (parameter))
+        return_type: (type
+          (identifier))
+        body: (block
+          (return_statement
+            (field_expression
+              (identifier)
+              field: (identifier)))))))
+  (struct_definition
+    name: (identifier)
+    (type_parameters
+      (type_parameter
+        name: (identifier))
+      (type_parameter
+        name: (identifier)))
+    (block
+      (field_declaration
+        name: (identifier)
+        type: (type
+          (array_type
+            element: (type
+              (identifier))
+            length: (identifier))))))
+  (let_declaration
+    name: (identifier)
+    value: (struct_literal
+      name: (identifier)
+      (type_arguments
+        (type_argument
+          (type
+            (primitive_type))))
+      field: (identifier)
+      value: (integer)
+      field: (identifier)
+      value: (nil)))
+  (expression_statement
+    (call
+      function: (identifier)
+      arguments: (arguments
+        (call
+          function: (field_expression
+            (identifier)
+            field: (identifier))
+          arguments: (arguments)))))
+  (let_declaration
+    name: (identifier)
+    value: (struct_literal
+      name: (identifier)
+      (type_arguments
+        (type_argument
+          (type
+            (primitive_type)))
+        (type_argument
+          (integer)))
+      field: (identifier)
+      value: (list
+        (integer)
+        (integer)
+        (integer))))
+  (function_definition
+    name: (identifier)
+    (type_parameters
+      (type_parameter
+        name: (identifier)))
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type
+          (primitive_type)))
+      (parameter
+        name: (identifier)
+        type: (type
+          (primitive_type))))
+    return_type: (type
+      (primitive_type))
+    body: (block
+      (return_statement
+        (binary_expression
+          left: (identifier)
+          right: (identifier)))))
+  (expression_statement
+    (call
+      function: (identifier)
+      arguments: (arguments
+        (call
+          function: (index_expression
+            (identifier)
+            index: (integer)
+            index: (integer))
+          arguments: (arguments
+            (integer)
+            (integer)))))))
+
+==================
+Result, question operator and error handling
+==================
+
+def parse_port(s: str) -> Result[int, str]:
+    if len(s) == 4:
+        return Ok(8080)
+    return Err("bad port: " + s)
+
+def first_open_port(ports: list[str]) -> Result[int, str]:
+    for p in ports:
+        let v = parse_port(p)?
+        return Ok(v)
+    return Err("none open")
+
+def use_it() -> int:
+    let h = spawn(first_open_port, ["x"])
+    let r = join(h)?
+    match r:
+        case Ok(port):
+            return port
+        case Err(e):
+            return -1
+
+---
+
+(module
+  (function_definition
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type
+          (primitive_type))))
+    return_type: (type
+      (generic_type
+        name: (identifier)
+        (type_arguments
+          (type_argument
+            (type
+              (primitive_type)))
+          (type_argument
+            (type
+              (primitive_type))))))
+    body: (block
+      (if_statement
+        condition: (binary_expression
+          left: (call
+            function: (identifier)
+            arguments: (arguments
+              (identifier)))
+          right: (integer))
+        consequence: (block
+          (return_statement
+            (call
+              function: (identifier)
+              arguments: (arguments
+                (integer))))))
+      (return_statement
+        (call
+          function: (identifier)
+          arguments: (arguments
+            (binary_expression
+              left: (string)
+              right: (identifier)))))))
+  (function_definition
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type
+          (generic_type
+            name: (identifier)
+            (type_arguments
+              (type_argument
+                (type
+                  (primitive_type))))))))
+    return_type: (type
+      (generic_type
+        name: (identifier)
+        (type_arguments
+          (type_argument
+            (type
+              (primitive_type)))
+          (type_argument
+            (type
+              (primitive_type))))))
+    body: (block
+      (for_statement
+        left: (identifier)
+        right: (identifier)
+        body: (block
+          (let_declaration
+            name: (identifier)
+            value: (try_expression
+              (call
+                function: (identifier)
+                arguments: (arguments
+                  (identifier)))))
+          (return_statement
+            (call
+              function: (identifier)
+              arguments: (arguments
+                (identifier))))))
+      (return_statement
+        (call
+          function: (identifier)
+          arguments: (arguments
+            (string))))))
+  (function_definition
+    name: (identifier)
+    parameters: (parameters)
+    return_type: (type
+      (primitive_type))
+    body: (block
+      (let_declaration
+        name: (identifier)
+        value: (call
+          function: (identifier)
+          arguments: (arguments
+            (identifier)
+            (list
+              (string)))))
+      (let_declaration
+        name: (identifier)
+        value: (try_expression
+          (call
+            function: (identifier)
+            arguments: (arguments
+              (identifier)))))
+      (match_statement
+        subject: (identifier)
+        (case_clause
+          pattern: (constructor_pattern
+            constructor: (identifier)
+            (pattern_binding
+              (identifier)))
+          consequence: (block
+            (return_statement
+              (identifier))))
+        (case_clause
+          pattern: (constructor_pattern
+            constructor: (identifier)
+            (pattern_binding
+              (identifier)))
+          consequence: (block
+            (return_statement
+              (unary_operator
+                operand: (integer)))))))))

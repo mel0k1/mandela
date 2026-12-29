@@ -1,0 +1,12 @@
+@derive(show)
+struct Plain:
+    v: int
+
+@derive(json)
+struct Outer:
+    p: Plain
+
+def main():
+    print(1)
+
+main()

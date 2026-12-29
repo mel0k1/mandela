@@ -624,6 +624,90 @@ else
 fi
 rm -rf "$pkroot"
 
+ixroot="$(mktemp -d /tmp/mandela_index.XXXXXX)"
+mkdir -p "$ixroot/pkgs/strkit"
+cat > "$ixroot/pkgs/strkit/Mandela.toml" <<'IDX_EOF'
+[package]
+name = "strkit"
+version = "0.3.0"
+
+[dependencies]
+IDX_EOF
+cat > "$ixroot/pkgs/strkit/__init__.mnd" <<'IDX_EOF'
+def shout(s: str) -> str:
+    return s.upper() + "!"
+
+def ver() -> str:
+    return "0.3.0"
+IDX_EOF
+cat > "$ixroot/index.toml" <<'IDX_EOF'
+[package."strkit"]
+version = "0.3.0"
+url = "pkgs/strkit"
+
+[package."mathkit"]
+version = "1.4.2"
+url = "pkgs/mathkit"
+IDX_EOF
+mkdir -p "$ixroot/pkgs/mathkit"
+cat > "$ixroot/pkgs/mathkit/Mandela.toml" <<'IDX_EOF'
+[package]
+name = "mathkit"
+version = "1.4.2"
+
+[dependencies]
+IDX_EOF
+printf 'def double(x: int) -> int:\n    return x * 2\n' > "$ixroot/pkgs/mathkit/__init__.mnd"
+mkdir "$ixroot/app"
+if ( cd "$ixroot/app" && \
+        "$ROOT/bin/mandela" pkg init demo >/dev/null && \
+        MANDELA_INDEX="$ixroot/index.toml" "$ROOT/bin/mandela" pkg add strkit >/dev/null && \
+        grep -q 'index = true' Mandela.toml && \
+        grep -q 'index = true' mandela.lock && \
+        [ -f vendor/strkit/__init__.mnd ] ); then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL index: pkg add resolves through the local registry and vendors"
+fi
+
+printf 'import strkit\n\ndef main():\n    print(strkit.shout("hi"))\n    print(strkit.ver())\n\nmain()\n' \
+    > "$ixroot/app/main.mnd"
+ix_out="$( cd "$ixroot/app" && "$ROOT/bin/mandela" run main.mnd 2>&1 )"
+if [ "$ix_out" = "HI!
+0.3.0" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL index: build runs against the vendored copy:"
+    printf '%s\n' "$ix_out"
+fi
+
+if ( cd "$ixroot/app" && "$ROOT/bin/mandela" pkg verify >/dev/null ) && \
+        ( cd "$ixroot/app" && \
+          ! MANDELA_INDEX="$ixroot/index.toml" "$ROOT/bin/mandela" pkg add noway@1.0 >/dev/null 2>&1 && \
+          ! grep -q noway Mandela.toml ) && \
+        ( cd "$ixroot/app" && \
+          ! MANDELA_INDEX="$ixroot/none.toml" "$ROOT/bin/mandela" pkg add strkit >/dev/null 2>&1 ); then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL index: unknown package and missing index must fail with precise errors"
+fi
+
+mkdir "$ixroot/app2"
+if ( cd "$ixroot/app2" && \
+        printf '[package]\nname = "demo2"\nversion = "0.1.0"\n\n[index]\nsource = "../index.toml"\n\n[dependencies]\n' > Mandela.toml && \
+        "$ROOT/bin/mandela" pkg add mathkit@1.4.2 >/dev/null && \
+        grep -q 'index = true' mandela.lock && \
+        [ -f vendor/mathkit/__init__.mnd ] ); then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL index: [index] source in Mandela.toml drives resolution"
+fi
+rm -rf "$ixroot"
+
 ldir="$(mktemp -d /tmp/mandela_lint.XXXXXX)"
 mkdir -p "$ldir/sub"
 cat > "$ldir/Mandela.toml" <<'LINT_EOF'

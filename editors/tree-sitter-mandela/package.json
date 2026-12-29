@@ -1,0 +1,12 @@
+{
+  "name": "tree-sitter-mandela",
+  "version": "4.2.0",
+  "description": "Mandela grammar for tree-sitter",
+  "main": "bindings/node",
+  "keywords": [
+    "tree-sitter",
+    "mandela",
+    "incremental"
+  ],
+  "license": "MIT"
+}

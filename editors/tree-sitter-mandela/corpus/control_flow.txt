@@ -1,0 +1,280 @@
+==================
+If, elif, else and inline suites
+==================
+
+def grade(score: int) -> str:
+    if score >= 90:
+        return "A"
+    elif score >= 80:
+        return "B"
+    elif score >= 70:
+        return "C"
+    else:
+        return "F"
+
+def pick(x: int):
+    if x == 1: print("one")
+    if x == 2:
+        print("two")
+    else:
+        print("other")
+
+---
+
+(module
+  (function_definition
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type
+          (primitive_type))))
+    return_type: (type
+      (primitive_type))
+    body: (block
+      (if_statement
+        condition: (binary_expression
+          left: (identifier)
+          right: (integer))
+        consequence: (block
+          (return_statement
+            (string)))
+        (elif_clause
+          condition: (binary_expression
+            left: (identifier)
+            right: (integer))
+          consequence: (block
+            (return_statement
+              (string))))
+        (elif_clause
+          condition: (binary_expression
+            left: (identifier)
+            right: (integer))
+          consequence: (block
+            (return_statement
+              (string))))
+        alternative: (else_clause
+          body: (block
+            (return_statement
+              (string)))))))
+  (function_definition
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type
+          (primitive_type))))
+    body: (block
+      (if_statement
+        condition: (binary_expression
+          left: (identifier)
+          right: (integer))
+        consequence: (block
+          (expression_statement
+            (call
+              function: (identifier)
+              arguments: (arguments
+                (string))))))
+      (if_statement
+        condition: (binary_expression
+          left: (identifier)
+          right: (integer))
+        consequence: (block
+          (expression_statement
+            (call
+              function: (identifier)
+              arguments: (arguments
+                (string)))))
+        alternative: (else_clause
+          body: (block
+            (expression_statement
+              (call
+                function: (identifier)
+                arguments: (arguments
+                  (string))))))))))
+
+==================
+Loops, for pairs and unsafe
+==================
+
+def loops():
+    for i in range(0, 10):
+        print(i)
+    for c in "abc":
+        print(c)
+    for item in items:
+        continue
+    for (k, v) in stock:
+        print(k, v)
+    let mut n = 3
+    while n > 0:
+        n = n - 1
+        break
+    let p = alloc(4, 0)
+    unsafe:
+        p[0] = 1
+        print(p[0])
+
+---
+
+(module
+  (function_definition
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (for_statement
+        left: (identifier)
+        right: (call
+          function: (identifier)
+          arguments: (arguments
+            (integer)
+            (integer)))
+        body: (block
+          (expression_statement
+            (call
+              function: (identifier)
+              arguments: (arguments
+                (identifier))))))
+      (for_statement
+        left: (identifier)
+        right: (string)
+        body: (block
+          (expression_statement
+            (call
+              function: (identifier)
+              arguments: (arguments
+                (identifier))))))
+      (for_statement
+        left: (identifier)
+        right: (identifier)
+        body: (block
+          (continue_statement)))
+      (for_statement
+        left: (pair_pattern
+          key: (identifier)
+          value: (identifier))
+        right: (identifier)
+        body: (block
+          (expression_statement
+            (call
+              function: (identifier)
+              arguments: (arguments
+                (identifier)
+                (identifier))))))
+      (let_declaration
+        name: (identifier)
+        value: (integer))
+      (while_statement
+        condition: (binary_expression
+          left: (identifier)
+          right: (integer))
+        body: (block
+          (assignment
+            left: (lvalue
+              (identifier))
+            right: (binary_expression
+              left: (identifier)
+              right: (integer)))
+          (break_statement)))
+      (let_declaration
+        name: (identifier)
+        value: (call
+          function: (identifier)
+          arguments: (arguments
+            (integer)
+            (integer))))
+      (unsafe_statement
+        body: (block
+          (assignment
+            left: (lvalue
+              (identifier)
+              (integer))
+            right: (integer))
+          (expression_statement
+            (call
+              function: (identifier)
+              arguments: (arguments
+                (index_expression
+                  (identifier)
+                  index: (integer))))))))))
+
+==================
+Defer, precedence and unary operators
+==================
+
+def calc(xs: list[int]) -> int:
+    defer cleanup()
+    let a = -1 + 2 * 3
+    let b = not true or false and true
+    let c = -(a.b) + f(1, 2).g
+    let d = a == 1 or b != 2 and c <= 3
+    return a
+
+---
+
+(module
+  (function_definition
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type
+          (generic_type
+            name: (identifier)
+            (type_arguments
+              (type_argument
+                (type
+                  (primitive_type))))))))
+    return_type: (type
+      (primitive_type))
+    body: (block
+      (defer_statement
+        (call
+          function: (identifier)
+          arguments: (arguments)))
+      (let_declaration
+        name: (identifier)
+        value: (binary_expression
+          left: (unary_operator
+            operand: (integer))
+          right: (binary_expression
+            left: (integer)
+            right: (integer))))
+      (let_declaration
+        name: (identifier)
+        value: (binary_expression
+          left: (not_operator
+            operand: (boolean))
+          right: (binary_expression
+            left: (boolean)
+            right: (boolean))))
+      (let_declaration
+        name: (identifier)
+        value: (binary_expression
+          left: (unary_operator
+            operand: (parenthesized_expression
+              (field_expression
+                (identifier)
+                field: (identifier))))
+          right: (field_expression
+            (call
+              function: (identifier)
+              arguments: (arguments
+                (integer)
+                (integer)))
+            field: (identifier))))
+      (let_declaration
+        name: (identifier)
+        value: (binary_expression
+          left: (binary_expression
+            left: (identifier)
+            right: (integer))
+          right: (binary_expression
+            left: (binary_expression
+              left: (identifier)
+              right: (integer))
+            right: (binary_expression
+              left: (identifier)
+              right: (integer)))))
+      (return_statement
+        (identifier)))))

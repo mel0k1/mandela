@@ -1,0 +1,38 @@
+@derive(json)
+struct Addr:
+    city: str
+    zip: int
+
+@derive(json)
+struct Person:
+    name: str
+    age: int
+    h: f64
+    w: f32
+    ok: bool
+    addr: Addr
+    tags: list[str]
+    nums: list[int]
+    row: list[Addr]
+    bys: dict[str, int]
+    rev: dict[int, str]
+    deep: dict[str, list[int]]
+    note: ptr[int]
+    none: list[str]
+
+def esc_input() -> str:
+    return "Kr" + chr(1) + "ung\"s\\/" + chr(9) + chr(13) + chr(10) + chr(8) + chr(12) + chr(
+        31) + "é"
+
+def main():
+    let a = Addr{city: esc_input(), zip: 42}
+    let e: list[int] = []
+    let p = Person{name: "Ada", age: 36, h: 2.5, w: 0.5, ok: true, addr: a, tags: ["x", "y\"z"],
+        nums: [1, 2, 3], row: [Addr{city: "L1", zip: 1}, Addr{city: "L2", zip: 2}], bys: {"k": 1,
+        "j": 2}, rev: {7: "l", 8: "m"}, deep: {"a": [1, 2], "b": e}, note: nil, none: []}
+    print(p.to_json())
+    print(a.to_json())
+    print(Addr{city: "", zip: 0}.to_json())
+    print(p.addr.to_json())
+
+main()

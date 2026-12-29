@@ -1,0 +1,1 @@
+error[E0658]: @derive json cannot serialize field `Outer.p` of type `Plain`: struct `Plain` does not derive `json`

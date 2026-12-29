@@ -5,16 +5,17 @@ import mc_a64
 
 X64_R = {"R0": mc_x64.RAX, "R1": mc_x64.RCX, "R2": mc_x64.RDX, "R3": mc_x64.RSI,
          "R4": mc_x64.RDI, "R5": mc_x64.R8, "R6": mc_x64.R9, "R7": mc_x64.R10,
-         "R8": mc_x64.R11}
+         "R8": mc_x64.R11, "R15": mc_x64.R15}
 X64_F = {"F%d" % i: i for i in range(8)}
 
 A64_R = {"R%d" % i: i for i in range(14)}
 A64_F = {"F%d" % i: i for i in range(8)}
 
 X64_ABI = {"A0": "R4", "A1": "R3", "A2": "R2", "A3": "R1", "A4": "R5",
-           "A5": "R6", "RET": "R0", "RET2": "R2", "SYSNO": "R0"}
+           "A5": "R6", "RET": "R0", "RET2": "R2", "SYSNO": "R0",
+           "ENV": "R15"}
 A64_ABI = {"A%d" % i: "R%d" % i for i in range(6)}
-A64_ABI.update({"RET": "R0", "RET2": "R1", "SYSNO": "R8"})
+A64_ABI.update({"RET": "R0", "RET2": "R1", "SYSNO": "R8", "ENV": "R12"})
 
 X64_ARG_I = ["A0", "A1", "A2", "A3", "A4", "A5"]
 A64_ARG_I = ["A%d" % i for i in range(8)]
@@ -80,6 +81,8 @@ def emit_x64(a, op):
             a.mov_rr(d, s)
     elif k == "addr":
         a.mov_addr(_xreg(op[1]), op[2])
+    elif k == "faddr":
+        a.lea_rbp(_xreg(op[1]), op[2])
     elif k == "load":
         d, b = _xreg(op[1]), _xreg(op[2])
         if b == mc_x64.RSP:
@@ -437,6 +440,14 @@ def emit_a64(a, op):
     elif k == "addr":
 
         a.adr(_areg(op[1]), op[2])
+    elif k == "faddr":
+        d = _areg(op[1])
+        a.mov_rr(d, mc_a64.FP)
+        if 0 <= op[2] < 0x1000:
+            a.add_imm(d, d, op[2])
+        else:
+            a.mov_ir(13, op[2])
+            a.add_rr(d, d, 13)
     elif k == "load":
         a.mov_rm(_areg(op[1]), _areg(op[2]), op[3])
     elif k == "store":
@@ -525,6 +536,10 @@ def emit_a64(a, op):
         a.fmov_rm(A64_F[op[1]], _areg("R9"), 0)
     elif k == "fmov":
         a.fmov_rr(A64_F[op[1]], A64_F[op[2]])
+    elif k == "fload":
+        a.fmov_rm(A64_F[op[1]], _areg(op[2]), op[3])
+    elif k == "fstore":
+        a.fmov_mr(_areg(op[2]), op[3], A64_F[op[1]])
     elif k in ("fadd", "fsub", "fmul", "fdiv"):
         d, fa, fb = A64_F[op[1]], A64_F[op[2]], A64_F[op[3]]
         {"fadd": a.fadd, "fsub": a.fsub,

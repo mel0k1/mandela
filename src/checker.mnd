@@ -1,4 +1,4 @@
-from ast import Node, Pair, EnumDef, EVar, mk_enumdef, mk_evar, mk_pair, mk_pairv, mk_node, mk_def, Binding, FnSig, StructDef, MethSig, FieldDef, LetSig, SubRef, ModRec, Saved, mk_fnsig, mk_structdef, mk_fielddef, mk_methsig, mk_binding, mk_letsig, mk_subref, mk_modrec, mk_saved
+from ast import Node, Pair, EnumDef, EVar, mk_enumdef, mk_evar, mk_pair, mk_pairv, mk_node, mk_def, Binding, FnSig, StructDef, MethSig, FieldDef, LetSig, SubRef, ModRec, Saved, mk_fnsig, mk_structdef, mk_fielddef, mk_methsig, mk_binding, mk_letsig, mk_subref, mk_modrec, mk_saved, mk_num, mk_strn, mk_var, mk_bin, mk_call, mk_field, mk_index, mk_let, mk_assign, mk_while, mk_if, mk_branch, mk_block, mk_return
 from err import fmt_error, err_set_source, err_cur_path, err_cur_lines, arg_word, arg_tword
 import parser
 
@@ -32,6 +32,8 @@ let mut c_entry = ""
 let mut c_declared: list[str] = []
 let mut c_tps: list[str] = []
 let mut c_gen_name = ""
+let mut c_json_structs: list[str] = []
+let mut c_unit_structs: list[str] = []
 let mut c_lamdepth = 0
 let mut c_enums: list[EnumDef] = []
 let mut c_skip: list[str] = []
@@ -1765,15 +1767,69 @@ def ck_loading_has(path: str) -> bool:
             return true
     return false
 
+def ck_infer_reject(at: str) -> bool:
+    return at == "" or at == "nil" or at == "list[_]" or at == "dict[_,_]" or at == "ptr[_]"
+
+## Conservative inference for a fully unannotated generic call: only a
+## formal parameter whose type is a bare non-const type parameter binds
+## that parameter to the whole argument type. The first binding wins;
+## a conflicting second binding is an error, and parameters that stay
+## unbound leave the call rejected with E0107.
+def ck_infer_targs(f: FnSig, args: list[Node], pos: list[int], ats: list[str]) -> list[str]:
+    let mut bound: list[str] = []
+    let mut bi = 0
+    while bi < len(f.tps):
+        push(bound, "")
+        bi = bi + 1
+    let mut i = 0
+    while i < len(args):
+        push(ats, ck_expr(args[i]))
+        i = i + 1
+    i = 0
+    while i < len(args) and i < len(f.ptypes):
+        let at = ats[i]
+        if not ck_infer_reject(at) and ck_valid_type(at):
+            let mut ti = 0
+            while ti < len(f.tps):
+                if f.tps[ti] == f.ptypes[i]:
+                    if bound[ti] == "":
+                        bound[ti] = at
+                    elif bound[ti] != at:
+                        ck_err("E0107", "cannot infer type arguments: `" + ck_tp_name(f.tps[
+                            ti]) + "` is bound to both `" + bound[ti] + "` and `" + at + "`", pos[
+                            0], pos[1])
+                        return []
+                ti = ti + 1
+        i = i + 1
+    let mut ok = true
+    bi = 0
+    while bi < len(f.tps):
+        if bound[bi] == "":
+            ok = false
+        bi = bi + 1
+    if not ok:
+        ck_err("E0107", "this function takes " + arg_tword(len(f.tps)) + " but 0 were supplied",
+            pos[0], pos[1])
+        return []
+    return bound
+
 def ck_check_sig(f: FnSig, args: list[Node], tas: list[str], pos: list[int]) -> str:
     if f.d != nil and ck_in_list(f.d.tas, "deprecated"):
         push(c_warns, fmt_error("warning", "", "use of deprecated function `" + f.name + "`",
             pos[0], pos[1]))
     let mut ptypes = f.ptypes
     let mut ret = f.ret
+    let mut ats: list[str] = []
+    let mut inferred = false
+    let mut tseff = tas
     if len(f.tps) > 0:
-        let mut tseff = tas
-        if len(tas) != len(f.tps):
+        if len(tas) == 0:
+            tseff = ck_infer_targs(f, args, pos, ats)
+            if len(tseff) == len(f.tps):
+                inferred = true
+            else:
+                tseff = f.tps
+        elif len(tas) != len(f.tps):
             ck_err("E0107", "this function takes " + arg_tword(len(f.tps)) + " but " + str(len(
                 tas)) + " were supplied", pos[0], pos[1])
             tseff = f.tps
@@ -1793,16 +1849,23 @@ def ck_check_sig(f: FnSig, args: list[Node], tas: list[str], pos: list[int]) -> 
     elif len(tas) > 0:
         ck_err("E0107", "this function takes " + arg_tword(0) + " but " + str(len(
             tas)) + " were supplied", pos[0], pos[1])
-    if f.name == c_gen_name and len(f.tps) > 0 and len(tas) == len(f.tps):
-        if ck_join_targs(tas) != ck_join_targs(c_tps):
+    if f.name == c_gen_name and len(f.tps) > 0 and (inferred or len(tas) == len(f.tps)):
+        let mut jcmp = tas
+        if inferred:
+            jcmp = tseff
+        if ck_join_targs(jcmp) != ck_join_targs(c_tps):
             ck_err("E0657", "polymorphic recursion: `" + f.name + "[" + ck_join_targs(
-                tas) + "]` is called inside its own body with type arguments different from its own [" + ck_join_targs(
+                jcmp) + "]` is called inside its own body with type arguments different from its own [" + ck_join_targs(
                 c_tps) + "]", pos[0], pos[1])
     if len(args) != len(ptypes):
         ck_arity(len(ptypes), len(args), pos)
     let mut i = 0
     while i < len(args) and i < len(ptypes):
-        let at = ck_expr(args[i])
+        let mut at = ""
+        if len(ats) > 0:
+            at = ats[i]
+        else:
+            at = ck_expr(args[i])
         if not ck_is_ref(ptypes[i]) and at != ptypes[i] and at != "list[_]" and not ck_fit(
             ptypes[i], args[i]) and not ck_fit_array(ptypes[i], args[i]) and not ck_slice_fit(
             ptypes[i], at) and not ck_result_wild(ptypes[i], at) and not ck_nil_or_wild_ptr(ptypes[
@@ -1895,14 +1958,38 @@ def ck_mod_call(dotted: str, name: str, node: Node) -> str:
 
 ## Walks the parsed items and synthesizes code for every struct
 ## carrying `@derive(...)`: `show` becomes a method, `default` a
-## free function; generic structs are rejected.
+## free function; generic structs are rejected. Structs deriving
+## `json` are collected first so nested field validation sees every
+## json struct of the unit regardless of declaration order.
 def ck_derive_pass(ast: Node):
+    c_json_structs = []
+    c_unit_structs = []
+    for it in ast.xs:
+        if it.tag == "struct":
+            push(c_unit_structs, it.s1)
+            if it.s2 != "" and len(it.tps) == 0 and ck_derive_has(it.s2, "json"):
+                push(c_json_structs, it.s1)
     let mut extra: list[Node] = []
     for it in ast.xs:
         if it.tag == "struct" and it.s2 != "":
             ck_derive_struct(it, extra)
     for m in extra:
         push(ast.xs, m)
+
+## True when the comma-separated `@derive` trait list contains `want`.
+def ck_derive_has(trait: str, want: str) -> bool:
+    let mut t = trait
+    while t != "":
+        let ci = ck_comma_at(t)
+        let mut cur = t
+        if ci >= 0:
+            cur = substr(t, 0, ci)
+            t = substr(t, ci + 1, len(t) - ci - 1)
+        else:
+            t = ""
+        if cur == want:
+            return true
+    return false
 
 def ck_derive_struct(d: Node, extra: list[Node]):
     if len(d.tps) > 0:
@@ -1921,6 +2008,8 @@ def ck_derive_struct(d: Node, extra: list[Node]):
             ck_derive_show(d)
         elif trait == "default":
             push(extra, ck_derive_default(d))
+        elif trait == "json":
+            ck_derive_json(d, extra)
 
 def ck_var_out(line: int, col: int) -> Node:
     let mut v = mk_node("var", line, col)
@@ -2071,6 +2160,307 @@ def ck_derive_default(d: Node) -> Node:
     let mut body: list[Node] = []
     push(body, ret)
     return mk_def(d.s1 + "_default", [], [], d.s1, body, line, col)
+
+## Whether a field type carries JSON string content that the struct's
+## own escape helper must quote: `str` itself, lists and dicts over
+## such types, and `str` dict keys. Nested structs quote through their
+## own `to_json`.
+def ck_json_needs_escape(t: str) -> bool:
+    if t == "str":
+        return true
+    if len(t) >= 7 and substr(t, 0, 5) == "list[" and substr(t, len(t) - 1, 1) == "]":
+        return ck_json_needs_escape(substr(t, 5, len(t) - 6))
+    if len(t) >= 8 and substr(t, 0, 5) == "dict[" and substr(t, len(t) - 1, 1) == "]":
+        let inner = substr(t, 5, len(t) - 6)
+        let ci = ck_comma_at(inner)
+        if ci >= 0:
+            if substr(inner, 0, ci) == "str":
+                return true
+            return ck_json_needs_escape(substr(inner, ci + 1, len(inner) - ci - 1))
+        return false
+    return false
+
+## One hex digit of `\u00xx` for a control character, taken from the
+## alphabet so the synthesized code needs no helper of its own.
+def ck_json_hex(v: Node, line: int, col: int) -> Node:
+    let mut c = mk_node("call", line, col)
+    let mut fn = mk_node("var", line, col)
+    fn.s1 = "substr"
+    let mut alpha = mk_node("str", line, col)
+    alpha.s1 = "0123456789abcdef"
+    c.x = fn
+    push(c.xs, alpha)
+    push(c.xs, v)
+    let mut one = mk_node("num", line, col)
+    one.i1 = 1
+    push(c.xs, one)
+    return c
+
+## Statements appending the JSON text of `v` (type `t`) to `out`;
+## lists and dicts expand inline through loops, scalars and nested
+## structs through one expression.
+def ck_json_field(t: str, v: Node, stmts: list[Node], sname: str, depth: int, line: int, col: int):
+    if len(t) >= 7 and substr(t, 0, 5) == "list[" and substr(t, len(t) - 1, 1) == "]":
+        let et = substr(t, 5, len(t) - 6)
+        push(stmts, mk_assign(ck_var_out(line, col), mk_bin("+", ck_var_out(line, col), mk_strn(
+            "[", line, col), line, col), line, col))
+        let iname = "jv" + str(depth)
+        push(stmts, mk_let(iname, "int", mk_num(0, line, col), true, line, col))
+        let ev = mk_index(v, mk_var(iname, line, col), line, col)
+        let cond = mk_bin("<", mk_var(iname, line, col), mk_call(mk_var("len", line, col), [], [
+            v], line, col), line, col)
+        let mut body: list[Node] = []
+        let mut br: list[Node] = []
+        push(br, mk_branch(mk_bin(">", mk_var(iname, line, col), mk_num(0, line, col), line,
+            col), [mk_assign(ck_var_out(line, col), mk_bin("+", ck_var_out(line, col), mk_strn(",",
+            line, col), line, col), line, col)]))
+        push(body, mk_if(br, nil, line, col))
+        ck_json_field(et, ev, body, sname, depth + 1, line, col)
+        push(body, mk_assign(mk_var(iname, line, col), mk_bin("+", mk_var(iname, line, col),
+            mk_num(1, line, col), line, col), line, col))
+        push(stmts, mk_while(cond, body, line, col))
+        push(stmts, mk_assign(ck_var_out(line, col), mk_bin("+", ck_var_out(line, col), mk_strn(
+            "]", line, col), line, col), line, col))
+        return
+    if len(t) >= 8 and substr(t, 0, 5) == "dict[" and substr(t, len(t) - 1, 1) == "]":
+        let inner = substr(t, 5, len(t) - 6)
+        let ci = ck_comma_at(inner)
+        if ci < 0:
+            return
+        let kt = substr(inner, 0, ci)
+        let vt = substr(inner, ci + 1, len(inner) - ci - 1)
+        push(stmts, mk_assign(ck_var_out(line, col), mk_bin("+", ck_var_out(line, col), mk_strn(
+            "{", line, col), line, col), line, col))
+        let kname = "jk" + str(depth)
+        push(stmts, mk_let(kname, "list[" + kt + "]", mk_call(mk_field(v, "keys", line, col),
+            [], [], line, col), false, line, col))
+        let iname = "jv" + str(depth)
+        push(stmts, mk_let(iname, "int", mk_num(0, line, col), true, line, col))
+        let kv = mk_index(mk_var(kname, line, col), mk_var(iname, line, col), line, col)
+        let cond = mk_bin("<", mk_var(iname, line, col), mk_call(mk_var("len", line, col), [], [
+            mk_var(kname, line, col)], line, col), line, col)
+        let mut body: list[Node] = []
+        let mut br: list[Node] = []
+        push(br, mk_branch(mk_bin(">", mk_var(iname, line, col), mk_num(0, line, col), line,
+            col), [mk_assign(ck_var_out(line, col), mk_bin("+", ck_var_out(line, col), mk_strn(",",
+            line, col), line, col), line, col)]))
+        push(body, mk_if(br, nil, line, col))
+        if kt == "str":
+            push(body, mk_assign(ck_var_out(line, col), mk_bin("+", ck_var_out(line, col),
+                mk_bin("+", mk_strn("\"", line, col), mk_bin("+", mk_call(mk_var(
+                sname + "_json_escape", line, col), [], [kv], line, col), mk_strn("\"", line, col),
+                line, col), line, col), line, col), line, col))
+        else:
+            push(body, mk_assign(ck_var_out(line, col), mk_bin("+", ck_var_out(line, col),
+                mk_bin("+", mk_strn("\"", line, col), mk_bin("+", mk_call(mk_var("str", line, col),
+                [], [kv], line, col), mk_strn("\"", line, col), line, col), line, col), line, col),
+                line, col))
+        push(body, mk_assign(ck_var_out(line, col), mk_bin("+", ck_var_out(line, col), mk_strn(
+            ":", line, col), line, col), line, col))
+        ck_json_field(vt, mk_index(v, kv, line, col), body, sname, depth + 1, line, col)
+        push(body, mk_assign(mk_var(iname, line, col), mk_bin("+", mk_var(iname, line, col),
+            mk_num(1, line, col), line, col), line, col))
+        push(stmts, mk_while(cond, body, line, col))
+        push(stmts, mk_assign(ck_var_out(line, col), mk_bin("+", ck_var_out(line, col), mk_strn(
+            "}", line, col), line, col), line, col))
+        return
+    push(stmts, mk_assign(ck_var_out(line, col), mk_bin("+", ck_var_out(line, col),
+        ck_json_value(t, v, sname, line, col), line, col), line, col))
+
+## One expression producing the JSON text of a scalar or nested struct
+## value; list and dict types never reach here.
+def ck_json_value(t: str, v: Node, sname: str, line: int, col: int) -> Node:
+    if t == "str":
+        let mut c = mk_node("call", line, col)
+        let mut fn = mk_node("var", line, col)
+        fn.s1 = sname + "_json_escape"
+        c.x = fn
+        push(c.xs, v)
+        return mk_bin("+", mk_strn("\"", line, col), mk_bin("+", c, mk_strn("\"", line, col),
+            line, col), line, col)
+    if t == "int" or t == "f64" or t == "f32" or t == "bool" or ck_is_width(t):
+        let mut c = mk_node("call", line, col)
+        let mut fn = mk_node("var", line, col)
+        fn.s1 = "str"
+        c.x = fn
+        push(c.xs, v)
+        return c
+    if substr(t, 0, 4) == "ptr[" or substr(t, 0, 4) == "own[":
+        let mut s = mk_node("str", line, col)
+        s.s1 = "null"
+        return s
+    let mut m = mk_node("field", line, col)
+    m.x = v
+    m.s1 = "to_json"
+    let mut c = mk_node("call", line, col)
+    c.x = m
+    return c
+
+## Capability check for one json field: scalars, pointers rendered as
+## null, lists and dicts over capable types, and structs of the unit
+## that derive `json` themselves. Names the unit does not declare
+## (imports and checker-resolved types) are left to method resolution
+## at check time, so a missing `to_json` surfaces as E0599 there.
+def ck_json_ok(t: str, sname: str, fname: str, line: int, col: int) -> bool:
+    if t == "int" or t == "f64" or t == "f32" or t == "bool" or t == "str" or ck_is_width(t):
+        return true
+    if substr(t, 0, 4) == "ptr[" or substr(t, 0, 4) == "own[":
+        return true
+    if len(t) >= 7 and substr(t, 0, 5) == "list[" and substr(t, len(t) - 1, 1) == "]":
+        return ck_json_ok(substr(t, 5, len(t) - 6), sname, fname, line, col)
+    if len(t) >= 8 and substr(t, 0, 5) == "dict[" and substr(t, len(t) - 1, 1) == "]":
+        let inner = substr(t, 5, len(t) - 6)
+        let ci = ck_comma_at(inner)
+        if ci < 0:
+            ck_err("E0658",
+                "@derive json cannot serialize field `" + sname + "." + fname + "` of type `" + t + "`",
+                line, col)
+            return false
+        let kt = substr(inner, 0, ci)
+        if kt != "str" and kt != "int":
+            ck_err("E0658",
+                "@derive json cannot serialize field `" + sname + "." + fname + "`: dict keys must be `str` or `int`, found `" + kt + "`",
+                line, col)
+            return false
+        return ck_json_ok(substr(inner, ci + 1, len(inner) - ci - 1), sname, fname, line, col)
+    if len(t) > 0 and t[0] == "[":
+        ck_err("E0658",
+            "@derive json cannot serialize field `" + sname + "." + fname + "` of type `" + t + "`",
+            line, col)
+        return false
+    if t == "bytes" or t == "Arena" or t == "Allocator" or t == "Mutex" or t == "Atomic" or substr(
+        t, 0, 3) == "fn(" or substr(t, 0, 7) == "thread[" or substr(t, 0, 7) == "Result[":
+        ck_err("E0658",
+            "@derive json cannot serialize field `" + sname + "." + fname + "` of type `" + t + "`",
+            line, col)
+        return false
+    if ck_in_list(c_json_structs, t):
+        return true
+    if ck_in_list(c_unit_structs, t):
+        ck_err("E0658",
+            "@derive json cannot serialize field `" + sname + "." + fname + "` of type `" + t + "`: struct `" + t + "` does not derive `json`",
+            line, col)
+        return false
+    return true
+
+## Synthesizes `to_json(self: S) -> str` producing compact JSON in
+## field order, plus the struct's string-escape helper when any field
+## carries JSON string content.
+def ck_derive_json(d: Node, extra: list[Node]):
+    let line = d.line
+    let col = d.col
+    let mut ok = true
+    let mut esc = false
+    let mut i = 0
+    while i < len(d.ps):
+        let f = d.ps[i]
+        if not ck_json_ok(f.b, d.s1, f.a, f.line, f.col):
+            ok = false
+        if ck_json_needs_escape(f.b):
+            esc = true
+        i = i + 1
+    if not ok:
+        return
+    let mut stmts: list[Node] = []
+    let mut init = mk_node("str", line, col)
+    init.s1 = "{"
+    let mut letout = mk_node("let", line, col)
+    letout.s1 = "out"
+    letout.b1 = true
+    letout.s2 = "str"
+    letout.x = init
+    push(stmts, letout)
+    i = 0
+    while i < len(d.ps):
+        let f = d.ps[i]
+        let mut pre = mk_node("str", line, col)
+        if i > 0:
+            pre.s1 = ",\"" + f.a + "\":"
+        else:
+            pre.s1 = "\"" + f.a + "\":"
+        let mut a1 = mk_node("bin", line, col)
+        a1.s1 = "+"
+        a1.x = ck_var_out(line, col)
+        a1.y = pre
+        push(stmts, mk_assign(ck_var_out(line, col), a1, line, col))
+        ck_json_field(f.b, ck_field_var(f.a, line, col), stmts, d.s1, 0, line, col)
+        i = i + 1
+    let mut tail = mk_node("str", line, col)
+    tail.s1 = "}"
+    push(stmts, mk_assign(ck_var_out(line, col), mk_bin("+", ck_var_out(line, col), tail, line,
+        col), line, col))
+    push(stmts, mk_return(ck_var_out(line, col), line, col))
+    let m = mk_def("to_json", [], [mk_pair("self", d.s1, false, line, col)], "str", stmts, line,
+        col)
+    push(d.xs, m)
+    if esc:
+        push(extra, ck_json_escape_fn(d.s1, line, col))
+
+## Synthesizes `<S>_json_escape(s: str) -> str`: quotes and backslashes
+## use short escapes, C0 controls `\b \t \n \f \r` or `\u00xx`, every
+## other character passes through unchanged.
+def ck_json_escape_fn(sname: str, line: int, col: int) -> Node:
+    let mut stmts: list[Node] = []
+    let mut init = mk_node("str", line, col)
+    init.s1 = ""
+    let mut letout = mk_node("let", line, col)
+    letout.s1 = "out"
+    letout.b1 = true
+    letout.s2 = "str"
+    letout.x = init
+    push(stmts, letout)
+    let mut leti = mk_node("let", line, col)
+    leti.s1 = "ji"
+    leti.b1 = true
+    leti.s2 = "int"
+    leti.x = mk_num(0, line, col)
+    push(stmts, leti)
+    let cond = mk_bin("<", mk_var("ji", line, col), mk_call(mk_var("len", line, col), [], [
+        mk_var("s", line, col)], line, col), line, col)
+    let cv = mk_call(mk_var("substr", line, col), [], [mk_var("s", line, col), mk_var("ji",
+        line, col), mk_num(1, line, col)], line, col)
+    let co = mk_call(mk_var("ord", line, col), [], [mk_var("jc", line, col)], line, col)
+    let mut body: list[Node] = []
+    push(body, mk_let("jc", "str", cv, false, line, col))
+    push(body, mk_let("jo", "int", co, false, line, col))
+    let mut brs: list[Node] = []
+    push(brs, mk_branch(mk_bin("==", mk_var("jc", line, col), mk_strn("\"", line, col), line,
+        col), [mk_assign(ck_var_out(line, col), mk_bin("+", ck_var_out(line, col), mk_strn("\\\"",
+        line, col), line, col), line, col)]))
+    push(brs, mk_branch(mk_bin("==", mk_var("jc", line, col), mk_strn("\\", line, col), line,
+        col), [mk_assign(ck_var_out(line, col), mk_bin("+", ck_var_out(line, col), mk_strn("\\\\",
+        line, col), line, col), line, col)]))
+    push(brs, mk_branch(mk_bin("==", mk_var("jo", line, col), mk_num(8, line, col), line, col),
+        [mk_assign(ck_var_out(line, col), mk_bin("+", ck_var_out(line, col), mk_strn("\\b", line,
+        col), line, col), line, col)]))
+    push(brs, mk_branch(mk_bin("==", mk_var("jo", line, col), mk_num(9, line, col), line, col),
+        [mk_assign(ck_var_out(line, col), mk_bin("+", ck_var_out(line, col), mk_strn("\\t", line,
+        col), line, col), line, col)]))
+    push(brs, mk_branch(mk_bin("==", mk_var("jo", line, col), mk_num(10, line, col), line, col),
+        [mk_assign(ck_var_out(line, col), mk_bin("+", ck_var_out(line, col), mk_strn("\\n", line,
+        col), line, col), line, col)]))
+    push(brs, mk_branch(mk_bin("==", mk_var("jo", line, col), mk_num(12, line, col), line, col),
+        [mk_assign(ck_var_out(line, col), mk_bin("+", ck_var_out(line, col), mk_strn("\\f", line,
+        col), line, col), line, col)]))
+    push(brs, mk_branch(mk_bin("==", mk_var("jo", line, col), mk_num(13, line, col), line, col),
+        [mk_assign(ck_var_out(line, col), mk_bin("+", ck_var_out(line, col), mk_strn("\\r", line,
+        col), line, col), line, col)]))
+    push(brs, mk_branch(mk_bin("<", mk_var("jo", line, col), mk_num(32, line, col), line, col),
+        [mk_assign(ck_var_out(line, col), mk_bin("+", mk_bin("+", ck_var_out(line, col), mk_bin(
+        "+", mk_strn("\\u00", line, col), ck_json_hex(mk_bin("/", mk_var("jo", line, col), mk_num(
+        16, line, col), line, col), line, col), line, col), line, col), ck_json_hex(mk_bin("%",
+        mk_var("jo", line, col), mk_num(16, line, col), line, col), line, col), line, col), line,
+        col)]))
+    let mut els: list[Node] = []
+    push(els, mk_assign(ck_var_out(line, col), mk_bin("+", ck_var_out(line, col), mk_var("jc",
+        line, col), line, col), line, col))
+    push(body, mk_if(brs, mk_block(els), line, col))
+    push(body, mk_assign(mk_var("ji", line, col), mk_bin("+", mk_var("ji", line, col), mk_num(1,
+        line, col), line, col), line, col))
+    push(stmts, mk_while(cond, body, line, col))
+    push(stmts, mk_return(mk_var("out", line, col), line, col))
+    return mk_def(sname + "_json_escape", [], [mk_pair("s", "str", false, line, col)], "str",
+        stmts, line, col)
 
 ## True when the unit memoized under `path` still matches the file
 ## on disk and every transitive dependency is memoized and matches

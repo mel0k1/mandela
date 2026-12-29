@@ -1,0 +1,241 @@
+==================
+Lambdas, fn types and map/filter
+==================
+
+def apply(f: fn(int, int) -> int, x: int, y: int) -> int:
+    return f(x, y)
+
+let adder = fn(x: int) -> int: return x + 10
+
+def hof():
+    let ns = [5, 3, 8]
+    print(map(ns, fn(x: int) -> int: return x * 2))
+    print(filter(ns, fn(x: int) -> bool: return x > 3))
+    let g = apply
+    print(apply(g, 2, 3))
+
+---
+
+(module
+  (function_definition
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type
+          (fn_type
+            (fn_word
+              (fn))
+            (type
+              (primitive_type))
+            (type
+              (primitive_type))
+            return_type: (type
+              (primitive_type)))))
+      (parameter
+        name: (identifier)
+        type: (type
+          (primitive_type)))
+      (parameter
+        name: (identifier)
+        type: (type
+          (primitive_type))))
+    return_type: (type
+      (primitive_type))
+    body: (block
+      (return_statement
+        (call
+          function: (identifier)
+          arguments: (arguments
+            (identifier)
+            (identifier))))))
+  (let_declaration
+    name: (identifier)
+    value: (lambda
+      (fn_word
+        (fn))
+      (parameter
+        name: (identifier)
+        type: (type
+          (primitive_type)))
+      return_type: (type
+        (primitive_type))
+      body: (block
+        (return_statement
+          (binary_expression
+            left: (identifier)
+            right: (integer))))))
+  (function_definition
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (let_declaration
+        name: (identifier)
+        value: (list
+          (integer)
+          (integer)
+          (integer)))
+      (expression_statement
+        (call
+          function: (identifier)
+          arguments: (arguments
+            (call
+              function: (identifier)
+              arguments: (arguments
+                (identifier)
+                (lambda
+                  (fn_word
+                    (fn))
+                  (parameter
+                    name: (identifier)
+                    type: (type
+                      (primitive_type)))
+                  return_type: (type
+                    (primitive_type))
+                  body: (block
+                    (return_statement
+                      (binary_expression
+                        left: (identifier)
+                        right: (integer))))))))))
+      (expression_statement
+        (call
+          function: (identifier)
+          arguments: (arguments
+            (call
+              function: (identifier)
+              arguments: (arguments
+                (identifier)
+                (lambda
+                  (fn_word
+                    (fn))
+                  (parameter
+                    name: (identifier)
+                    type: (type
+                      (primitive_type)))
+                  return_type: (type
+                    (primitive_type))
+                  body: (block
+                    (return_statement
+                      (binary_expression
+                        left: (identifier)
+                        right: (integer))))))))))
+      (let_declaration
+        name: (identifier)
+        value: (identifier))
+      (expression_statement
+        (call
+          function: (identifier)
+          arguments: (arguments
+            (call
+              function: (identifier)
+              arguments: (arguments
+                (identifier)
+                (integer)
+                (integer)))))))))
+
+==================
+Mutable closure captures
+==================
+
+def counters():
+    let mut total = 0
+    let mut fails = 0
+    let bump = fn(x: int) -> int capture &mut total:
+        total = total + x
+        return total
+    let note = fn(s: str) -> int capture &mut total, &mut fails:
+        fails = fails + 1
+        total = total + len(s)
+        return total
+    bump(1)
+    bump(2)
+    note("x")
+    print(total)
+
+---
+
+(module
+  (function_definition
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (let_declaration
+        name: (identifier)
+        value: (integer))
+      (let_declaration
+        name: (identifier)
+        value: (integer))
+      (let_declaration
+        name: (identifier)
+        value: (lambda
+          (fn_word
+            (fn))
+          (parameter
+            name: (identifier)
+            type: (type
+              (primitive_type)))
+          return_type: (type
+            (primitive_type))
+          (capture_clause
+            name: (identifier))
+          body: (block
+            (assignment
+              left: (lvalue
+                (identifier))
+              right: (binary_expression
+                left: (identifier)
+                right: (identifier)))
+            (return_statement
+              (identifier)))))
+      (let_declaration
+        name: (identifier)
+        value: (lambda
+          (fn_word
+            (fn))
+          (parameter
+            name: (identifier)
+            type: (type
+              (primitive_type)))
+          return_type: (type
+            (primitive_type))
+          (capture_clause
+            name: (identifier)
+            name: (identifier))
+          body: (block
+            (assignment
+              left: (lvalue
+                (identifier))
+              right: (binary_expression
+                left: (identifier)
+                right: (integer)))
+            (assignment
+              left: (lvalue
+                (identifier))
+              right: (binary_expression
+                left: (identifier)
+                right: (call
+                  function: (identifier)
+                  arguments: (arguments
+                    (identifier)))))
+            (return_statement
+              (identifier)))))
+      (expression_statement
+        (call
+          function: (identifier)
+          arguments: (arguments
+            (integer))))
+      (expression_statement
+        (call
+          function: (identifier)
+          arguments: (arguments
+            (integer))))
+      (expression_statement
+        (call
+          function: (identifier)
+          arguments: (arguments
+            (string))))
+      (expression_statement
+        (call
+          function: (identifier)
+          arguments: (arguments
+            (identifier)))))))

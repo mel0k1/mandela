@@ -1207,7 +1207,7 @@ class Parser:
     KNOWN_ATTRS = ("packed", "align", "inline", "noinline", "deprecated", "derive")
     STRUCT_ATTRS = ("packed", "align", "derive")
     FN_ATTRS = ("inline", "noinline", "deprecated")
-    DERIVE_TRAITS = ("show", "default")
+    DERIVE_TRAITS = ("show", "default", "json")
 
     def parse_attrs(self):
         packed = 0
@@ -2243,19 +2243,26 @@ def expand_macros(items):
         if it[0] != "macrodef":
             _expand_node(it, macs, 0)
 
-DERIVE_TRAITS = ("show", "default")
+DERIVE_TRAITS = ("show", "default", "json")
 NODE_WIDTHS = ("i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64")
 
 
 def expand_derives(items):
     extra = []
+    unit_structs = []
+    json_structs = []
+    for it in items:
+        if it[0] == "struct":
+            unit_structs.append(it[1])
+            if len(it) > 9 and it[9] and not it[6] and "json" in it[9].split(","):
+                json_structs.append(it[1])
     for it in items:
         if it[0] == "struct" and len(it) > 9 and it[9]:
-            _derive_struct(it, extra)
+            _derive_struct(it, extra, unit_structs, json_structs)
     items.extend(extra)
 
 
-def _derive_struct(item, extra):
+def _derive_struct(item, extra, unit_structs, json_structs):
     name = item[1]
     line, col = item[4], item[5]
     if item[6]:
@@ -2266,6 +2273,8 @@ def _derive_struct(item, extra):
             item[3].append(_derive_show_py(item))
         elif trait == "default":
             extra.append(_derive_default_py(item))
+        elif trait == "json":
+            _derive_json_py(item, extra, unit_structs, json_structs)
 
 
 def _derive_show_py(item):
@@ -2327,6 +2336,233 @@ def _zero_value_py(ftype, sname, fname, line, col):
         raise CompileError("@derive default cannot build field `%s.%s` of "
                            "type `%s`" % (sname, fname, ftype), line, col)
     return ["call", ["var", ftype + "_default", line, col], [], line, col, []]
+
+
+def _json_needs_escape_py(t):
+    if t == "str":
+        return True
+    if t.startswith("list[") and t.endswith("]") and len(t) >= 7:
+        return _json_needs_escape_py(t[5:-1])
+    if t.startswith("dict[") and t.endswith("]") and len(t) >= 8:
+        inner = t[5:-1]
+        ci = _ty_comma(inner)
+        if ci >= 0:
+            if inner[:ci] == "str":
+                return True
+            return _json_needs_escape_py(inner[ci + 1:])
+        return False
+    return False
+
+
+def _json_hex_py(v, line, col):
+    return ["call", ["var", "substr", line, col],
+            [["str", "0123456789abcdef", line, col], v,
+             ["num", 1, line, col, ""]], line, col, []]
+
+
+def _json_value_py(t, v, sname, line, col):
+    if t == "str":
+        esc = ["call", ["var", sname + "_json_escape", line, col], [v], line, col, []]
+        return ["bin", "+", ["str", "\"", line, col],
+                ["bin", "+", esc, ["str", "\"", line, col], line, col], line, col]
+    if t in ("int", "f64", "f32", "bool") or t in NODE_WIDTHS:
+        return ["call", ["var", "str", line, col], [v], line, col, []]
+    if t.startswith("ptr[") or t.startswith("own["):
+        return ["str", "null", line, col]
+    return ["call", ["field", v, "to_json", line, col], [], line, col, []]
+
+
+def _json_field_py(t, v, stmts, sname, depth, line, col):
+    if t.startswith("list[") and t.endswith("]") and len(t) >= 7:
+        et = t[5:-1]
+        stmts.append(["assign", ["var", "out", line, col],
+                      ["bin", "+", ["var", "out", line, col], ["str", "[", line, col], line, col],
+                      line, col])
+        iname = "jv%d" % depth
+        stmts.append(["let", iname, "int", ["num", 0, line, col, ""], True, line, col])
+        ev = ["index", v, ["var", iname, line, col], line, col]
+        cond = ["bin", "<", ["var", iname, line, col],
+                ["call", ["var", "len", line, col], [v], line, col, []], line, col]
+        loop = [["if", [[["bin", ">", ["var", iname, line, col],
+                          ["num", 0, line, col, ""], line, col],
+                         [["assign", ["var", "out", line, col],
+                           ["bin", "+", ["var", "out", line, col],
+                            ["str", ",", line, col], line, col], line, col]]]], None, line, col]]
+        _json_field_py(et, ev, loop, sname, depth + 1, line, col)
+        loop.append(["assign", ["var", iname, line, col],
+                     ["bin", "+", ["var", iname, line, col],
+                      ["num", 1, line, col, ""], line, col], line, col])
+        stmts.append(["while", cond, loop, line, col])
+        stmts.append(["assign", ["var", "out", line, col],
+                      ["bin", "+", ["var", "out", line, col], ["str", "]", line, col], line, col],
+                      line, col])
+        return
+    if t.startswith("dict[") and t.endswith("]") and len(t) >= 8:
+        inner = t[5:-1]
+        ci = _ty_comma(inner)
+        if ci < 0:
+            return
+        kt = inner[:ci]
+        vt = inner[ci + 1:]
+        stmts.append(["assign", ["var", "out", line, col],
+                      ["bin", "+", ["var", "out", line, col], ["str", "{", line, col], line, col],
+                      line, col])
+        kname = "jk%d" % depth
+        stmts.append(["let", kname, "list[%s]" % kt,
+                      ["call", ["field", v, "keys", line, col], [], line, col, []],
+                      False, line, col])
+        iname = "jv%d" % depth
+        stmts.append(["let", iname, "int", ["num", 0, line, col, ""], True, line, col])
+        kv = ["index", ["var", kname, line, col], ["var", iname, line, col], line, col]
+        cond = ["bin", "<", ["var", iname, line, col],
+                ["call", ["var", "len", line, col], [["var", kname, line, col]], line, col, []],
+                line, col]
+        loop = [["if", [[["bin", ">", ["var", iname, line, col],
+                          ["num", 0, line, col, ""], line, col],
+                         [["assign", ["var", "out", line, col],
+                           ["bin", "+", ["var", "out", line, col],
+                            ["str", ",", line, col], line, col], line, col]]]], None, line, col]]
+        if kt == "str":
+            loop.append(["assign", ["var", "out", line, col],
+                         ["bin", "+", ["var", "out", line, col],
+                          ["bin", "+", ["str", "\"", line, col],
+                           ["bin", "+", ["call", ["var", sname + "_json_escape", line, col],
+                                         [kv], line, col, []],
+                            ["str", "\"", line, col], line, col], line, col], line, col],
+                         line, col])
+        else:
+            loop.append(["assign", ["var", "out", line, col],
+                         ["bin", "+", ["var", "out", line, col],
+                          ["bin", "+", ["str", "\"", line, col],
+                           ["bin", "+", ["call", ["var", "str", line, col], [kv], line, col, []],
+                            ["str", "\"", line, col], line, col], line, col], line, col],
+                         line, col])
+        loop.append(["assign", ["var", "out", line, col],
+                     ["bin", "+", ["var", "out", line, col], ["str", ":", line, col], line, col],
+                     line, col])
+        _json_field_py(vt, ["index", v, kv, line, col], loop, sname, depth + 1, line, col)
+        loop.append(["assign", ["var", iname, line, col],
+                     ["bin", "+", ["var", iname, line, col],
+                      ["num", 1, line, col, ""], line, col], line, col])
+        stmts.append(["while", cond, loop, line, col])
+        stmts.append(["assign", ["var", "out", line, col],
+                      ["bin", "+", ["var", "out", line, col], ["str", "}", line, col], line, col],
+                      line, col])
+        return
+    stmts.append(["assign", ["var", "out", line, col],
+                  ["bin", "+", ["var", "out", line, col],
+                   _json_value_py(t, v, sname, line, col), line, col], line, col])
+
+
+def _json_ok_py(t, sname, fname, line, col, unit_structs, json_structs):
+    if t in ("int", "f64", "f32", "bool", "str") or t in NODE_WIDTHS:
+        return True
+    if t.startswith("ptr[") or t.startswith("own["):
+        return True
+    if t.startswith("list[") and t.endswith("]") and len(t) >= 7:
+        return _json_ok_py(t[5:-1], sname, fname, line, col, unit_structs, json_structs)
+    if t.startswith("dict[") and t.endswith("]") and len(t) >= 8:
+        inner = t[5:-1]
+        ci = _ty_comma(inner)
+        if ci < 0:
+            raise CompileError("@derive json cannot serialize field `%s.%s` of "
+                               "type `%s`" % (sname, fname, t), line, col)
+        kt = inner[:ci]
+        if kt not in ("str", "int"):
+            raise CompileError("@derive json cannot serialize field `%s.%s`: dict "
+                               "keys must be `str` or `int`, found `%s`"
+                               % (sname, fname, kt), line, col)
+        return _json_ok_py(inner[ci + 1:], sname, fname, line, col, unit_structs, json_structs)
+    if t[:1] == "[":
+        raise CompileError("@derive json cannot serialize field `%s.%s` of "
+                           "type `%s`" % (sname, fname, t), line, col)
+    if t in ("bytes", "Arena", "Allocator", "Mutex", "Atomic") or t.startswith(
+            ("fn(", "thread[", "Result[")):
+        raise CompileError("@derive json cannot serialize field `%s.%s` of "
+                           "type `%s`" % (sname, fname, t), line, col)
+    if t in json_structs:
+        return True
+    if t in unit_structs:
+        raise CompileError("@derive json cannot serialize field `%s.%s` of "
+                           "type `%s`: struct `%s` does not derive `json`"
+                           % (sname, fname, t, t), line, col)
+    return True
+
+
+def _json_escape_fn_py(sname, line, col):
+    out = ["var", "out", line, col]
+
+    def st(s):
+        return ["str", s, line, col]
+
+    def nm(n):
+        return ["num", n, line, col, ""]
+
+    def asg(v):
+        return ["assign", out, ["bin", "+", out, v, line, col], line, col]
+
+    body = [["let", "out", "str", st(""), True, line, col],
+            ["let", "ji", "int", nm(0), True, line, col]]
+    cond = ["bin", "<", ["var", "ji", line, col],
+            ["call", ["var", "len", line, col], [["var", "s", line, col]], line, col, []],
+            line, col]
+    cv = ["call", ["var", "substr", line, col],
+          [["var", "s", line, col], ["var", "ji", line, col], nm(1)], line, col, []]
+    co = ["call", ["var", "ord", line, col], [["var", "jc", line, col]], line, col, []]
+    loop = [["let", "jc", "str", cv, False, line, col],
+            ["let", "jo", "int", co, False, line, col]]
+    jv = ["var", "jc", line, col]
+    jo = ["var", "jo", line, col]
+    branches = [
+        [["bin", "==", jv, st("\""), line, col], [asg(st("\\\""))]],
+        [["bin", "==", jv, st("\\"), line, col], [asg(st("\\\\"))]],
+        [["bin", "==", jo, nm(8), line, col], [asg(st("\\b"))]],
+        [["bin", "==", jo, nm(9), line, col], [asg(st("\\t"))]],
+        [["bin", "==", jo, nm(10), line, col], [asg(st("\\n"))]],
+        [["bin", "==", jo, nm(12), line, col], [asg(st("\\f"))]],
+        [["bin", "==", jo, nm(13), line, col], [asg(st("\\r"))]],
+        [["bin", "<", jo, nm(32), line, col],
+         [asg(["bin", "+",
+               ["bin", "+", st("\\u00"),
+                _json_hex_py(["bin", "/", jo, nm(16), line, col], line, col), line, col],
+               _json_hex_py(["bin", "%", jo, nm(16), line, col], line, col), line, col])]],
+    ]
+    loop.append(["if", branches, [asg(jv)], line, col])
+    loop.append(["assign", ["var", "ji", line, col],
+                 ["bin", "+", ["var", "ji", line, col], nm(1), line, col], line, col])
+    body.append(["while", cond, loop, line, col])
+    body.append(["return", out, line, col])
+    return ["def", sname + "_json_escape", [["s", "str", line, col]], "str", body, line, col,
+            [], []]
+
+
+def _derive_json_py(item, extra, unit_structs, json_structs):
+    name = item[1]
+    line, col = item[4], item[5]
+    ok = True
+    esc = False
+    for f in item[2]:
+        if not _json_ok_py(f[1], name, f[0], f[2], f[3], unit_structs, json_structs):
+            ok = False
+        if _json_needs_escape_py(f[1]):
+            esc = True
+    if not ok:
+        return
+    body = [["let", "out", "str", ["str", "{", line, col], True, line, col]]
+    for i, f in enumerate(item[2]):
+        pre = (",\"" + f[0] + "\":") if i > 0 else ("\"" + f[0] + "\":")
+        a1 = ["bin", "+", ["var", "out", line, col], ["str", pre, line, col], line, col]
+        body.append(["assign", ["var", "out", line, col], a1, line, col])
+        _json_field_py(f[1], ["field", ["var", "self", line, col], f[0], line, col], body,
+                       name, 0, line, col)
+    body.append(["assign", ["var", "out", line, col],
+                 ["bin", "+", ["var", "out", line, col], ["str", "}", line, col], line, col],
+                 line, col])
+    body.append(["return", ["var", "out", line, col], line, col])
+    item[3].append(["def", "to_json", [["self", name, line, col]], "str", body, line, col,
+                    [], []])
+    if esc:
+        extra.append(_json_escape_fn_py(name, line, col))
 
 
 def _expand_node(e, macs, depth):

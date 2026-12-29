@@ -1,0 +1,203 @@
+==================
+Match with variants, guards and literals
+==================
+
+def area(s: Shape) -> f64:
+    match s:
+        case Shape.circle(r):
+            print(r * 2.0)
+        case Shape.square(a) if a > 0:
+            return a * a
+        case Shape.point:
+            print(0.0)
+        case _:
+            print("?")
+
+def classify(c: Color) -> str:
+    match c:
+        case red:
+            return "r"
+        case green:
+            return "g"
+
+def mixed(v: Wrap) -> int:
+    match v:
+        case Wrap.some(Color.red, n):
+            return n
+        case Wrap.none:
+            return 0
+        case 5:
+            return 5
+        case -3:
+            return -3
+        case 1.5:
+            return 1
+        case "a":
+            return 2
+        case true:
+            return 3
+        case nil:
+            return 4
+        case other:
+            return 9
+
+---
+
+(module
+  (function_definition
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type
+          (identifier))))
+    return_type: (type
+      (primitive_type))
+    body: (block
+      (match_statement
+        subject: (identifier)
+        (case_clause
+          pattern: (variant_pattern
+            enum: (identifier)
+            variant: (identifier)
+            (pattern_binding
+              (identifier)))
+          consequence: (block
+            (expression_statement
+              (call
+                function: (identifier)
+                arguments: (arguments
+                  (binary_expression
+                    left: (identifier)
+                    right: (float)))))))
+        (case_clause
+          pattern: (variant_pattern
+            enum: (identifier)
+            variant: (identifier)
+            (pattern_binding
+              (identifier)))
+          guard: (guard
+            condition: (binary_expression
+              left: (identifier)
+              right: (integer)))
+          consequence: (block
+            (return_statement
+              (binary_expression
+                left: (identifier)
+                right: (identifier)))))
+        (case_clause
+          pattern: (variant_pattern
+            enum: (identifier)
+            variant: (identifier))
+          consequence: (block
+            (expression_statement
+              (call
+                function: (identifier)
+                arguments: (arguments
+                  (float))))))
+        (case_clause
+          pattern: (wildcard_pattern)
+          consequence: (block
+            (expression_statement
+              (call
+                function: (identifier)
+                arguments: (arguments
+                  (string)))))))))
+  (function_definition
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type
+          (identifier))))
+    return_type: (type
+      (primitive_type))
+    body: (block
+      (match_statement
+        subject: (identifier)
+        (case_clause
+          pattern: (pattern_binding
+            (identifier))
+          consequence: (block
+            (return_statement
+              (string))))
+        (case_clause
+          pattern: (pattern_binding
+            (identifier))
+          consequence: (block
+            (return_statement
+              (string)))))))
+  (function_definition
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type
+          (identifier))))
+    return_type: (type
+      (primitive_type))
+    body: (block
+      (match_statement
+        subject: (identifier)
+        (case_clause
+          pattern: (variant_pattern
+            enum: (identifier)
+            variant: (identifier)
+            (variant_pattern
+              enum: (identifier)
+              variant: (identifier))
+            (pattern_binding
+              (identifier)))
+          consequence: (block
+            (return_statement
+              (identifier))))
+        (case_clause
+          pattern: (variant_pattern
+            enum: (identifier)
+            variant: (identifier))
+          consequence: (block
+            (return_statement
+              (integer))))
+        (case_clause
+          pattern: (literal_pattern
+            (integer))
+          consequence: (block
+            (return_statement
+              (integer))))
+        (case_clause
+          pattern: (literal_pattern
+            (integer))
+          consequence: (block
+            (return_statement
+              (unary_operator
+                operand: (integer)))))
+        (case_clause
+          pattern: (literal_pattern
+            (float))
+          consequence: (block
+            (return_statement
+              (integer))))
+        (case_clause
+          pattern: (literal_pattern
+            (string))
+          consequence: (block
+            (return_statement
+              (integer))))
+        (case_clause
+          pattern: (literal_pattern
+            (boolean))
+          consequence: (block
+            (return_statement
+              (integer))))
+        (case_clause
+          pattern: (literal_pattern
+            (nil))
+          consequence: (block
+            (return_statement
+              (integer))))
+        (case_clause
+          pattern: (pattern_binding
+            (identifier))
+          consequence: (block
+            (return_statement
+              (integer))))))))

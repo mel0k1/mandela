@@ -1,0 +1,1 @@
+error[E0107]: cannot infer type arguments: `T` is bound to both `int` and `str`

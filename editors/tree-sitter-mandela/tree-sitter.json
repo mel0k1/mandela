@@ -1,0 +1,21 @@
+{
+  "grammars": [
+    {
+      "name": "mandela",
+      "scope": "source.mnd",
+      "file-types": [
+        "mnd"
+      ],
+      "injection-regex": "^mandela$",
+      "highlights": "queries/highlights.scm"
+    }
+  ],
+  "metadata": {
+    "version": "4.2.0",
+    "license": "MIT",
+    "description": "Mandela grammar for tree-sitter",
+    "links": {
+      "repository": "https://github.com/mel0k1/mandela"
+    }
+  }
+}

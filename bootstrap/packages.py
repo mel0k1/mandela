@@ -29,6 +29,10 @@ def usage():
         "  init [name]                      create a Mandela.toml in the current directory\n"
         "  add <name> (--git URL|--path DIR) [--version RANGE]\n"
         "                                   add a dependency, vendor it and update the lockfile\n"
+        "  add <name>[@VERSION]             resolve NAME through the package index\n"
+        "                                   (MANDELA_INDEX, or [index] source in\n"
+        "                                   Mandela.toml), vendor it and update\n"
+        "                                   the lockfile\n"
         "  lock                             re-resolve all dependencies and vendor them\n"
         "                                   (workspace-aware: one shared lockfile and\n"
         "                                   vendor/ at the Mandela.workspace root)\n"
@@ -97,6 +101,11 @@ def split_top(s, sep):
     return out
 
 
+def section_parts(name):
+    return [p[1:-1] if len(p) >= 2 and p.startswith('"') and p.endswith('"')
+            else p for p in name.split(".")]
+
+
 def parse_manifest(text, where=MANIFEST):
     root = {}
     cur = root
@@ -109,14 +118,26 @@ def parse_manifest(text, where=MANIFEST):
                 raise PkgError("malformed section header in %s: %s" % (where, line))
             name = line[1:-1].strip()
             if name.startswith("[") and name.endswith("]"):
-                arr = root.setdefault(name[1:-1].strip(), [])
-                if not isinstance(arr, list):
+                parts = section_parts(name[1:-1].strip())
+                arr = root
+                for part in parts[:-1]:
+                    nxt = arr.get(part)
+                    if not isinstance(nxt, dict):
+                        nxt = {}
+                        arr[part] = nxt
+                    arr = nxt
+                last = parts[-1]
+                lst = arr.get(last)
+                if isinstance(lst, dict):
                     raise PkgError("%s: `%s` used both as table and list" % (where, name))
+                if not isinstance(lst, list):
+                    lst = []
+                    arr[last] = lst
                 cur = {}
-                arr.append(cur)
+                lst.append(cur)
                 continue
             cur = root
-            for part in name.split("."):
+            for part in section_parts(name):
                 nxt = cur.get(part)
                 if not isinstance(nxt, dict):
                     nxt = {}
@@ -361,6 +382,167 @@ def ensure_clone(url, ref):
     return dest, rev
 
 
+# ---- local package index ----
+
+INDEX = "index.toml"
+
+
+def is_git_url(url):
+    return "://" in url or url.startswith("git@")
+
+
+def index_path(url, index_file):
+    if os.path.isabs(url):
+        return os.path.normpath(url)
+    return os.path.normpath(os.path.join(os.path.dirname(index_file), url))
+
+
+def find_index_file():
+    env = os.environ.get("MANDELA_INDEX", "").strip()
+    man_dir = find_up(MANIFEST)
+    man_src = ""
+    if man_dir is not None:
+        try:
+            with open(os.path.join(man_dir, MANIFEST), encoding="utf-8") as fh:
+                man = parse_manifest(fh.read(), MANIFEST)
+            idx = man.get("index")
+            if isinstance(idx, dict):
+                src = idx.get("source")
+                if isinstance(src, str) and src.strip():
+                    man_src = src.strip()
+        except (OSError, PkgError):
+            pass
+    if env:
+        return os.path.abspath(env), "MANDELA_INDEX"
+    if man_src:
+        base = man_dir if man_dir else os.getcwd()
+        return os.path.normpath(os.path.join(base, man_src)), "[index] source in %s" % os.path.join(base, MANIFEST)
+    return None, None
+
+
+def load_index(path):
+    if not os.path.isfile(path):
+        raise PkgError("package index not found: %s" % path)
+    with open(path, encoding="utf-8") as fh:
+        doc = parse_manifest(fh.read(), INDEX)
+    pkg = doc.get("package", {})
+    if not isinstance(pkg, dict):
+        raise PkgError("%s: [package] must be a table of entries" % path)
+    out = {}
+    for name, entry in pkg.items():
+        entries = entry if isinstance(entry, list) else [entry]
+        for e in entries:
+            if not isinstance(e, dict):
+                raise PkgError("%s: entry for `%s` must be a table" % (path, name))
+            if not e.get("url") or not isinstance(e.get("url"), str):
+                raise PkgError("%s: entry for `%s` needs a `url` (git URL or local path)"
+                               % (path, name))
+            if not e.get("version"):
+                raise PkgError("%s: entry for `%s` needs a `version`" % (path, name))
+            out.setdefault(str(name), []).append(e)
+    return out
+
+
+def pick_index_entry(index, path, name, rng):
+    entries = index.get(name)
+    if not entries:
+        known = ", ".join(sorted(index)) or "the index is empty"
+        raise PkgError("package `%s` not found in the index %s (available: %s)"
+                       % (name, path, known))
+    pairs = constraint_set(rng)
+    best = None
+    for e in entries:
+        try:
+            v = parse_version(str(e.get("version", "")))
+        except PkgError:
+            continue
+        if not constraint_ok(pairs, v):
+            continue
+        if best is None or v > best[0]:
+            best = (v, e)
+    if best is None:
+        avail = ", ".join(sorted({str(e.get("version", "?")) for e in entries}))
+        raise PkgError("no version of `%s` in %s satisfies `%s` (available: %s)"
+                       % (name, path, rng, avail))
+    return best[1]
+
+
+def resolve_index_entry(name, rng):
+    path, where = find_index_file()
+    if path is None:
+        raise PkgError("cannot resolve package `%s`: no package index configured "
+                       "(searched: MANDELA_INDEX is not set, no [index] source in "
+                       "Mandela.toml here or above)" % name)
+    if not os.path.isfile(path):
+        raise PkgError("package index not found: %s points to `%s`" % (where, path))
+    index = load_index(path)
+    entry = dict(pick_index_entry(index, path, name, rng))
+    entry["_index"] = path
+    return entry
+
+
+def index_dep(name, rng):
+    entry = resolve_index_entry(name, rng)
+    url = str(entry["url"])
+    ref = str(entry["ref"]) if entry.get("ref") else ""
+    version = str(entry["version"])
+    git = is_git_url(url)
+    pkgroot = None
+    if not git:
+        pkgroot = url if os.path.isabs(url) else index_path(url, entry["_index"])
+        if os.path.isdir(pkgroot) and os.path.exists(os.path.join(pkgroot, ".git")):
+            git = True
+            url = pkgroot
+            pkgroot = None
+    if git:
+        try:
+            pairs = constraint_set(rng)
+            clone_ref = ref or pick_tag(url, rng if rng else version)
+            clone, _ = ensure_clone(url, clone_ref)
+            v = pkg_version(read_manifest(clone))
+            if pairs and v and not constraint_ok(pairs, parse_version(v)):
+                die("dependency `%s` %s does not satisfy `%s`" % (name, v, rng))
+        except PkgError as e:
+            die(str(e))
+        dep = {"git": url}
+        if ref:
+            dep["ref"] = ref
+    else:
+        if pkgroot is None or not os.path.isdir(pkgroot):
+            die("package `%s` not found: index entry points to `%s` which does "
+                "not exist (%s)" % (name, url, pkgroot))
+        if not os.path.isfile(os.path.join(pkgroot, MANIFEST)):
+            die("package `%s`: no %s in %s" % (name, MANIFEST, pkgroot))
+        try:
+            pairs = constraint_set(rng)
+            v = pkg_version(read_manifest(pkgroot))
+            if pairs and v and not constraint_ok(pairs, parse_version(v)):
+                die("dependency `%s` %s does not satisfy `%s`" % (name, v, rng))
+        except PkgError as e:
+            die(str(e))
+        dep = {"path": pkgroot}
+    dep["version"] = rng if rng else version
+    dep["index"] = True
+    return dep
+
+
+def add_from_index(name, rng):
+    dep = index_dep(name, rng)
+    with open(MANIFEST, encoding="utf-8") as fh:
+        root = parse_manifest(fh.read())
+    if name in root.get("dependencies", {}):
+        die("dependency `%s` is already in %s" % (name, MANIFEST))
+    root.setdefault("dependencies", {})[name] = dep
+    with open(MANIFEST, "w", encoding="utf-8") as fh:
+        fh.write(emit_manifest(root))
+    cmd_lock([])
+    for p in _last_locked:
+        if p["name"] == name:
+            loc = p.get("url") or p.get("path")
+            print("added %s %s (%s: %s)" % (p["name"],
+                  p["version"] or "?", p["source"], loc))
+
+
 # ---- resolution ----
 
 def resolve(root):
@@ -395,25 +577,37 @@ def resolve(root):
                                    % (name, ver, rng))
             sha = tree_sha256(pkgroot)
             vendored[name] = (pkgroot, "path")
-            locked.append({
+            entry = {
                 "name": name, "source": "path", "path": src,
                 "version": ver, "sha256": sha, "via": via,
-            })
+            }
+            if dep.get("index"):
+                entry["index"] = True
+            locked.append(entry)
             for dn, dd in sorted(pkg_deps(dman).items()):
                 walk(dn, dd if isinstance(dd, dict) else {"path": str(dd)},
                      pkgroot, name)
         else:
-            key = ("git", src, rng)
+            ref = dep.get("ref")
+            if ref is not None:
+                ref = str(ref)
+            key = ("git", src, rng, ref)
             if key in seen:
                 return
             seen[key] = True
-            ref = pick_tag(src, rng)
+            if ref is None:
+                ref = pick_tag(src, rng)
             clone, rev = ensure_clone(src, ref)
             dman = read_manifest(clone)
             ver = pkg_version(dman)
-            if ref and ver and parse_version(ref.lstrip("v")) != parse_version(ver):
-                raise PkgError("dependency `%s`: tag %s disagrees with the "
-                               "manifest version %s" % (name, ref, ver))
+            if ref and ver:
+                try:
+                    rv = parse_version(ref.lstrip("v"))
+                except PkgError:
+                    rv = None
+                if rv is not None and rv != parse_version(ver):
+                    raise PkgError("dependency `%s`: ref %s disagrees with the "
+                                   "manifest version %s" % (name, ref, ver))
             if not ver and ref:
                 ver = ref[1:] if ref.startswith("v") else ref
             pairs = constraint_set(rng)
@@ -433,11 +627,14 @@ def resolve(root):
             if name in vendored:
                 raise PkgError("dependency `%s` is provided by two sources" % name)
             vendored[name] = (clone, "git")
-            locked.append({
+            entry = {
                 "name": name, "source": "git", "url": src, "rev": rev,
                 "version": ver, "sha256": tree_sha256(clone),
                 "via": via,
-            })
+            }
+            if dep.get("index"):
+                entry["index"] = True
+            locked.append(entry)
             for dn, dd in sorted(pkg_deps(dman).items()):
                 walk(dn, dd if isinstance(dd, dict) else {"git": str(dd)},
                      clone, name)
@@ -724,7 +921,11 @@ def cmd_add(argv):
     if not argv:
         usage()
         sys.exit(2)
-    name = argv[0]
+    spec = argv[0]
+    name = spec
+    at_range = ""
+    if "@" in spec:
+        name, at_range = spec.split("@", 1)
     opts = {"git": "", "path": "", "version": ""}
     i = 1
     while i < len(argv):
@@ -737,32 +938,40 @@ def cmd_add(argv):
             sys.exit(2)
         else:
             die("unexpected argument `%s`" % a)
-    if bool(opts["git"]) == bool(opts["path"]):
-        die("pick exactly one of --git URL or --path DIR")
+    rng = opts["version"] or at_range
     if not os.path.isfile(MANIFEST):
         die("no %s here; run `mandela pkg init` first" % MANIFEST)
+    if not opts["git"] and not opts["path"]:
+        if ("/" in spec or "\\" in spec or spec.startswith(".")
+                or os.path.isdir(spec) or os.path.isfile(spec)):
+            opts["path"] = spec
+        else:
+            add_from_index(name, rng)
+            return
+    if bool(opts["git"]) == bool(opts["path"]):
+        die("pick exactly one of --git URL or --path DIR")
     if opts["path"]:
         if not os.path.isdir(opts["path"]):
             die("path `%s` does not exist" % opts["path"])
         if not os.path.isfile(os.path.join(opts["path"], MANIFEST)):
             die("path dependency `%s`: no %s in %s" % (name, MANIFEST, opts["path"]))
-        if opts["version"]:
+        if rng:
             try:
-                pairs = constraint_set(opts["version"])
+                pairs = constraint_set(rng)
             except PkgError as e:
                 die(str(e))
             v = pkg_version(read_manifest(opts["path"]))
             if v and not constraint_ok(pairs, parse_version(v)):
-                die("dependency `%s` %s does not satisfy `%s`" % (name, v, opts["version"]))
+                die("dependency `%s` %s does not satisfy `%s`" % (name, v, rng))
     else:
         try:
-            pairs = constraint_set(opts["version"])
-            ref = pick_tag(opts["git"], opts["version"])
+            pairs = constraint_set(rng)
+            ref = pick_tag(opts["git"], rng)
             clone, rev = ensure_clone(opts["git"], ref)
             v = pkg_version(read_manifest(clone))
             if pairs and v and not constraint_ok(pairs, parse_version(v)):
                 die("dependency `%s` %s does not satisfy `%s`"
-                    % (name, v, opts["version"]))
+                    % (name, v, rng))
         except PkgError as e:
             die(str(e))
     with open(MANIFEST, encoding="utf-8") as fh:
@@ -772,8 +981,8 @@ def cmd_add(argv):
         dep["git"] = opts["git"]
     else:
         dep["path"] = opts["path"]
-    if opts["version"]:
-        dep["version"] = opts["version"]
+    if rng:
+        dep["version"] = rng
     if name in root.get("dependencies", {}):
         die("dependency `%s` is already in %s" % (name, MANIFEST))
     root.setdefault("dependencies", {})[name] = dep

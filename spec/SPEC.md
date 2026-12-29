@@ -339,8 +339,21 @@ let r: list[int] = swap[int](1, 2)
 - Type parameters are declared in square brackets after the function name and
   shadow any existing type of the same name inside the body.
 - Type arguments are explicit at every call site: `swap[int](1, 2)`. Calling a
-  generic function without them, or with the wrong count, is `E0107`; a type
-  argument that is not a type is `E0412`.
+  generic function with the wrong count, or supplying a type argument that is
+  not a type, is `E0107`; `E0412` for a non-type argument.
+- Inference exception (v4.3): a call with no type arguments at all no longer
+  fails outright. The checker walks the arguments and, for every formal
+  parameter whose type is a bare non-const type parameter (`x: T`), binds `T`
+  to the whole argument type. The binding is exact and top-level only: a
+  parameter `list[T]` does not infer from a `list[int]` argument, and
+  `nil`, placeholder types (`list[_]`, `ptr[_]`, ...) and invalid types bind
+  nothing. If every type parameter is bound, the call proceeds exactly as if
+  the arguments had been written explicitly; if some parameter stays
+  unbound, the call is `E0107` as before. Conflicting candidates are also
+  `E0107` - e.g. two parameters `T` with the first argument an `int` and the
+  second a `str` report "cannot infer type arguments: `T` is bound to both
+  `int` and `str`" instead of silently taking the first binding. Const type
+  parameters are never inferred.
 - The checker substitutes the type arguments into the signature at the call
   site: every parameter and the return type are re-checked under the
   substitution (`E0308` on mismatch). Substitution descends into
@@ -1296,7 +1309,7 @@ functions that never return) do not fail the build.
 | Code | Meaning |
 | --- | --- |
 | E0061 | Wrong number of arguments |
-| E0107 | Wrong number of type arguments (missing, extra, or a bare generic type) |
+| E0107 | Wrong number of type arguments (missing with no inference possible, extra, conflicting inference, or a bare generic type) |
 | E0062 | Struct field specified more than once in a literal |
 | E0063 | Missing field(s) in a struct initializer |
 | E0124 | Struct field declared more than once |
@@ -1324,6 +1337,10 @@ functions that never return) do not fail the build.
 | E0599 | No method named found for type/struct |
 | E0609 | No field named on type |
 | E0618 | Call of a non-function value |
+| E0655 | `@derive` on a generic struct |
+| E0656 | `@derive default` cannot build a field (arena, allocator, thread, function) |
+| E0657 | Polymorphic recursion with type arguments different from the enclosing call |
+| E0658 | `@derive json` cannot serialize a field (bytes, function, thread, arena, allocator, array, slice, non-`str`/`int` dict keys, nested struct without `json`) |
 
 Syntax errors carry no code:
 
@@ -2577,9 +2594,9 @@ routes directory targets straight to the compiler - the skip cache
 is per-file. The Windows runtime panics are the only behavioral
 differences between platforms; the memo itself is platform-neutral.
 
-### 38.3 `@derive(show, default)`
+### 38.3 `@derive(show, default, json)`
 
-Structs accept `@derive(show, default)`. `show` synthesizes a
+Structs accept `@derive(show, default, json)`. `show` synthesizes a
 `show(self: S) -> str` method producing `S{f: v, ...}`: string fields
 print raw, numbers, bools, bytes, lists and dicts go through `str`,
 and fields of struct types call their own derived `show` - a nested
@@ -2595,6 +2612,26 @@ collection, so derived methods are ordinary code for both engines;
 the interpreter mirrors the same synthesis over its own AST before
 execution, and both produce identical output. Derived methods are
 not listed by `mandela doc`, which documents the written source.
+
+`@derive(json)` (v4.3) additionally synthesizes `to_json(self: S) -> str`
+producing compact JSON - `{"name": value, ...}` in field order, no
+whitespace - plus, when any field carries JSON string content, the free
+helper `<S>_json_escape(s: str) -> str`. Rendering rules: `str` fields are
+quoted with the JSON escaping rules (`"` -> `\"`, `\` -> `\\`, the short
+escapes `\b \t \n \f \r`, other C0 controls as lowercase `\u00xx`, every
+other character passes through as UTF-8); `int`, `f64`, `f32`, bools and
+fixed-width integers render through `str` (so `true`/`false`, `5.0`);
+`ptr[T]` and `own[T]` fields render as `null`; `list[T]` fields render as
+arrays and `dict[str, T]`/`dict[int, T]` fields as objects in key insertion
+order (int keys are quoted like any other JSON string key); nested struct
+fields call their own `to_json`, which requires them to derive `json` too -
+a same-unit nested struct without `json` is `E0658`, an imported one fails
+with `E0599` at the call site. A field the synthesizer cannot serialize
+(`bytes`, function, thread handle, arena, allocator, array, slice,
+non-`str`/`int` dict keys) is `E0658`. `@derive(json)` on a generic struct
+is rejected by the same `E0655` check as the other traits. Float formatting
+uses the same `str` path as `show`, so the C backend and the interpreter
+emit byte-identical JSON.
 
 ### 38.4 The Windows target
 

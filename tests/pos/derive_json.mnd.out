@@ -1,0 +1,4 @@
+{"name":"Ada","age":36,"h":2.5,"w":0.5,"ok":true,"addr":{"city":"Kr\u0001ung\"s\\/\t\r\n\b\f\u001fé","zip":42},"tags":["x","y\"z"],"nums":[1,2,3],"row":[{"city":"L1","zip":1},{"city":"L2","zip":2}],"bys":{"k":1,"j":2},"rev":{"7":"l","8":"m"},"deep":{"a":[1,2],"b":[]},"note":null,"none":[]}
+{"city":"Kr\u0001ung\"s\\/\t\r\n\b\f\u001fé","zip":42}
+{"city":"","zip":0}
+{"city":"Kr\u0001ung\"s\\/\t\r\n\b\f\u001fé","zip":42}

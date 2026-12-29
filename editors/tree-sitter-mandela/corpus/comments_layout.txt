@@ -1,0 +1,240 @@
+==================
+Doc comments and plain comments
+==================
+
+##! Module documentation line
+
+## Adds two numbers together.
+## The long form.
+def add(a: int, b: int) -> int:
+    return a + b
+
+struct Doc:
+    ## The x coordinate.
+    x: int
+
+    ## The squared length.
+    def len2(self) -> int:
+        return 0
+
+# a plain comment before a function
+def f():
+    # an indented plain comment
+    return 1 # a trailing comment
+
+---
+
+(module
+  (comment)
+  (comment)
+  (comment)
+  (function_definition
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type
+          (primitive_type)))
+      (parameter
+        name: (identifier)
+        type: (type
+          (primitive_type))))
+    return_type: (type
+      (primitive_type))
+    body: (block
+      (return_statement
+        (binary_expression
+          left: (identifier)
+          right: (identifier)))))
+  (struct_definition
+    name: (identifier)
+    (comment)
+    (block
+      (field_declaration
+        name: (identifier)
+        type: (type
+          (primitive_type)))
+      (comment)
+      (function_definition
+        name: (identifier)
+        parameters: (parameters
+          (parameter))
+        return_type: (type
+          (primitive_type))
+        body: (block
+          (return_statement
+            (integer))
+          (comment)))))
+  (function_definition
+    name: (identifier)
+    parameters: (parameters)
+    (comment)
+    body: (block
+      (return_statement
+        (integer))
+      (comment))))
+
+==================
+Blank lines and comment-only lines carry no indentation
+==================
+
+def f():
+    a = 1
+
+    # a comment at block level
+
+    b = 2
+
+# a comment at column zero inside nowhere
+def g():
+    return 2
+
+---
+
+(module
+  (function_definition
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (assignment
+        left: (lvalue
+          (identifier))
+        right: (integer))
+      (comment)
+      (assignment
+        left: (lvalue
+          (identifier))
+        right: (integer))
+      (comment)))
+  (function_definition
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (return_statement
+        (integer)))))
+
+==================
+Nested blocks and multiple dedents
+==================
+
+if a:
+    if b:
+        x = 1
+y = 2
+if c:
+    z = 3
+
+w = 4
+
+---
+
+(module
+  (if_statement
+    condition: (identifier)
+    consequence: (block
+      (if_statement
+        condition: (identifier)
+        consequence: (block
+          (assignment
+            left: (lvalue
+              (identifier))
+            right: (integer))))))
+  (assignment
+    left: (lvalue
+      (identifier))
+    right: (integer))
+  (if_statement
+    condition: (identifier)
+    consequence: (block
+      (assignment
+        left: (lvalue
+          (identifier))
+        right: (integer))))
+  (assignment
+    left: (lvalue
+      (identifier))
+    right: (integer)))
+
+==================
+Expressions spanning several lines
+==================
+
+def main():
+    let p = Point {
+        x: 1,
+        y: 2,
+    }
+    let s = combine(
+        "one",
+        "two",
+    )
+    let m = {
+        "a": 1,
+        "b": 2,
+    }
+    print(
+        p.x,
+        s,
+    )
+
+---
+
+(module
+  (function_definition
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (let_declaration
+        name: (identifier)
+        value: (struct_literal
+          name: (identifier)
+          field: (identifier)
+          value: (integer)
+          field: (identifier)
+          value: (integer)))
+      (let_declaration
+        name: (identifier)
+        value: (call
+          function: (identifier)
+          arguments: (arguments
+            (string)
+            (string))))
+      (let_declaration
+        name: (identifier)
+        value: (dict
+          (string)
+          (integer)
+          (string)
+          (integer)))
+      (expression_statement
+        (call
+          function: (identifier)
+          arguments: (arguments
+            (field_expression
+              (identifier)
+              field: (identifier))
+            (identifier)))))))
+
+==================
+Tabs count as four columns
+==================
+
+def f():
+	if a:
+		return 1
+	return 0
+
+---
+
+(module
+  (function_definition
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (if_statement
+        condition: (identifier)
+        consequence: (block
+          (return_statement
+            (integer))))
+      (return_statement
+        (integer)))))

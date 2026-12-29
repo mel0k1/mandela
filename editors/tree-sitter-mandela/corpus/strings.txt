@@ -1,0 +1,153 @@
+==================
+String methods and escapes
+==================
+
+def words(s: str) -> int:
+    let parts = s.split(", ")
+    let up = s.upper()
+    let low = "ABC".lower()
+    let t = "  pad  ".trim()
+    let found = s.find("iv")
+    let sub = substr(s, 3, 3)
+    let rep = "-".repeat(3)
+    let chars = s.chars()
+    let has = s.contains("x") and s.starts_with("п") and "z".ends_with("z")
+    let joined = "a" + "b" + "\n\t\r\\\""
+    let n = len("🌍")
+    let one = "🌍"[0]
+    print(up, low, t, found, sub, rep, chars, has, joined, n, one)
+    return len(parts)
+
+---
+
+(module
+  (function_definition
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type
+          (primitive_type))))
+    return_type: (type
+      (primitive_type))
+    body: (block
+      (let_declaration
+        name: (identifier)
+        value: (call
+          function: (field_expression
+            (identifier)
+            field: (identifier))
+          arguments: (arguments
+            (string))))
+      (let_declaration
+        name: (identifier)
+        value: (call
+          function: (field_expression
+            (identifier)
+            field: (identifier))
+          arguments: (arguments)))
+      (let_declaration
+        name: (identifier)
+        value: (call
+          function: (field_expression
+            (string)
+            field: (identifier))
+          arguments: (arguments)))
+      (let_declaration
+        name: (identifier)
+        value: (call
+          function: (field_expression
+            (string)
+            field: (identifier))
+          arguments: (arguments)))
+      (let_declaration
+        name: (identifier)
+        value: (call
+          function: (field_expression
+            (identifier)
+            field: (identifier))
+          arguments: (arguments
+            (string))))
+      (let_declaration
+        name: (identifier)
+        value: (call
+          function: (identifier)
+          arguments: (arguments
+            (identifier)
+            (integer)
+            (integer))))
+      (let_declaration
+        name: (identifier)
+        value: (call
+          function: (field_expression
+            (string)
+            field: (identifier))
+          arguments: (arguments
+            (integer))))
+      (let_declaration
+        name: (identifier)
+        value: (call
+          function: (field_expression
+            (identifier)
+            field: (identifier))
+          arguments: (arguments)))
+      (let_declaration
+        name: (identifier)
+        value: (binary_expression
+          left: (binary_expression
+            left: (call
+              function: (field_expression
+                (identifier)
+                field: (identifier))
+              arguments: (arguments
+                (string)))
+            right: (call
+              function: (field_expression
+                (identifier)
+                field: (identifier))
+              arguments: (arguments
+                (string))))
+          right: (call
+            function: (field_expression
+              (string)
+              field: (identifier))
+            arguments: (arguments
+              (string)))))
+      (let_declaration
+        name: (identifier)
+        value: (binary_expression
+          left: (binary_expression
+            left: (string)
+            right: (string))
+          right: (string)))
+      (let_declaration
+        name: (identifier)
+        value: (call
+          function: (identifier)
+          arguments: (arguments
+            (string))))
+      (let_declaration
+        name: (identifier)
+        value: (index_expression
+          (string)
+          index: (integer)))
+      (expression_statement
+        (call
+          function: (identifier)
+          arguments: (arguments
+            (identifier)
+            (identifier)
+            (identifier)
+            (identifier)
+            (identifier)
+            (identifier)
+            (identifier)
+            (identifier)
+            (identifier)
+            (identifier)
+            (identifier))))
+      (return_statement
+        (call
+          function: (identifier)
+          arguments: (arguments
+            (identifier)))))))

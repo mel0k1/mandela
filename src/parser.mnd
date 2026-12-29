@@ -24,7 +24,7 @@ let mut p_derive: str = ""
 let P_KNOWN_ATTRS: list[str] = ["packed", "align", "inline", "noinline", "deprecated", "derive"]
 let P_STRUCT_ATTRS: list[str] = ["packed", "align", "derive"]
 let P_FN_ATTRS: list[str] = ["inline", "noinline", "deprecated"]
-let P_DERIVE_TRAITS: list[str] = ["show", "default"]
+let P_DERIVE_TRAITS: list[str] = ["show", "default", "json"]
 
 def p_peek() -> Token:
     return p_toks[p_i]

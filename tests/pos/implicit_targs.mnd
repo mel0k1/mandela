@@ -1,0 +1,36 @@
+def id[T](x: T) -> T:
+    return x
+def pair[T](a: T, b: T) -> T:
+    return a
+def twice[T](f: fn(T) -> T, x: T) -> T:
+    return f(f(x))
+def quad[T](f: fn(T) -> T, x: T) -> T:
+    return twice(f, twice(f, x))
+def inc(n: int) -> int:
+    return n + 1
+def half(x: f64) -> f64:
+    return x / 2.0
+def wrap[T](v: T) -> list[T]:
+    let mut out: list[T] = []
+    push(out, v)
+    return out
+def first_or[T](xs: list[T], d: T) -> T:
+    if len(xs) > 0:
+        return xs[0]
+    return d
+def main():
+    print(id(42))
+    print(id("hi"))
+    print(id(2.5))
+    print(pair(7, 8))
+    print(pair("a", "b"))
+    print(twice(inc, 40))
+    print(twice(half, 20.0))
+    print(twice[int](inc, 1))
+    print(quad(inc, 10))
+    print(id(id(5)))
+    print(wrap(3)[0])
+    print(first_or([1, 2], 9))
+    print(first_or([], 7))
+
+main()

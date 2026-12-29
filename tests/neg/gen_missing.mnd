@@ -1,4 +1,4 @@
-def swap[T](a: T, b: T) -> list[T]:
-    return [b, a]
+def first[T](xs: list[T]) -> T:
+    return xs[0]
 
-print(swap(1, 2))
+print(first([1, 2]))

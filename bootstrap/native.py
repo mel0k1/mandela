@@ -45,7 +45,6 @@ UNSUPPORTED_STMT = {
 UNSUPPORTED_EXPR = {
     "slit": "struct literals",
     "field": "field access",
-    "fnexpr": "functions as values",
 }
 
 def type_of_ann(ann, ln, wasm=False):
@@ -186,6 +185,11 @@ class Lowering:
         self.fret = "nil"
         self._uniq = 0
         self._fl = {}
+        self.fnpairs = {}
+        self.lams = []
+        self._lam_n = 0
+        self.capcells = {}
+        self._lamreg = {}
 
     def uniq(self):
         self._uniq += 1
@@ -307,6 +311,8 @@ class Lowering:
                 return "str"
             if bt == "list":
                 return "int"
+            if bt.startswith("list["):
+                return "bool" if bt == "list[bool]" else "int"
             if bt == "dict":
                 return "int"
             raise NativeError("native backend: indexing is only supported on "
@@ -331,6 +337,14 @@ class Lowering:
                     raise NativeError("native backend: dict literal values "
                                       "other than `int` are not supported", ln)
             return "dict"
+        if tag == "fnexpr":
+            ln = n[4] if len(n) > 4 and isinstance(n[4], int) else 0
+            if self.wasm:
+                raise NativeError("native backend: functions as values are "
+                                  "not supported yet", ln)
+            pts = [self.type_of_ann(p[1], ln) for p in n[1]]
+            ret = self.type_of_ann(n[2], ln)
+            return fn_sig(pts, ret)
         raise NativeError("native backend: unsupported expression `%s`"
                           % UNSUPPORTED_EXPR.get(tag, tag))
 
@@ -433,6 +447,9 @@ class Lowering:
                 ln = n[-1] if isinstance(n[-1], int) else 0
                 raise NativeError("native backend: `pop` expects a list", ln)
             return "int"
+        if name in ("map", "filter"):
+            ln = n[-1] if isinstance(n[-1], int) else 0
+            return self.map_filter_type(name, n[2], ln)
         if name in self.fns:
             return self.fns[name][1]
         if name in self.gen_fns:
@@ -552,6 +569,9 @@ class Lowering:
         if tag in UNSUPPORTED_EXPR:
             raise NativeError("native backend: %s are not supported yet"
                               % UNSUPPORTED_EXPR[tag], ln)
+        if tag == "fnexpr":
+            self.gate_fnexpr(n)
+            return
         if tag == "call":
             f = n[1]
             if f[0] == "field":
@@ -652,9 +672,26 @@ class Lowering:
             v = self.lookup(n[1])
             if v is None:
                 ty = self.fn_value_type(n[1])
-                self.emit("addr", "R0", "fn_" + n[1])
+                if self.wasm:
+                    self.emit("addr", "R0", "fn_" + n[1])
+                else:
+                    if n[1] not in self.fnpairs:
+                        self.fnpairs[n[1]] = len(self.fnpairs)
+                    k = self.fnpairs[n[1]]
+                    self.emit("addr", "R8", "mnd_fp")
+                    self.emit("mov", "R0", "R8")
+                    if k:
+                        self.emit("add", "R0", "R0", 16 * k)
                 return ty
             idx, ty, isg = v
+            if idx in self.capcells:
+                self.ldslot("R8", idx)
+                self.emit("load", "R0", "R8", 0)
+                if ty == "str":
+                    self.emit("load", self.strret2, "R8", 8)
+                elif ty == "f64":
+                    self.emit("gprf", "F0", "R0")
+                return ty
             if isg:
                 self.emit("addr", "R8", "mnd_g")
                 if ty == "f64":
@@ -703,7 +740,7 @@ class Lowering:
                 self.emit("call", "rt_dict_get")
                 self.emit("mov", "R0", "RET")
                 return "int"
-            if bt == "list":
+            if bt == "list" or bt.startswith("list["):
                 sb = self.spill_alloc(1)
                 self.stslot("R0", sb)
                 self.spill = sb + 1
@@ -713,7 +750,7 @@ class Lowering:
                 self.spill = entry
                 self.emit("call", "rt_list_get")
                 self.emit("mov", "R0", "RET")
-                return "int"
+                return "bool" if bt == "list[bool]" else "int"
             sb = self.spill_alloc(2)
             self.stslot("R0", sb)
             self.stslot(self.strret2, sb + 1)
@@ -776,6 +813,8 @@ class Lowering:
             self.spill = entry
             self.ldslot("R0", h)
             return "dict"
+        if tag == "fnexpr":
+            return self.gen_fnexpr_value(n)
         raise NativeError("native backend: unsupported expression `%s`" % tag)
 
     def gen_bin(self, n):
@@ -960,9 +999,11 @@ class Lowering:
         if name in ("Ok", "Err"):
             raise NativeError("native backend: `Result` is not supported yet; "
                               "use the C backend (`mandela build`)", ln)
-        if name in ("map", "filter", "sort"):
-            raise NativeError("native backend: `%s()` is not supported yet; "
-                              "use the C backend (`mandela build`)" % name, ln)
+        if name in ("map", "filter"):
+            return self.gen_map_call(name, args, ln)
+        if name == "sort":
+            raise NativeError("native backend: `sort()` is not supported yet; "
+                              "use the C backend (`mandela build`)", ln)
         if name in ("print", "eprint"):
             if len(args) != 1:
                 raise NativeError("%s() takes exactly 1 argument" % name, ln)
@@ -976,6 +1017,9 @@ class Lowering:
             if ty == "list":
                 self.emit("mov", "A1", "R0")
                 self.emit("call", "rt_print_list")
+                return "nil"
+            if ty == "list[bool]":
+                self.print_bool_list(fd)
                 return "nil"
             if ty == "f64":
                 self.emit("call", "rt_print_f64")
@@ -998,7 +1042,7 @@ class Lowering:
             self.gen_expr(args[0])
             if ty == "str":
                 self.emit("mov", "R0", self.strret2)
-            elif ty == "list" or ty == "dict":
+            elif ty == "dict" or ty == "list" or ty.startswith("list["):
                 self.emit("load", "R0", "R0", 0)
             return "int"
         if name == "push":
@@ -1261,6 +1305,8 @@ class Lowering:
                     self.emit("store", "R8", "SP", i * 8)
         if caddr >= 0:
             self.ldslot("R8", caddr)
+            self.emit("load", "ENV", "R8", 8)
+            self.emit("load", "R8", "R8", 0)
             self.emit("callr", "R8")
         else:
             self.emit("call", label)
@@ -1333,6 +1379,18 @@ class Lowering:
             if v is None:
                 raise NativeError("undefined variable `%s`" % n[1][1])
             idx, ty, isg = v
+            if idx in self.capcells:
+                self.gen_expr(n[2])
+                self.ldslot("R8", idx)
+                if ty == "f64":
+                    self.emit("fgpr", "R0", "F0")
+                    self.emit("store", "R0", "R8", 0)
+                elif ty == "str":
+                    self.emit("store", "R0", "R8", 0)
+                    self.emit("store", self.strret2, "R8", 8)
+                else:
+                    self.emit("store", "R0", "R8", 0)
+                return
             self.gen_expr(n[2])
             if isg:
                 self.emit("addr", "R8", "mnd_g")
@@ -1644,6 +1702,7 @@ class Lowering:
         self.maxslot = 0
         self.spill = 0
         self.maxspill = 0
+        self.capcells = {}
         self.newscope()
         ii = 0
         fi = 0
@@ -1708,6 +1767,428 @@ class Lowering:
             self.emit("mov", "SP", "FREG")
             self.emit("addsp", fbytes + 16)
             self.emit("ret")
+
+    def need_walk_stmts(self, stmts, bound, out, skip):
+        for s in stmts:
+            self.need_walk_stmt(s, bound, out, skip)
+
+    def need_walk_stmt(self, s, bound, out, skip):
+        t = s[0]
+        if t == "let" or t == "const":
+            self.need_walk_expr(s[3], bound, out, skip)
+            out.add(s[1])
+        elif t == "assign":
+            if s[1][0] != "var":
+                self.need_walk_expr(s[1], bound, out, skip)
+            self.need_walk_expr(s[2], bound, out, skip)
+        elif t == "expr":
+            self.need_walk_expr(s[1], bound, out, skip)
+        elif t == "return":
+            if s[1] is not None:
+                self.need_walk_expr(s[1], bound, out, skip)
+        elif t == "if":
+            for cond, body in s[1]:
+                self.need_walk_expr(cond, bound, out, skip)
+                self.need_walk_stmts(body, set(bound), out, skip)
+            if s[2] is not None:
+                self.need_walk_stmts(s[2], set(bound), out, skip)
+        elif t == "while":
+            self.need_walk_expr(s[1], bound, out, skip)
+            self.need_walk_stmts(s[2], set(bound), out, skip)
+        elif t == "for":
+            self.need_walk_expr(s[2], bound, out, skip)
+            b2 = set(bound)
+            b2.add(s[1])
+            self.need_walk_stmts(s[3], b2, out, skip)
+        elif t == "forpair":
+            self.need_walk_expr(s[3], bound, out, skip)
+            b3 = set(bound)
+            b3.add(s[1])
+            b3.add(s[2])
+            self.need_walk_stmts(s[4], b3, out, skip)
+
+    def need_walk_expr(self, e, bound, out, skip):
+        t = e[0]
+        if t == "var":
+            if e[1] not in bound and e[1] not in skip:
+                out.add(e[1])
+        elif t == "bin":
+            self.need_walk_expr(e[2], bound, out, skip)
+            self.need_walk_expr(e[3], bound, out, skip)
+        elif t == "un":
+            self.need_walk_expr(e[2], bound, out, skip)
+        elif t == "question":
+            self.need_walk_expr(e[1], bound, out, skip)
+        elif t == "call":
+            self.need_walk_expr(e[1], bound, out, skip)
+            for a in e[2]:
+                self.need_walk_expr(a, bound, out, skip)
+        elif t == "index":
+            self.need_walk_expr(e[1], bound, out, skip)
+            self.need_walk_expr(e[2], bound, out, skip)
+        elif t == "field":
+            self.need_walk_expr(e[1], bound, out, skip)
+        elif t == "list":
+            for x in e[1]:
+                self.need_walk_expr(x, bound, out, skip)
+        elif t == "dict":
+            for kv in e[1]:
+                self.need_walk_expr(kv[0], bound, out, skip)
+                self.need_walk_expr(kv[1], bound, out, skip)
+        elif t == "fnexpr":
+            inner = set(bound)
+            for p in e[1]:
+                inner.add(p[0])
+            self.need_walk_stmts(e[3], inner, out, skip)
+
+    def lam_node(self, n):
+        key = id(n)
+        if key in self._lamreg:
+            return self._lamreg[key]
+        ln = n[4] if len(n) > 4 and isinstance(n[4], int) else 0
+        ptypes = [self.type_of_ann(p[1], ln) for p in n[1]]
+        ret = self.type_of_ann(n[2], ln)
+        muts = []
+        for cn in (n[6] if len(n) > 6 else []):
+            if cn not in muts:
+                muts.append(cn)
+        bound = set(p[0] for p in n[1])
+        need = set()
+        self.need_walk_stmts(n[3], bound, need, set(muts))
+        caps = []
+        for cn in muts:
+            v = self.lookup(cn)
+            if v is None:
+                raise NativeError("native backend: cannot capture `%s`: it is "
+                                  "not a local variable" % cn, ln)
+            if v[2]:
+                raise NativeError("native backend: `%s` is a global and cannot "
+                                  "be mutably captured" % cn, ln)
+            caps.append((cn, "m", v[1]))
+        for nm in sorted(need):
+            if nm in muts:
+                continue
+            v = self.lookup(nm)
+            if v is None or v[2]:
+                continue
+            caps.append((nm, "v", v[1]))
+        name = "lam_%d" % self._lam_n
+        self._lam_n += 1
+        lam = (name, n[1], ptypes, ret, n[3], caps, fn_sig(ptypes, ret))
+        self.lams.append(lam)
+        self._lamreg[key] = lam
+        return lam
+
+    def gate_fnexpr(self, n):
+        ln = n[4] if len(n) > 4 and isinstance(n[4], int) else 0
+        if self.wasm:
+            raise NativeError("native backend: functions as values are not "
+                              "supported yet", ln)
+        ptypes = [self.type_of_ann(p[1], ln) for p in n[1]]
+        self.type_of_ann(n[2], ln)
+        muts = []
+        for cn in (n[6] if len(n) > 6 else []):
+            if cn not in muts:
+                muts.append(cn)
+        bound = set(p[0] for p in n[1])
+        need = set()
+        self.need_walk_stmts(n[3], bound, need, set(muts))
+        self.newscope()
+        for p, pt in zip(n[1], ptypes):
+            self.scopes[-1][p[0]] = (0, pt, False)
+        for cn in muts:
+            v = self.lookup(cn)
+            if v is None:
+                raise NativeError("native backend: cannot capture `%s`: it is "
+                                  "not a local variable" % cn, ln)
+            if v[2]:
+                raise NativeError("native backend: `%s` is a global and cannot "
+                                  "be mutably captured" % cn, ln)
+            self.scopes[-1][cn] = (0, v[1], False)
+        for nm in sorted(need):
+            if nm in muts:
+                continue
+            v = self.lookup(nm)
+            if v is None or v[2]:
+                continue
+            self.scopes[-1][nm] = (0, v[1], False)
+        for s in n[3]:
+            self.gate(s)
+        self.endscope()
+
+    def gen_fnexpr_value(self, n):
+        lam = self.lam_node(n)
+        entry = self.spill
+        envslot = -1
+        if lam[5]:
+            words = 0
+            for _, kind, cty in lam[5]:
+                words += 2 if (kind == "v" and cty == "str") else 1
+            self.emit("set", "A0", words * 8)
+            self.emit("call", "rt_alloc")
+            envslot = self.spill_alloc(1)
+            self.stslot("RET", envslot)
+            self.spill = envslot + 1
+            off = 0
+            for cname, kind, cty in lam[5]:
+                if kind == "m":
+                    v = self.lookup(cname)
+                    if v[0] in self.capcells:
+                        self.ldslot("R0", v[0])
+                    else:
+                        self.emit("faddr", "R0", 8 * v[0])
+                    self.ldslot("R8", envslot)
+                    self.emit("store", "R0", "R8", off)
+                else:
+                    self.gen_expr(["var", cname])
+                    if cty == "f64":
+                        self.emit("fgpr", "R0", "F0")
+                    self.ldslot("R8", envslot)
+                    self.emit("store", "R0", "R8", off)
+                    if cty == "str":
+                        self.emit("store", self.strret2, "R8", off + 8)
+                off += 16 if (kind == "v" and cty == "str") else 8
+        self.emit("set", "A0", 16)
+        self.emit("call", "rt_alloc")
+        pslot = self.spill_alloc(1)
+        self.stslot("RET", pslot)
+        self.spill = pslot + 1
+        self.ldslot("R8", pslot)
+        self.emit("addr", "R0", "fn_" + lam[0])
+        self.emit("store", "R0", "R8", 0)
+        if envslot < 0:
+            self.emit("set", "R0", 0)
+        else:
+            self.ldslot("R0", envslot)
+        self.emit("store", "R0", "R8", 8)
+        self.ldslot("R0", pslot)
+        self.spill = entry
+        return lam[6]
+
+    def gen_lambda(self, lam):
+        name, params, ptypes, body, caps = lam[0], lam[1], lam[2], lam[4], lam[5]
+        saved_ops = self.ops
+        self.ops = []
+        self.slot = 0
+        self.maxslot = 0
+        self.spill = 0
+        self.maxspill = 0
+        self.capcells = {}
+        self.newscope()
+        ii = 0
+        fi = 0
+        pro = []
+        for p, pt in zip(params, ptypes):
+            idx = self.declare(p[0], pt)
+            if pt == "f64":
+                pro.append(("f", idx, fi))
+                fi += 1
+            elif pt == "str":
+                pro.append(("s", idx, ii))
+                ii += 2
+            else:
+                pro.append(("i", idx, ii))
+                ii += 1
+        cells = []
+        off = 0
+        for cname, kind, cty in caps:
+            cs = self.slot
+            self.slot += 1
+            self.maxslot = max(self.maxslot, self.slot)
+            self.scopes[-1][cname] = (cs, cty, False)
+            self.capcells[cs] = cty
+            cells.append((cs, off, kind))
+            off += 16 if (kind == "v" and cty == "str") else 8
+        self.epilogue = self.uniq() + "ep"
+        for s in body:
+            self.gen_stmt(s)
+        self.emit("set", "R0", 0)
+        self.L(self.epilogue)
+        self.endscope()
+        body_ops = self.ops
+        fbytes = self.frame_bytes()
+        self.ops = saved_ops
+        self.L("fn_" + name)
+        self.emit_prologue(fbytes)
+        for kind, idx, k in pro:
+            if kind == "f":
+                self.emit("fstore", self.argf[k], "FREG", 8 * idx)
+            elif kind == "s":
+                self.stslot(self.argi[k], idx)
+                self.stslot(self.argi[k + 1], idx + 1)
+            else:
+                self.stslot(self.argi[k], idx)
+        for cs, coff, ckind in cells:
+            if ckind == "m":
+                self.emit("load", "R0", "ENV", coff)
+            else:
+                self.emit("mov", "R0", "ENV")
+                if coff:
+                    self.emit("add", "R0", "R0", coff)
+            self.stslot("R0", cs)
+        for op in body_ops:
+            self.ops.append(op)
+        self.emit_epilogue(fbytes)
+        self.capcells = {}
+
+    def map_filter_type(self, name, args, ln):
+        if len(args) != 2:
+            raise NativeError("%s() takes exactly 2 arguments" % name, ln)
+        lt = self.expr_type(args[0])
+        if lt != "list" and not lt.startswith("list["):
+            raise NativeError("native backend: `%s` expects a list as its "
+                              "first argument" % name, ln)
+        ft = self.expr_type(args[1])
+        if not is_fn_type(ft):
+            raise NativeError("native backend: `%s` expects a function as "
+                              "its second argument" % name, ln)
+        fps = fn_params_of(ft)
+        if len(fps) != 1:
+            raise NativeError("native backend: `%s` expects a function of "
+                              "one argument" % name, ln)
+        fret = fn_ret_of(ft)
+        if name == "filter":
+            if fret != "bool":
+                raise NativeError("native backend: `filter` expects a "
+                                  "function returning `bool`", ln)
+            return lt
+        if fret not in ("int", "bool"):
+            raise NativeError("native backend: `map` to element type `%s` is "
+                              "not supported yet" % fret, ln)
+        return "list[bool]" if fret == "bool" else "list"
+
+    def gen_map_call(self, name, args, ln):
+        ty = self.map_filter_type(name, args, ln)
+        entry = self.spill
+        self.gen_expr(args[0])
+        lslot = self.spill_alloc(1)
+        self.stslot("R0", lslot)
+        self.spill = lslot + 1
+        self.gen_expr(args[1])
+        pslot = self.spill_alloc(1)
+        self.stslot("R0", pslot)
+        self.spill = pslot + 1
+        self.emit("set", "A0", 0)
+        self.emit("call", "rt_list_new")
+        oslot = self.spill_alloc(1)
+        self.stslot("RET", oslot)
+        self.spill = oslot + 1
+        islot = self.spill_alloc(1)
+        self.emit("set", "R0", 0)
+        self.stslot("R0", islot)
+        self.spill = islot + 1
+        rslot = self.spill_alloc(1)
+        self.spill = rslot + 1
+        reslot = self.spill_alloc(1)
+        self.spill = reslot + 1
+        ltop = self.uniq() + "ml"
+        lskip = self.uniq() + "ms"
+        lend = self.uniq() + "me"
+        self.L(ltop)
+        self.ldslot("R0", lslot)
+        self.emit("load", "R0", "R0", 0)
+        self.ldslot("R1", islot)
+        self.emit("cj", "R1", "R0", "ge", lend)
+        self.ldslot("A0", lslot)
+        self.ldslot("A1", islot)
+        self.emit("call", "rt_list_get")
+        self.emit("mov", "R0", "RET")
+        self.stslot("R0", rslot)
+        self.ldslot("A0", rslot)
+        self.ldslot("R8", pslot)
+        self.emit("load", "ENV", "R8", 8)
+        self.emit("load", "R8", "R8", 0)
+        self.emit("callr", "R8")
+        self.emit("mov", "R0", "RET")
+        self.stslot("R0", reslot)
+        if name == "filter":
+            self.emit("cji", "R0", 0, "e", lskip)
+        self.ldslot("A0", oslot)
+        if name == "map":
+            self.ldslot("A1", reslot)
+        else:
+            self.ldslot("A1", rslot)
+        self.emit("call", "rt_list_push")
+        self.emit("mov", "R0", "RET")
+        self.stslot("R0", oslot)
+        self.L(lskip)
+        self.ldslot("R0", islot)
+        self.emit("add", "R0", "R0", 1)
+        self.stslot("R0", islot)
+        self.emit("jmp", ltop)
+        self.L(lend)
+        self.ldslot("R0", oslot)
+        self.spill = entry
+        return ty
+
+    def print_bool_list(self, fd):
+        entry = self.spill
+        lslot = self.spill_alloc(1)
+        self.stslot("R0", lslot)
+        self.spill = lslot + 1
+        islot = self.spill_alloc(1)
+        self.emit("set", "R0", 0)
+        self.stslot("R0", islot)
+        self.spill = islot + 1
+        nslot = self.spill_alloc(1)
+        self.spill = nslot + 1
+        sl_l, ll_l = self.slit("[")
+        sl_c, ll_c = self.slit(", ")
+        sl_r, ll_r = self.slit("]")
+        sl_t, ll_t = self.slit("true")
+        sl_f, ll_f = self.slit("false")
+        sl_n, ll_n = self.slit("\n")
+        ltop = self.uniq() + "bl"
+        lnc = self.uniq() + "bc"
+        lwr = self.uniq() + "bw"
+        lisf = self.uniq() + "bf"
+        lend = self.uniq() + "be"
+        self.emit("set", "A0", fd)
+        self.emit("addr", "A1", sl_l)
+        self.emit("set", "A2", ll_l)
+        self.emit("call", "rt_write")
+        self.ldslot("R0", lslot)
+        self.emit("load", "R0", "R0", 0)
+        self.stslot("R0", nslot)
+        self.L(ltop)
+        self.ldslot("R0", nslot)
+        self.ldslot("R1", islot)
+        self.emit("cj", "R1", "R0", "ge", lend)
+        self.ldslot("R1", islot)
+        self.emit("cji", "R1", 0, "e", lnc)
+        self.emit("set", "A0", fd)
+        self.emit("addr", "A1", sl_c)
+        self.emit("set", "A2", ll_c)
+        self.emit("call", "rt_write")
+        self.L(lnc)
+        self.ldslot("A0", lslot)
+        self.ldslot("A1", islot)
+        self.emit("call", "rt_list_get")
+        self.emit("mov", "R0", "RET")
+        self.emit("set", "A0", fd)
+        self.emit("cji", "R0", 0, "e", lisf)
+        self.emit("addr", "A1", sl_t)
+        self.emit("set", "A2", ll_t)
+        self.emit("jmp", lwr)
+        self.L(lisf)
+        self.emit("addr", "A1", sl_f)
+        self.emit("set", "A2", ll_f)
+        self.L(lwr)
+        self.emit("call", "rt_write")
+        self.ldslot("R0", islot)
+        self.emit("add", "R0", "R0", 1)
+        self.stslot("R0", islot)
+        self.emit("jmp", ltop)
+        self.L(lend)
+        self.emit("set", "A0", fd)
+        self.emit("addr", "A1", sl_r)
+        self.emit("set", "A2", ll_r)
+        self.emit("call", "rt_write")
+        self.emit("set", "A0", fd)
+        self.emit("addr", "A1", sl_n)
+        self.emit("set", "A2", ll_n)
+        self.emit("call", "rt_write")
+        self.spill = entry
 
     def monomorphize(self, items):
         seeds = []
@@ -1876,12 +2357,6 @@ class Lowering:
                 goff += n * 8
         self.gsize = goff
 
-        self.L("_start")
-        self.emit("call", "rt_init")
-        self.emit("call", "mandela_main")
-        self.emit("set", "A0", 0)
-        self.emit("call", "rt_exit")
-
         for it in items:
             if it[0] == "def" and it[1] not in self.gen_fns:
                 self.gen_fn(it)
@@ -1892,6 +2367,7 @@ class Lowering:
         self.maxslot = 0
         self.spill = 0
         self.maxspill = 0
+        self.capcells = {}
         self.newscope()
         for it in items:
             if it[0] in ("def", "struct"):
@@ -1920,6 +2396,22 @@ class Lowering:
         for op in main_ops:
             self.ops.append(op)
         self.emit_epilogue(fbytes)
+
+        i = 0
+        while i < len(self.lams):
+            self.gen_lambda(self.lams[i])
+            i += 1
+        start_ops = [("label", "_start"), ("call", "rt_init")]
+        for nm, k in sorted(self.fnpairs.items(), key=lambda kv: kv[1]):
+            start_ops.append(("addr", "R8", "fn_" + nm))
+            start_ops.append(("addr", "R6", "mnd_fp"))
+            start_ops.append(("store", "R8", "R6", 16 * k))
+            start_ops.append(("set", "R8", 0))
+            start_ops.append(("store", "R8", "R6", 16 * k + 8))
+        start_ops.append(("call", "mandela_main"))
+        start_ops.append(("set", "A0", 0))
+        start_ops.append(("call", "rt_exit"))
+        self.ops = start_ops + self.ops
 
 TARGETS = {
     "x86_64-linux": "x86-64",
@@ -2068,7 +2560,9 @@ def main():
     rw_vaddr = mc_elf.BASE + ((len(a.buf) + 64 + 2 * 56 + 4095) // 4096) * 4096
 
     bss_abs = {"rt_data": rw_vaddr, "mnd_g": rw_vaddr + 80 + mc_rt.RT_SCRATCH}
-    bss_size = 80 + mc_rt.RT_SCRATCH + lw.gsize
+    if lw.fnpairs:
+        bss_abs["mnd_fp"] = rw_vaddr + 80 + mc_rt.RT_SCRATCH + lw.gsize
+    bss_size = 80 + mc_rt.RT_SCRATCH + lw.gsize + 16 * len(lw.fnpairs)
     a.bss_abs = bss_abs
     a.text_base = text_base
     code = resolve_with_bss(a, arch)
