@@ -812,6 +812,22 @@ def ck_check_fnval(ft: str, args: list[Node], pos: list[int]) -> str:
         i = i + 1
     return ret
 
+def ck_tree_uses(n: Node, out: dict[str, bool]):
+    if n == nil:
+        return
+    if n.tag == "var":
+        out[n.s1] = true
+    if n.tag == "fnexpr":
+        for cn in n.tps:
+            out[cn] = true
+    ck_tree_uses(n.x, out)
+    ck_tree_uses(n.y, out)
+    for c in n.xs:
+        ck_tree_uses(c, out)
+    for p in n.ps:
+        ck_tree_uses(p.k, out)
+        ck_tree_uses(p.v, out)
+
 def ck_fnexpr(node: Node) -> str:
     let saved_ret = c_ret
     let saved_retc = c_retc
@@ -819,6 +835,14 @@ def ck_fnexpr(node: Node) -> str:
     c_ret = node.s2
     c_retc = 0
     c_fn = true
+    let used: dict[str, bool] = {}
+    for s in node.xs:
+        ck_tree_uses(s, used)
+    let mut kept: list[str] = []
+    for cn in node.tps:
+        if used.has(cn):
+            push(kept, cn)
+    node.tps = kept
     let mut mycaps: list[str] = []
     let mut captys: dict[str, str] = {}
     for cn in node.tps:

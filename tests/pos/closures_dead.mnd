@@ -1,0 +1,35 @@
+def main():
+    let mut dead = 100
+    let alive = 7
+    let f = fn(x: int) -> int capture &mut dead:
+        return x + alive
+    dead = dead + 1
+    print(f(1))
+    print(dead)
+
+    let mut unused2 = 5
+    let g = fn(x: int) -> int capture &mut unused2:
+        return x * 2
+    let h = fn(x: int) -> int capture &mut unused2:
+        return x + 1
+    unused2 = unused2 + 10
+    print(g(3))
+    print(h(3))
+    print(unused2)
+
+    let mut counter = 0
+    let bump = fn() -> int capture &mut counter:
+        counter = counter + 1
+        return counter
+    bump()
+    bump()
+    print(bump())
+
+    let mut keeper = 42
+    let keep = fn() -> int capture &mut keeper:
+        return keeper
+    print(keep())
+    print(counter)
+    print(keeper)
+
+main()
