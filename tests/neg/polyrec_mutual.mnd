@@ -1,0 +1,10 @@
+def f[T](v: T, n: int) -> int:
+    if n <= 0:
+        return 0
+    return g[int](0, n - 1)
+
+def g[S](v: S, n: int) -> int:
+    return f[S](v, n - 1)
+
+print(f[int](1, 3))
+print("no")

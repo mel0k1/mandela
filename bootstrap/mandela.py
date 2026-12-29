@@ -224,6 +224,88 @@ class PyThread:
     def __deepcopy__(self, memo):
         return self
 
+_COOP_MODE = os.environ.get("MANDELA_SCHED", "") == "coop"
+
+class _CoopFiber:
+    __slots__ = ("t", "idx", "alive", "waiting")
+
+    def __init__(self, idx):
+        self.t = None
+        self.idx = idx
+        self.alive = True
+        self.waiting = False
+
+_COOP = {"rot": [], "turn": 0, "cond": None, "clock": 0}
+
+def _coop_init():
+    if _COOP["cond"] is None:
+        _COOP["cond"] = threading.Condition()
+        me = _CoopFiber(0)
+        _COOP["rot"].append(me)
+        _COOP["clock"] = int(time.monotonic() * 1000)
+        threading.current_thread()._mnd_coop_fiber = me
+
+def _coop_me():
+    rec = getattr(threading.current_thread(), "_mnd_coop_fiber", None)
+    if rec is not None:
+        return rec
+    _coop_init()
+    rec = _COOP["rot"][0]
+    threading.current_thread()._mnd_coop_fiber = rec
+    return rec
+
+def _coop_runnable_after(i):
+    rot = _COOP["rot"]
+    n = len(rot)
+    for k in range(1, n + 1):
+        j = (i + k) % n
+        r = rot[j]
+        if r.alive and not r.waiting:
+            return j
+    return None
+
+def _coop_yield(me):
+    if len(_COOP["rot"]) < 2:
+        return
+    c = _COOP["cond"]
+    with c:
+        j = _coop_runnable_after(me.idx)
+        if j is None:
+            return
+        _COOP["turn"] = j
+        c.notify_all()
+        while _COOP["turn"] != me.idx:
+            c.wait()
+
+def _coop_join_fiber(me, target):
+    c = _COOP["cond"]
+    with c:
+        me.waiting = True
+        j = _coop_runnable_after(me.idx)
+        if j is None and target.alive:
+            j = target.idx
+        if j is not None:
+            _COOP["turn"] = j
+            c.notify_all()
+    target.t.join()
+    with c:
+        me.waiting = False
+    _coop_yield(me)
+
+def _coop_drain():
+    _coop_init()
+    me = _coop_me()
+    while True:
+        target = None
+        with _COOP["cond"]:
+            for r in _COOP["rot"]:
+                if r.alive and r is not me:
+                    target = r
+                    break
+        if target is None:
+            break
+        _coop_join_fiber(me, target)
+
 class PyBytes:
     __slots__ = ("buf",)
 
@@ -248,6 +330,11 @@ def bi_now_millis(args, ip):
     return int(time.time() * 1000)
 
 def bi_mono_millis(args, ip):
+    if _COOP_MODE:
+        _coop_init()
+        _COOP["clock"] += 1
+        _coop_yield(_coop_me())
+        return _COOP["clock"]
     return int(time.monotonic() * 1000)
 
 _SOCKS = {}
@@ -804,6 +891,45 @@ def bi_spawn(args, ip):
              for a in args[1:]]
     box = {}
 
+    if _COOP_MODE:
+        _coop_init()
+        with _COOP["cond"]:
+            rec = _CoopFiber(len(_COOP["rot"]))
+            _COOP["rot"].append(rec)
+
+        def run():
+            c = _COOP["cond"]
+            try:
+                with c:
+                    while _COOP["turn"] != rec.idx:
+                        c.wait()
+                try:
+                    if is_ext:
+                        box["r"] = ip.ext_call(f[1], f[2], f[3], cargs)
+                    else:
+                        box["r"] = ip.call_fn(f, None, cargs, "spawn")
+                except ReturnEx as r:
+                    box["r"] = r.value
+                except ErrEx as e:
+                    box["r"] = e.value
+                except Panic as p:
+                    sys.stderr.write("panic: %s\n" % p)
+                    print_trace(ip.calls)
+                    os._exit(101)
+            finally:
+                with c:
+                    rec.alive = False
+                    j = _coop_runnable_after(rec.idx)
+                    if j is not None:
+                        _COOP["turn"] = j
+                    c.notify_all()
+
+        th = threading.Thread(target=run)
+        rec.t = th
+        th._mnd_coop_fiber = rec
+        th.start()
+        return PyThread(th, box)
+
     def run():
         try:
             if is_ext:
@@ -829,6 +955,13 @@ def bi_join(args, ip):
     h = args[0]
     if h.joined:
         raise Panic("the thread has already been joined")
+    if _COOP_MODE:
+        _coop_init()
+        rec = getattr(h.t, "_mnd_coop_fiber", None)
+        if rec is not None and rec.alive:
+            _coop_join_fiber(_coop_me(), rec)
+        h.joined = True
+        return h.box.get("r")
     h.t.join()
     h.joined = True
     return h.box.get("r")
@@ -839,6 +972,12 @@ def bi_mutex_new(args, ip):
 def bi_mutex_lock(args, ip):
     if not args or not isinstance(args[0], PyMutex):
         raise Panic("mutex_lock expects a Mutex")
+    if _COOP_MODE:
+        lock = args[0].lock
+        while True:
+            _coop_yield(_coop_me())
+            if lock.acquire(blocking=False):
+                return None
     args[0].lock.acquire()
     return None
 
@@ -856,6 +995,8 @@ def bi_atomic_new(args, ip):
 def bi_atomic_add(args, ip):
     if len(args) != 2 or not isinstance(args[0], PyAtomic):
         raise Panic("atomic_add expects an Atomic and an int")
+    if _COOP_MODE:
+        _coop_yield(_coop_me())
     with args[0].lock:
         args[0].v += args[1]
     return args[0].v
@@ -863,12 +1004,16 @@ def bi_atomic_add(args, ip):
 def bi_atomic_get(args, ip):
     if not args or not isinstance(args[0], PyAtomic):
         raise Panic("atomic_get expects an Atomic")
+    if _COOP_MODE:
+        _coop_yield(_coop_me())
     with args[0].lock:
         return args[0].v
 
 def bi_atomic_set(args, ip):
     if len(args) != 2 or not isinstance(args[0], PyAtomic):
         raise Panic("atomic_set expects an Atomic and an int")
+    if _COOP_MODE:
+        _coop_yield(_coop_me())
     with args[0].lock:
         args[0].v = args[1]
     return None
@@ -5027,6 +5172,8 @@ def run_files(files, argv):
     CUR_IP = ip
     ip.load_unit("", files[0], 1, 1, menv=ip.genv)
     CUR_FILE = files[0]
+    if _COOP_MODE:
+        _coop_drain()
 
 def main_work(argv):
     args = argv[1:]

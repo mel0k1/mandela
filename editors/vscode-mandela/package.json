@@ -1,0 +1,36 @@
+{
+  "name": "vscode-mandela",
+  "displayName": "Mandela Language Support",
+  "description": "Syntax highlighting, bracket matching and comment toggling for the Mandela programming language (.mnd)",
+  "version": "4.4.0",
+  "publisher": "mandela",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "mandela",
+        "aliases": [
+          "Mandela",
+          "mandela"
+        ],
+        "extensions": [
+          ".mnd"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "mandela",
+        "scopeName": "source.mnd",
+        "path": "./syntaxes/mandela.tmLanguage.json"
+      }
+    ]
+  }
+}

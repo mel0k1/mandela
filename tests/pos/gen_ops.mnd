@@ -1,0 +1,56 @@
+def sumgen[T](xs: list[T], acc: T) -> T:
+    for x in xs:
+        acc = acc + x
+    return acc
+
+def bump[T](v: T) -> T:
+    return v + 1
+
+def gmax[T](a: T, b: T) -> T:
+    if a > b:
+        return a
+    return b
+
+def gmin[T](a: T, b: T) -> T:
+    if a < b:
+        return a
+    return b
+
+def same[T](a: T, b: T) -> bool:
+    return a == b
+
+def half[T](v: T) -> T:
+    return v / 2
+
+def rem3[T](v: T) -> T:
+    return v % 3
+
+def scaled[T](xs: list[T], k: T) -> list[T]:
+    let mut out: list[T] = []
+    for x in xs:
+        push(out, x * k)
+    return out
+
+def is_zero[T](v: T) -> bool:
+    return v == 0
+
+print(sumgen[int]([1, 2, 3], 0))
+print(sumgen[f64]([1.5, 2.5], 0.0))
+print(sumgen[str](["a", "b", "c"], ""))
+print(sumgen([1, 2], 10))
+print(bump[int](41))
+print(gmax[int](3, 7))
+print(gmin[int](3, 7))
+print(gmax[f64](1.5, 2.5))
+print(gmin[f64](1.5, 2.5))
+print(gmax[str]("apple", "banana"))
+print(gmin[str]("apple", "banana"))
+print(same[list[int]]([1, 2], [1, 2]))
+print(same[list[int]]([1, 2], [1, 3]))
+print(same[str]("x", "x"))
+print(half[int](7))
+print(rem3[int](10))
+print(scaled[int]([1, 2, 3], 2))
+print(scaled[f64]([1.5, 2.5], 2.0))
+print(is_zero[int](0))
+print(is_zero[int](5))

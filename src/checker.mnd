@@ -32,6 +32,8 @@ let mut c_entry = ""
 let mut c_declared: list[str] = []
 let mut c_tps: list[str] = []
 let mut c_gen_name = ""
+let mut c_gen_edges: dict[str, list[CkGenEdge]] = {}
+let mut c_gen_cycles: dict[str, bool] = {}
 let mut c_json_structs: list[str] = []
 let mut c_unit_structs: list[str] = []
 let mut c_lamdepth = 0
@@ -58,6 +60,10 @@ struct CkMutLam:
     caps: list[str]
     line: int
     col: int
+
+struct CkGenEdge:
+    callee: str
+    targs: str
 
 let mut c_mutlams: dict[int, CkMutLam] = {}
 let mut c_mutnext = 0
@@ -1813,6 +1819,89 @@ def ck_infer_targs(f: FnSig, args: list[Node], pos: list[int], ats: list[str]) -
         return []
     return bound
 
+def ck_gen_formals(f: FnSig) -> list[str]:
+    let mut out: list[str] = []
+    for tp in f.tps:
+        if not ck_tp_is_const(tp):
+            push(out, ck_tp_name(tp))
+    return out
+
+def ck_gen_cycle_changes(names: list[str], exprs: list[str], path: list[CkGenEdge]) -> bool:
+    let mut cn = names
+    let mut ce = exprs
+    for e in path:
+        let b = ck_find_fn(e.callee)
+        if b == nil:
+            return false
+        let bn = ck_gen_formals(b)
+        let be = ck_split_targs(e.targs)
+        if len(be) != len(bn):
+            return false
+        let mut ne: list[str] = []
+        let mut i = 0
+        while i < len(bn):
+            push(ne, ck_subst(be[i], cn, ce))
+            i = i + 1
+        cn = bn
+        ce = ne
+    let mut j = 0
+    while j < len(cn):
+        if ce[j] != cn[j]:
+            return true
+        j = j + 1
+    return false
+
+def ck_gen_hunt(cur: str, target: str, seen: list[str], path: list[CkGenEdge], budget: list[
+    int], names: list[str], exprs: list[str]) -> list[CkGenEdge]:
+    let mut none: list[CkGenEdge] = []
+    if budget[0] <= 0:
+        return none
+    budget[0] = budget[0] - 1
+    if cur == target:
+        if ck_gen_cycle_changes(names, exprs, path):
+            return path
+        return none
+    if ck_in_list(seen, cur):
+        return none
+    push(seen, cur)
+    if c_gen_edges.has(cur):
+        for e in c_gen_edges[cur]:
+            push(path, e)
+            let r = ck_gen_hunt(e.callee, target, seen, path, budget, names, exprs)
+            if len(r) > 0:
+                return r
+            pop(path)
+    pop(seen)
+    return none
+
+def ck_gen_polyrec(f: FnSig, tseff: list[str], pos: list[int]):
+    let fnames = ck_gen_formals(f)
+    let mut fexprs: list[str] = []
+    let mut i = 0
+    while i < len(f.tps) and i < len(tseff):
+        if not ck_tp_is_const(f.tps[i]):
+            push(fexprs, tseff[i])
+        i = i + 1
+    if len(fnames) == 0 or len(fexprs) != len(fnames):
+        return
+    let mut budget = [64]
+    let path = ck_gen_hunt(f.name, c_gen_name, [], [], budget, fnames, fexprs)
+    if len(path) > 0:
+        let mut sig = c_gen_name + " -> " + f.name
+        for e in path:
+            sig = sig + " -> " + e.callee
+        if not c_gen_cycles.has(sig):
+            c_gen_cycles[sig] = true
+            ck_err("E0657",
+                "polymorphic recursion: type arguments change around the cycle `" + sig + "`", pos[
+                0], pos[1])
+    let edge = CkGenEdge{callee: f.name, targs: ck_join_targs(fexprs)}
+    if c_gen_edges.has(c_gen_name):
+        push(c_gen_edges[c_gen_name], edge)
+    else:
+        let mut fresh: list[CkGenEdge] = [edge]
+        c_gen_edges[c_gen_name] = fresh
+
 def ck_check_sig(f: FnSig, args: list[Node], tas: list[str], pos: list[int]) -> str:
     if f.d != nil and ck_in_list(f.d.tas, "deprecated"):
         push(c_warns, fmt_error("warning", "", "use of deprecated function `" + f.name + "`",
@@ -1857,6 +1946,9 @@ def ck_check_sig(f: FnSig, args: list[Node], tas: list[str], pos: list[int]) -> 
             ck_err("E0657", "polymorphic recursion: `" + f.name + "[" + ck_join_targs(
                 jcmp) + "]` is called inside its own body with type arguments different from its own [" + ck_join_targs(
                 c_tps) + "]", pos[0], pos[1])
+    if c_gen_name != "" and len(c_tps) > 0 and len(f.tps) > 0 and f.name != c_gen_name and (
+        inferred or len(tas) == len(f.tps)):
+        ck_gen_polyrec(f, tseff, pos)
     if len(args) != len(ptypes):
         ck_arity(len(ptypes), len(args), pos)
     let mut i = 0
@@ -2526,6 +2618,8 @@ def ck_load_unit(dotted: str, path: str, line: int, col: int) -> ModRec:
     c_ret = ""
     c_retc = 0
     c_tps = []
+    c_gen_edges = {}
+    c_gen_cycles = {}
     c_lamdepth = 0
     c_enums = []
     let w0 = len(c_warns)
@@ -2868,6 +2962,8 @@ def check_program(ast: Node) -> int:
     c_loading = []
     c_declared = []
     c_tps = []
+    c_gen_edges = {}
+    c_gen_cycles = {}
     c_exported = []
     c_lamdepth = 0
     c_enums = []
@@ -4602,6 +4698,62 @@ def ck_dict(node: Node) -> str:
         i = i + 1
     return "dict[" + k0 + "," + v0 + "]"
 
+def ck_gen_typaram(t: str) -> bool:
+    for tp in c_tps:
+        if not ck_tp_is_const(tp) and ck_tp_name(tp) == t:
+            return true
+    return false
+
+def ck_lit_kind(n: Node) -> str:
+    if n.tag == "num":
+        return "int"
+    if n.tag == "fnum":
+        if n.s2 == "f32":
+            return "f32"
+        return "f64"
+    if n.tag == "str":
+        return "str"
+    if n.tag == "bool":
+        return "bool"
+    if n.tag == "nil":
+        return "nil"
+    if n.tag == "un" and n.s1 == "-" and n.x.tag == "num":
+        return "int"
+    if n.tag == "un" and n.s1 == "-" and n.x.tag == "fnum":
+        if n.x.s2 == "f32":
+            return "f32"
+        return "f64"
+    return ""
+
+def ck_gen_tp_bin(node: Node, op: str, lt: str, rt: str) -> str:
+    let mut t = lt
+    let mut on = node.y
+    if not ck_gen_typaram(lt):
+        t = rt
+        on = node.x
+    let lit = ck_lit_kind(on)
+    if op == "==" or op == "!=":
+        if lit != "":
+            return "bool"
+        if rt == lt:
+            return "bool"
+        return ""
+    if op == "<" or op == "<=" or op == ">" or op == ">=":
+        if lit == "int" or lit == "f64" or lit == "f32":
+            return "bool"
+        if rt == lt:
+            return "bool"
+        return ""
+    if op == "+" or op == "-" or op == "*" or op == "/" or op == "%":
+        if lit == "int" or lit == "f64" or lit == "f32":
+            return t
+        if op == "+" and lit == "str":
+            return t
+        if rt == lt:
+            return t
+        return ""
+    return ""
+
 def ck_bin(node: Node) -> str:
     let op = node.s1
     if op == "and" or op == "or":
@@ -4619,6 +4771,10 @@ def ck_bin(node: Node) -> str:
         rt = "f32"
     elif rt == "f32" and lt == "f64" and ck_fit("f32", node.x):
         lt = "f32"
+    if ck_gen_typaram(lt) or ck_gen_typaram(rt):
+        let g = ck_gen_tp_bin(node, op, lt, rt)
+        if g != "":
+            return g
     if op == "==" or op == "!=":
         if ck_is_fn(lt) or ck_is_fn(rt):
             ck_err("E0369", "functions cannot be compared with `" + op + "`", node.line, node.col)

@@ -369,11 +369,32 @@ let r: list[int] = swap[int](1, 2)
   its own body with type arguments different from its own formal
   parameters is `E0657` (a growing cycle in the flow-of-types has no
   finite set of instantiations). Plain self-recursion with the same
-  type arguments stays legal.
+  type arguments stays legal. Mutual recursion between generic
+  functions is checked the same way (v4.4): the checker builds the
+  call graph among generic bodies, and a cycle in which the type
+  arguments change along any edge - directly, or through a mapping
+  such as `F[T] -> G[T] -> F[list[T]]` - is `E0657` naming the cycle
+  path (`F -> G -> F`). A cycle whose edges only relabel the formal
+  parameters - `F[T] -> G[T] -> F[S]`, or a swapped two-parameter
+  `F[A, B] -> G[B, A] -> F[D, C]` - keeps a finite set of
+  instantiations and stays legal.
 - Inside the body a value of type parameter type supports only operations
-  valid for every type: assignment, `==` / `!=` against the same parameter,
-  passing it to another parameter of the same type, and returning it.
-  Arithmetic, indexing and methods on it are rejected.
+  valid for every type: assignment, `==` / `!=` against the same parameter
+  (v4.4: or against a literal), passing it to another parameter of the same
+  type, and returning it. Since v4.4 the arithmetic and ordering operators
+  `+ - * / % < > <= >=` also apply when both operands are the same bare
+  type parameter, or one operand is the parameter and the other a literal
+  (`acc = acc + x` accumulates over `T`). The operator is not resolved at
+  the call site: the body is compiled once against dynamic values, and at
+  instantiation time the concrete type must support the operator - `int`
+  and `f64`/`f32` for the arithmetic set, `str` for `+` (concatenation) and
+  the ordering comparisons, `list[int]` and other structural types for
+  `==` / `!=`. A substitution that does not support the operator panics at
+  runtime with the same message a concrete-typed program would get
+  (`cannot apply operator \`-\` to types \`str\` and \`str\``); mixing an
+  `int` literal with a `T` bound to `f64` panics the same way, so keep
+  literal shapes in sync with the instantiation. Indexing, methods and
+  unary operators on a type parameter stay rejected.
 - The runtime is dynamically typed: one body serves every substitution. Type
   parameters are a checker-time contract only.
 - Generic functions are imported like ordinary ones; each importing module
@@ -1339,7 +1360,7 @@ functions that never return) do not fail the build.
 | E0618 | Call of a non-function value |
 | E0655 | `@derive` on a generic struct |
 | E0656 | `@derive default` cannot build a field (arena, allocator, thread, function) |
-| E0657 | Polymorphic recursion with type arguments different from the enclosing call |
+| E0657 | Polymorphic recursion: a generic call whose type arguments differ from the enclosing ones, directly or around a mutual recursion cycle |
 | E0658 | `@derive json` cannot serialize a field (bytes, function, thread, arena, allocator, array, slice, non-`str`/`int` dict keys, nested struct without `json`) |
 
 Syntax errors carry no code:
