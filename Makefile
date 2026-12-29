@@ -1,4 +1,4 @@
-VERSION ?= 4.0.0
+VERSION ?= 4.1.0
 PREFIX ?= $(HOME)/.local
 LDLIBS ?= -lm $(if $(findstring mingw,$(CC)),-Wl,-Bstatic,-lwinpthread,-Bdynamic)
 
