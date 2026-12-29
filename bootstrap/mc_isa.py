@@ -14,7 +14,7 @@ A64_F = {"F%d" % i: i for i in range(8)}
 X64_ABI = {"A0": "R4", "A1": "R3", "A2": "R2", "A3": "R1", "A4": "R5",
            "A5": "R6", "RET": "R0", "RET2": "R2", "SYSNO": "R0",
            "ENV": "R15"}
-A64_ABI = {"A%d" % i: "R%d" % i for i in range(6)}
+A64_ABI = {"A%d" % i: "R%d" % i for i in range(8)}
 A64_ABI.update({"RET": "R0", "RET2": "R1", "SYSNO": "R8", "ENV": "R12"})
 
 X64_ARG_I = ["A0", "A1", "A2", "A3", "A4", "A5"]

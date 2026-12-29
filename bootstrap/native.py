@@ -54,6 +54,10 @@ def type_of_ann(ann, ln, wasm=False):
         return "list"
     if not wasm and is_fn_type(ann):
         return ann
+    if ann.startswith("list[") and ann.endswith("]"):
+        inner = ann[5:-1]
+        if not wasm and is_fn_type(inner):
+            return "list[" + inner + "]"
     raise NativeError("native backend: type `%s` is not supported yet "
                       "(dicts, structs, pointers and other list element "
                       "types stay on the C backend)" % ann, ln, 0)
@@ -312,7 +316,7 @@ class Lowering:
             if bt == "list":
                 return "int"
             if bt.startswith("list["):
-                return "bool" if bt == "list[bool]" else "int"
+                return "bool" if bt == "list[bool]" else bt[5:-1]
             if bt == "dict":
                 return "int"
             raise NativeError("native backend: indexing is only supported on "
@@ -321,11 +325,16 @@ class Lowering:
             if len(n[1]) == 0:
                 return "list"
             et = self.expr_type(n[1][0])
-            if et != "int":
+            if et != "int" and not is_fn_type(et):
                 ln = n[-1] if isinstance(n[-1], int) else 0
                 raise NativeError("native backend: list literals other than "
                                   "`list[int]` are not supported", ln)
-            return "list"
+            for el in n[1][1:]:
+                if self.expr_type(el) != et:
+                    ln = n[-1] if isinstance(n[-1], int) else 0
+                    raise NativeError("native backend: list literal elements "
+                                      "must share one type", ln)
+            return "list" if et == "int" else "list[" + et + "]"
         if tag == "dict":
             ln = n[-1] if isinstance(n[-1], int) else 0
             for pair in n[1]:
@@ -450,6 +459,15 @@ class Lowering:
         if name in ("map", "filter"):
             ln = n[-1] if isinstance(n[-1], int) else 0
             return self.map_filter_type(name, n[2], ln)
+        if name == "sort":
+            if len(n[2]) != 1:
+                ln = n[-1] if isinstance(n[-1], int) else 0
+                raise NativeError("sort() takes exactly 1 argument", ln)
+            at = self.expr_type(n[2][0])
+            if at != "list":
+                ln = n[-1] if isinstance(n[-1], int) else 0
+                raise NativeError("native backend: `sort` expects a list", ln)
+            return at
         if name in self.fns:
             return self.fns[name][1]
         if name in self.gen_fns:
@@ -542,8 +560,10 @@ class Lowering:
                 self.scopes[-1][n[1]] = (0, "int", False)
             else:
                 vt = self.expr_type(it)
-                if vt == "list" or vt == "dict":
+                if vt == "dict" or vt == "list":
                     vt = "int"
+                elif vt.startswith("list["):
+                    vt = vt[5:-1]
                 self.newscope()
                 self.scopes[-1][n[1]] = (0, vt, False)
             for s in n[3]:
@@ -620,7 +640,8 @@ class Lowering:
             self.expr_type_gate(n[2])
         elif tag == "index":
             bt = self.expr_type(n[1])
-            if bt not in ("str", "list", "dict"):
+            if bt != "str" and bt != "dict" and bt != "list" and \
+                    not bt.startswith("list["):
                 raise NativeError("native backend: indexing is only "
                                   "supported on `str`, `list[int]` and "
                                   "`dict[int, int]`", ln)
@@ -750,7 +771,11 @@ class Lowering:
                 self.spill = entry
                 self.emit("call", "rt_list_get")
                 self.emit("mov", "R0", "RET")
-                return "bool" if bt == "list[bool]" else "int"
+                if bt == "list[bool]":
+                    return "bool"
+                if bt.startswith("list["):
+                    return bt[5:-1]
+                return "int"
             sb = self.spill_alloc(2)
             self.stslot("R0", sb)
             self.stslot(self.strret2, sb + 1)
@@ -767,6 +792,7 @@ class Lowering:
         if tag == "list":
             ln = n[-1] if isinstance(n[-1], int) else 0
             items = n[1]
+            et0 = self.expr_type(items[0]) if items else "int"
             entry = self.spill
             self.emit("set", "A0", len(items))
             self.emit("call", "rt_list_new")
@@ -774,16 +800,17 @@ class Lowering:
             self.stslot("RET", h)
             self.spill = h + 1
             for it in items:
-                if self.expr_type(it) != "int":
-                    raise NativeError("native backend: list literals other "
-                                      "than `list[int]` are not supported", ln)
+                ity = self.expr_type(it)
+                if ity != et0:
+                    raise NativeError("native backend: list literal elements "
+                                      "must share one type", ln)
                 self.gen_expr(it)
                 self.ldslot("A0", h)
                 self.emit("mov", "A1", "R0")
                 self.emit("call", "rt_list_push")
             self.spill = entry
             self.ldslot("R0", h)
-            return "list"
+            return "list" if et0 == "int" else "list[" + et0 + "]"
         if tag == "dict":
             ln = n[-1] if isinstance(n[-1], int) else 0
             entry = self.spill
@@ -838,7 +865,8 @@ class Lowering:
             return "bool"
         lt = self.expr_type(n[2])
         rt = self.expr_type(n[3])
-        if lt == "list" or rt == "list":
+        if lt == "list" or rt == "list" or lt.startswith("list[") or \
+                rt.startswith("list["):
             raise NativeError("native backend: binary operations on lists "
                               "are not supported yet", ln)
         if op == "+" and lt == "str" and rt == "str":
@@ -1002,8 +1030,7 @@ class Lowering:
         if name in ("map", "filter"):
             return self.gen_map_call(name, args, ln)
         if name == "sort":
-            raise NativeError("native backend: `sort()` is not supported yet; "
-                              "use the C backend (`mandela build`)", ln)
+            return self.gen_sort_call(args, ln)
         if name in ("print", "eprint"):
             if len(args) != 1:
                 raise NativeError("%s() takes exactly 1 argument" % name, ln)
@@ -1021,6 +1048,10 @@ class Lowering:
             if ty == "list[bool]":
                 self.print_bool_list(fd)
                 return "nil"
+            if ty.startswith("list[") and is_fn_type(ty[5:-1]):
+                raise NativeError("native backend: print() of a list of "
+                                  "function values is not supported yet; use "
+                                  "the C backend (`mandela build`)", ln)
             if ty == "f64":
                 self.emit("call", "rt_print_f64")
             elif ty == "str":
@@ -1243,66 +1274,73 @@ class Lowering:
             caddr = self.spill_alloc(1)
             self.stslot("R0", caddr)
         staging = []
-        istk = 0
-        fstk = 0
         for a in args:
             ty = self.gen_expr(a)
             if ty == "f64":
                 base = self.spill_alloc(1)
                 self.emit("fstore", "F0", "FREG", 8 * base)
                 staging.append(("f", base))
-                fstk += 1
             elif ty == "str":
                 base = self.spill_alloc(2)
                 self.stslot("R0", base)
                 self.stslot(self.strret2, base + 1)
                 staging.append(("s", base))
-                istk += 2
             else:
                 base = self.spill_alloc(1)
                 self.stslot("R0", base)
                 staging.append(("i", base))
-                istk += 1
 
         ireg = 0
         freg = 0
+        snext = 0
         stack_args = []
+        reg_args = []
         for kind, base in staging:
             if kind == "f":
-                if freg < 8:
-                    self.ldfslot(self.argf[freg], base)
+                if freg < len(self.argf):
+                    reg_args.append(("f", freg, base))
                     freg += 1
                 else:
-                    stack_args.append(("f", base))
+                    stack_args.append(("f", snext, base))
+                    snext += 1
             elif kind == "s":
                 if ireg + 1 < self.ni:
-                    self.ldslot(self.argi[ireg], base)
-                    self.ldslot(self.argi[ireg + 1], base + 1)
+                    reg_args.append(("s", ireg, base))
                     ireg += 2
                 else:
-                    stack_args.append(("s", base))
+                    stack_args.append(("s", snext, base))
+                    snext += 2
             else:
                 if ireg < self.ni:
-                    self.ldslot(self.argi[ireg], base)
+                    reg_args.append(("i", ireg, base))
                     ireg += 1
                 else:
-                    stack_args.append(("i", base))
+                    stack_args.append(("i", snext, base))
+                    snext += 1
         self.spill = entry
-        nstack = len(stack_args)
-        if nstack:
-            nbytes = ((nstack * 8 + 15) // 16) * 16
+        if snext:
+            nbytes = ((snext * 8 + 15) // 16) * 16
             self.emit("subsp", nbytes)
-            for i, (kind, base) in enumerate(stack_args):
+            for kind, soff, base in stack_args:
                 if kind == "f":
                     self.ldfslot("F7", base)
-                    self.emit("fstore", "F7", "SP", i * 8)
+                    self.emit("fstore", "F7", "SP", soff * 8)
+                elif kind == "s":
+                    self.ldslot("R8", base)
+                    self.emit("store", "R8", "SP", soff * 8)
+                    self.ldslot("R8", base + 1)
+                    self.emit("store", "R8", "SP", (soff + 1) * 8)
                 else:
                     self.ldslot("R8", base)
-                    if kind == "s":
-                        self.ldslot("R2", base + 1)
-                        self.emit("store", "R2", "SP", i * 8 + 8)
-
-                    self.emit("store", "R8", "SP", i * 8)
+                    self.emit("store", "R8", "SP", soff * 8)
+        for kind, k, base in reg_args:
+            if kind == "f":
+                self.ldfslot(self.argf[k], base)
+            elif kind == "s":
+                self.ldslot(self.argi[k], base)
+                self.ldslot(self.argi[k + 1], base + 1)
+            else:
+                self.ldslot(self.argi[k], base)
         if caddr >= 0:
             self.ldslot("R8", caddr)
             self.emit("load", "ENV", "R8", 8)
@@ -1310,8 +1348,8 @@ class Lowering:
             self.emit("callr", "R8")
         else:
             self.emit("call", label)
-        if nstack:
-            nbytes = ((nstack * 8 + 15) // 16) * 16
+        if snext:
+            nbytes = ((snext * 8 + 15) // 16) * 16
             self.emit("addsp", nbytes)
         if ret == "f64":
             return "f64"
@@ -1618,7 +1656,8 @@ class Lowering:
             self.L(end_l)
             self.endscope()
             return
-        if ty == "list":
+        if ty == "list" or ty.startswith("list["):
+            elem = ty[5:-1] if ty.startswith("list[") else "int"
             self.gen_expr(it)
             sb = self.slot
             self.slot += 3
@@ -1630,7 +1669,7 @@ class Lowering:
             self.emit("set", "R0", 0)
             self.stslot("R0", sb + 2)
             self.newscope()
-            idx = self.declare(name, "int")
+            idx = self.declare(name, elem)
             cond_l = self.uniq() + "lc"
             body_l = self.uniq() + "lb"
             end_l = self.uniq() + "le"
@@ -1692,6 +1731,59 @@ class Lowering:
         self.L(end_l)
         self.endscope()
 
+    def plan_params(self, params, ptypes):
+        pro = []
+        ii = 0
+        fi = 0
+        sn = 0
+        for p, pt in zip(params, ptypes):
+            idx = self.declare(p[0], pt)
+            if pt == "f64":
+                if fi < len(self.argf):
+                    pro.append(("f", idx, fi, -1))
+                    fi += 1
+                else:
+                    pro.append(("f", idx, -1, sn))
+                    sn += 1
+            elif pt == "str":
+                if ii + 1 < self.ni:
+                    pro.append(("s", idx, ii, -1))
+                    ii += 2
+                else:
+                    pro.append(("s", idx, -1, sn))
+                    sn += 2
+            else:
+                if ii < self.ni:
+                    pro.append(("i", idx, ii, -1))
+                    ii += 1
+                else:
+                    pro.append(("i", idx, -1, sn))
+                    sn += 1
+        return pro
+
+    def emit_param_copies(self, pro, fbytes):
+        base = fbytes + 16
+        for kind, idx, k, so in pro:
+            if so >= 0:
+                if kind == "f":
+                    self.emit("fload", "F7", "FREG", base + 8 * so)
+                    self.emit("fstore", "F7", "FREG", 8 * idx)
+                elif kind == "s":
+                    self.emit("load", "R8", "FREG", base + 8 * so)
+                    self.stslot("R8", idx)
+                    self.emit("load", "R8", "FREG", base + 8 * (so + 1))
+                    self.stslot("R8", idx + 1)
+                else:
+                    self.emit("load", "R8", "FREG", base + 8 * so)
+                    self.stslot("R8", idx)
+            elif kind == "f":
+                self.emit("fstore", self.argf[k], "FREG", 8 * idx)
+            elif kind == "s":
+                self.stslot(self.argi[k], idx)
+                self.stslot(self.argi[k + 1], idx + 1)
+            else:
+                self.stslot(self.argi[k], idx)
+
     def gen_fn(self, n):
         name, params, body = n[1], n[2], n[4]
         ptypes = self.fns[name][0]
@@ -1704,20 +1796,7 @@ class Lowering:
         self.maxspill = 0
         self.capcells = {}
         self.newscope()
-        ii = 0
-        fi = 0
-        pro = []
-        for p, pt in zip(params, ptypes):
-            idx = self.declare(p[0], pt)
-            if pt == "f64":
-                pro.append(("f", idx, fi))
-                fi += 1
-            elif pt == "str":
-                pro.append(("s", idx, ii))
-                ii += 2
-            else:
-                pro.append(("i", idx, ii))
-                ii += 1
+        pro = self.plan_params(params, ptypes)
         self.epilogue = self.uniq() + "ep"
         for s in body:
             self.gen_stmt(s)
@@ -1730,14 +1809,7 @@ class Lowering:
         self.ops = saved_ops
         self.L("fn_" + name)
         self.emit_prologue(fbytes)
-        for kind, idx, k in pro:
-            if kind == "f":
-                self.emit("fstore", self.argf[k], "FREG", 8 * idx)
-            elif kind == "s":
-                self.stslot(self.argi[k], idx)
-                self.stslot(self.argi[k + 1], idx + 1)
-            else:
-                self.stslot(self.argi[k], idx)
+        self.emit_param_copies(pro, fbytes)
         for op in body_ops:
             self.ops.append(op)
         self.emit_epilogue(fbytes)
@@ -1975,20 +2047,7 @@ class Lowering:
         self.maxspill = 0
         self.capcells = {}
         self.newscope()
-        ii = 0
-        fi = 0
-        pro = []
-        for p, pt in zip(params, ptypes):
-            idx = self.declare(p[0], pt)
-            if pt == "f64":
-                pro.append(("f", idx, fi))
-                fi += 1
-            elif pt == "str":
-                pro.append(("s", idx, ii))
-                ii += 2
-            else:
-                pro.append(("i", idx, ii))
-                ii += 1
+        pro = self.plan_params(params, ptypes)
         cells = []
         off = 0
         for cname, kind, cty in caps:
@@ -2010,14 +2069,7 @@ class Lowering:
         self.ops = saved_ops
         self.L("fn_" + name)
         self.emit_prologue(fbytes)
-        for kind, idx, k in pro:
-            if kind == "f":
-                self.emit("fstore", self.argf[k], "FREG", 8 * idx)
-            elif kind == "s":
-                self.stslot(self.argi[k], idx)
-                self.stslot(self.argi[k + 1], idx + 1)
-            else:
-                self.stslot(self.argi[k], idx)
+        self.emit_param_copies(pro, fbytes)
         for cs, coff, ckind in cells:
             if ckind == "m":
                 self.emit("load", "R0", "ENV", coff)
@@ -2117,6 +2169,107 @@ class Lowering:
         self.stslot("R0", islot)
         self.emit("jmp", ltop)
         self.L(lend)
+        self.ldslot("R0", oslot)
+        self.spill = entry
+        return ty
+
+    def gen_sort_call(self, args, ln):
+        ty = self.expr_type(args[0])
+        if ty != "list":
+            raise NativeError("native backend: sort() of a list of `%s` is "
+                              "not supported by the machine backend yet; use "
+                              "the C backend (`mandela build`)" % ty, ln)
+        entry = self.spill
+        self.gen_expr(args[0])
+        lslot = self.spill_alloc(1)
+        self.stslot("R0", lslot)
+        self.spill = lslot + 1
+        self.emit("set", "A0", 0)
+        self.emit("call", "rt_list_new")
+        oslot = self.spill_alloc(1)
+        self.stslot("RET", oslot)
+        self.spill = oslot + 1
+        islot = self.spill_alloc(1)
+        self.emit("set", "R0", 0)
+        self.stslot("R0", islot)
+        nslot = self.spill_alloc(1)
+        self.ldslot("R0", lslot)
+        self.emit("load", "R0", "R0", 0)
+        self.stslot("R0", nslot)
+        jslot = self.spill_alloc(1)
+        kslot = self.spill_alloc(1)
+        self.spill = kslot + 1
+        ctop = self.uniq() + "sl"
+        cend = self.uniq() + "se"
+        stop = self.uniq() + "sf"
+        skey = self.uniq() + "sk"
+        splace = self.uniq() + "sp"
+        send = self.uniq() + "sd"
+        self.L(ctop)
+        self.ldslot("R0", islot)
+        self.ldslot("R1", nslot)
+        self.emit("cj", "R0", "R1", "ge", cend)
+        self.ldslot("A0", lslot)
+        self.ldslot("A1", islot)
+        self.emit("call", "rt_list_get")
+        self.emit("mov", "R0", "RET")
+        self.ldslot("A0", oslot)
+        self.emit("mov", "A1", "R0")
+        self.emit("call", "rt_list_push")
+        self.emit("mov", "R0", "RET")
+        self.stslot("R0", oslot)
+        self.ldslot("R0", islot)
+        self.emit("add", "R0", "R0", 1)
+        self.stslot("R0", islot)
+        self.emit("jmp", ctop)
+        self.L(cend)
+        self.emit("set", "R0", 1)
+        self.stslot("R0", islot)
+        self.L(stop)
+        self.ldslot("R0", islot)
+        self.ldslot("R1", nslot)
+        self.emit("cj", "R0", "R1", "ge", send)
+        self.ldslot("A0", oslot)
+        self.ldslot("A1", islot)
+        self.emit("call", "rt_list_get")
+        self.emit("mov", "R0", "RET")
+        self.stslot("R0", kslot)
+        self.ldslot("R0", islot)
+        self.emit("sub", "R0", "R0", 1)
+        self.stslot("R0", jslot)
+        self.L(skey)
+        self.ldslot("R0", jslot)
+        self.emit("cji", "R0", 0, "l", splace)
+        self.ldslot("A0", oslot)
+        self.ldslot("A1", jslot)
+        self.emit("call", "rt_list_get")
+        self.emit("mov", "R0", "RET")
+        self.ldslot("R1", kslot)
+        self.emit("cj", "R1", "R0", "g", splace)
+        self.ldslot("A0", oslot)
+        self.ldslot("A1", jslot)
+        self.emit("call", "rt_list_get")
+        self.emit("mov", "R0", "RET")
+        self.ldslot("A0", oslot)
+        self.ldslot("A1", jslot)
+        self.emit("add", "A1", "A1", 1)
+        self.emit("mov", "A2", "R0")
+        self.emit("call", "rt_list_set")
+        self.ldslot("R0", jslot)
+        self.emit("sub", "R0", "R0", 1)
+        self.stslot("R0", jslot)
+        self.emit("jmp", skey)
+        self.L(splace)
+        self.ldslot("A0", oslot)
+        self.ldslot("A1", jslot)
+        self.emit("add", "A1", "A1", 1)
+        self.ldslot("A2", kslot)
+        self.emit("call", "rt_list_set")
+        self.ldslot("R0", islot)
+        self.emit("add", "R0", "R0", 1)
+        self.stslot("R0", islot)
+        self.emit("jmp", stop)
+        self.L(send)
         self.ldslot("R0", oslot)
         self.spill = entry
         return ty

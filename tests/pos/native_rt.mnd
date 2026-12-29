@@ -1,0 +1,56 @@
+def inc(n: int) -> int:
+    return n + 1
+def dec(n: int) -> int:
+    return n - 1
+def dbl(n: int) -> int:
+    return n * 2
+def twice[T](f: fn(T) -> T, x: T) -> T:
+    return f(f(x))
+def sum8(a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int) -> int:
+    return a + b + c + d + e + f + g + h
+def mix8(a: int, b: int, c: int, d: int, e: int, f: int, g: str, h: str) -> int:
+    return a + b + c + d + e + f + len(g) + len(h)
+def fsum9(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64, i: f64) -> f64:
+    return a + b + c + d + e + f + g + h + i
+def tail5s(a: int, b: int, c: int, d: int, e: int, s: str, f: int) -> str:
+    return s + str(a + b + c + d + e + f)
+
+def main():
+    print(sort([5, 3, 1, 4, 2]))
+    print(sort([3, 2, 1]))
+    print(sort([1, 2, 3]))
+    print(sort([5, 1, 4, 2, 3, 5, 1, 4, 2, 3]))
+    print(sort([0, -1, 1, 0, -100, 100, 7, -7]))
+    let mut xs = [9, 8, 7, 6]
+    print(sort(xs))
+    print(xs)
+    print(sort(map([3, 1, 2], inc)))
+    let fns: list[fn(int) -> int] = [inc, dec, dbl]
+    print(fns[0](10))
+    print(fns[1](10))
+    print(fns[2](10))
+    let mut acc = 5
+    for f in fns:
+        acc = f(acc)
+    print(acc)
+    print(map([1, 2, 3], fns[2]))
+    let pick: list[fn(int) -> int] = [fn(n: int) -> int:
+        return n * 3
+    , dec]
+    print(pick[0](7))
+    print(pick[1](7))
+    print(twice[int](fns[0], 20))
+    print(sum8(1, 2, 3, 4, 5, 6, 7, 8))
+    print(sum8(10, 20, 30, 40, 50, 60, 70, 80))
+    print(mix8(1, 2, 3, 4, 5, 6, "ab", "cdef"))
+    print(fsum9(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0))
+    print(tail5s(1, 2, 3, 4, 5, "mid", 6))
+    print(int("42"))
+    print(int("-42"))
+    print(int("+7"))
+    print(int("0"))
+    print(int("007"))
+    print(int("9223372036854775807"))
+    print(int("-9223372036854775808"))
+
+main()
