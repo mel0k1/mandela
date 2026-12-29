@@ -1,0 +1,39 @@
+let mut stock: dict[int, int] = {5: 50, 3: 30, 8: 80}
+print(stock)
+print(len(stock))
+print(stock[3])
+stock[3] = 33
+print(stock[3])
+print(stock)
+stock[1] = 10
+print(stock)
+print(stock.has(8))
+print(stock.has(2))
+let ks = stock.keys()
+print(ks)
+let vs = stock.values()
+print(vs)
+let mut total = 0
+for k in stock:
+    total = total + k
+print(total)
+let mut pairs = 0
+for (k, v) in stock:
+    pairs = pairs + k * v
+print(pairs)
+print(stock.remove(3))
+print(stock)
+print(stock.remove(3))
+print(len(stock))
+print(stock[1] + stock[5])
+let mut empty: dict[int, int] = {}
+print(empty)
+print(len(empty))
+empty[7] = 70
+print(empty)
+print(stock.remove(1))
+print(stock.remove(5))
+print(stock)
+print(stock.remove(8))
+print(stock)
+
