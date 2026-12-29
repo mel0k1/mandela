@@ -10,7 +10,7 @@ English | [Русский](README.md)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/mel0k1/mandela/actions/workflows/ci.yml/badge.svg)](https://github.com/mel0k1/mandela/actions/workflows/ci.yml)
-[![Stage](https://img.shields.io/badge/stage-v4.2%20mono-blue.svg)]()
+[![Stage](https://img.shields.io/badge/stage-v4.3%20closures-blue.svg)]()
 [![Tests](https://img.shields.io/badge/tests-769%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
@@ -203,12 +203,13 @@ the trusted base in [TRUST.md](TRUST.md)); after that, only add-ons.
 | v3.9 | Closure optimizations ahead of the C backend (flat closures, FCC) - done |
 | v4.0 | Core: monomorphization, lifting §30 (fn params and methods through generics) - done |
 | v4.2 | Function values and generic calls in the machine backend - done |
-| beyond | Candidates: closures in the machine backend, JSON derive, a tree-sitter grammar, a package index |
+| v4.3 | Closures in the machine backend, derive json, implicit targs, tree-sitter, package index - done |
+| beyond | Candidates: JSON parsing in the machine backend, editor extensions over the grammar, a deterministic scheduler |
 
 ## Development
 
 ```bash
-make test        # 773 legs: positive (two engines), negative, panics,
+make test        # 787 legs: positive (two engines), negative, panics,
                  # modules, toolchain, targets, engine parity, self-build
 make reference   # the Python host must emit the same C as the native compiler
 make bench       # timings: self-build, reference compile, both engines

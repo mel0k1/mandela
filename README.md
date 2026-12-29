@@ -10,7 +10,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/mel0k1/mandela/actions/workflows/ci.yml/badge.svg)](https://github.com/mel0k1/mandela/actions/workflows/ci.yml)
-[![Stage](https://img.shields.io/badge/stage-v4.2%20mono-blue.svg)]()
+[![Stage](https://img.shields.io/badge/stage-v4.3%20closures-blue.svg)]()
 [![Tests](https://img.shields.io/badge/tests-769%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
@@ -145,6 +145,39 @@ error[E0308]: mismatched types: expected `int`, found `str`
 
 Справка по всем модулям: `mandela doc stdlib`.
 
+## Пакетный индекс
+
+Локальный реестр для `pkg add NAME` без git-URL. Формат - файл `index.toml`:
+
+```toml
+[package."jsonkit"]
+version = "1.2.0"
+url = "https://github.com/u/jsonkit"
+
+[package."strkit"]
+version = "0.3.0"
+url = "../pkgs/strkit"
+
+[[package."gitpkg"]]
+version = "2.1.0"
+url = "/repos/gitpkg"
+ref = "v2.1.0"
+```
+
+`url` - git-URL (`://` или `git@`), путь к локальному git-репозиторию
+(каталог с `.git`) или каталог пакета; относительные пути считаются от
+самого `index.toml`; `ref` закрепляет тег/ветку. Несколько версий одного
+имени перечисляются как массив таблиц `[[package."имя"]]`.
+
+Расположение индекса: переменная окружения `MANDELA_INDEX` (путь к
+`index.toml`), иначе `[index] source = "..."` в ближайшем `Mandela.toml`
+(путь относительно манифеста). `pkg add имя` берёт старшую перечисленную
+версию, `pkg add имя@1.2.0` - версию под ограничение (`--version RANGE`
+тоже работает). Зависимость записывается в манифест с `index = true` и
+попадает в `mandela.lock` с тем же маркером, дальше - обычный vendoring
+и сборка против `vendor/`. Ошибка разрешения называет все проверенные
+места. Публикация на стороне сервера в `pkg` не входит.
+
 ## Архитектура
 
 В дереве нет ни одной рукописной строки нативного кода. Компилятор
@@ -202,12 +235,13 @@ C-сигнатуры, `--emit lib` строит разделяемую библ�
 | v3.9 | Оптимизации замыканий перед C-бэкендом (плоские замыкания, FCC) - готово |
 | v4.0 | Ядро: мономорфизация, снятие §30 (fn-параметры и методы сквозь дженерики) - готово |
 | v4.2 | Функции как значения и generic-вызовы в машинном бэкенде - готово |
-| и дальше | Кандидаты: замыкания в машинном бэкенде, JSON-derive, tree-sitter-грамматика, пакетный индекс |
+| v4.3 | tree-sitter-грамматика в editors/, локальный пакетный индекс для `pkg add` - готово |
+| и дальше | Кандидаты: замыкания в машинном бэкенде, JSON-derive |
 
 ## Разработка
 
 ```bash
-make test        # 773 лег: позитивные (два движка), негативные, паники,
+make test        # 787 лег: позитивные (два движка), негативные, паники,
                  # модули, тулчейн, цели, паритет движков, самосборка
 make reference   # питон-хостинг обязан выдать тот же C, что и нативный компилятор
 make bench       # замеры: самосборка, компиляция эталона, оба движка
