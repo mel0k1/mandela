@@ -343,7 +343,20 @@ let r: list[int] = swap[int](1, 2)
   argument that is not a type is `E0412`.
 - The checker substitutes the type arguments into the signature at the call
   site: every parameter and the return type are re-checked under the
-  substitution (`E0308` on mismatch).
+  substitution (`E0308` on mismatch). Substitution descends into
+  function-typed signatures: a parameter declared `fn(T) -> T` under
+  `apply[int]` reads `fn(int) -> int` at the call site, and nested
+  `fn` signatures substitute recursively (v4.0).
+- A `fn`-typed parameter is callable inside a generic body: the call is
+  checked against the substituted signature (v4.0). Inside a generic
+  body a type parameter unifies with any argument type — an integer
+  literal passed against `T` fixes `T := int` for that expression
+  (`E0308` still fires when two concrete types disagree).
+- Polymorphic recursion is rejected: a generic function called inside
+  its own body with type arguments different from its own formal
+  parameters is `E0657` (a growing cycle in the flow-of-types has no
+  finite set of instantiations). Plain self-recursion with the same
+  type arguments stays legal.
 - Inside the body a value of type parameter type supports only operations
   valid for every type: assignment, `==` / `!=` against the same parameter,
   passing it to another parameter of the same type, and returning it.
@@ -2470,10 +2483,11 @@ extension), `path_is_abs`, `path_abs(p, base)` and
 ### 37.4 stdlib `iter`
 
 `iter` wraps the list builtins as free functions. `map`/`filter`/
-`reduce`/`each` come in `int`, `str` and `f64` flavors
-(`iter_map_int`, `iter_reduce_str`, ...) because function-typed
-parameters are not yet substituted inside generic code (§30, lifting
-that is a language item, not a library one). `iter_take`,
+`reduce`/`each` ship as `int`, `str` and `f64` flavors
+(`iter_map_int`, `iter_reduce_str`, ...); since v4.0 function-typed
+parameters substitute inside generic code, and the generic forms are
+planned as a follow-up minor with the flavored names kept as wrappers.
+`iter_take`,
 `iter_drop`, `iter_chunks` and `iter_flat` are generic; counts
 outside the length are clamped, `iter_chunks` panics on a size below
 one.
@@ -2533,9 +2547,10 @@ returns the count, `task_cancel` raises the flag and
 and returns the first value that reaches the internal channel, then
 cancels and joins the rest; `task_timeout_int(f, ms)` and
 `task_timeout_str(f, ms)` bound one producer by wall time and return
-`Err("timeout")` past the deadline. The race flavor is typed `int`
-because function-typed parameters do not substitute inside generic
-code (§30); the racers send their results through an MPMC channel.
+`Err("timeout")` past the deadline. The race flavor is typed `int` in
+this release (a generic `race[T]` form is planned as a follow-up
+minor after the v4.0 substitution lift); the racers send their results
+through an MPMC channel.
 Every wait is a polling loop that releases the lock between checks -
 Mandela has no sleep. Race and timeout outcomes depend on timing, so
 test legs use one fast producer and slow producers that only spin or
