@@ -317,6 +317,7 @@ static void mnd_ptr_check(MndPtr *p);
 static MndValue mnd_deep_copy(MndValue v);
 
 typedef MndValue (*MndMethodFn)(MndValue recv, int64_t n, const MndValue *args);
+static MndValue mnd_call_value(MndValue f, const char *name, int64_t n, const MndValue *args);
 typedef struct MndMethodEntry { const char *name; MndMethodFn fn; } MndMethodEntry;
 
 struct MndStructDef {
@@ -2102,6 +2103,11 @@ static MndValue mnd_call_method(MndValue recv, const char *name, int64_t n,
     if (tab != NULL) {
         for (int64_t i = 0; i < ntab; i++)
             if (strcmp(tab[i].name, name) == 0) return tab[i].fn(recv, n, args);
+    }
+    if (is_struct) {
+        for (int64_t fi = 0; fi < recv.u.st->def->nfields; fi++)
+            if (strcmp(recv.u.st->def->field_names[fi], name) == 0 && recv.u.st->fields[fi].tag == MND_FN)
+                return mnd_call_value(recv.u.st->fields[fi], name, n, args);
     }
     char msg[224];
     if (is_struct)

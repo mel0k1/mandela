@@ -699,3 +699,132 @@ def reversed[T](xs: list[T]) -> list[T]:
         push(out, xs[i])
         i = i - 1
     return out
+
+## Generic min/max binary heap over an injected comparator (v4.2).
+## The comparator returns a positive value when the first argument
+## must sit deeper in the heap. Typed heaps above keep their
+## standalone structs; this one serves any element type.
+struct Heap[T]:
+    items: list[T]
+    cmp: fn(T, T) -> int
+
+def heap_new[T](cmp: fn(T, T) -> int) -> Heap[T]:
+    let items: list[T] = []
+    return Heap[T]{items: items, cmp: cmp}
+
+def heap_push[T](h: Heap[T], v: T):
+    let c = h.cmp
+    push(h.items, v)
+    let mut i = len(h.items) - 1
+    while i > 0:
+        let p = (i - 1) / 2
+        if c(h.items[p], h.items[i]) > 0:
+            let t = h.items[p]
+            h.items[p] = h.items[i]
+            h.items[i] = t
+            i = p
+        else:
+            return
+
+def heap_pop[T](h: Heap[T]) -> T:
+    let top = h.items[0]
+    let last = pop(h.items)
+    if len(h.items) > 0:
+        h.items[0] = last
+        heap_sift_down[T](h)
+    return top
+
+def heap_peek[T](h: Heap[T]) -> T:
+    return h.items[0]
+
+def heap_size[T](h: Heap[T]) -> int:
+    return len(h.items)
+
+def heap_sift_down[T](h: Heap[T]):
+    let c = h.cmp
+    let n = len(h.items)
+    let mut i = 0
+    while true:
+        let l = i * 2 + 1
+        let r = i * 2 + 2
+        let mut best = i
+        if l < n and c(h.items[best], h.items[l]) > 0:
+            best = l
+        if r < n and c(h.items[best], h.items[r]) > 0:
+            best = r
+        if best == i:
+            return
+        let t = h.items[best]
+        h.items[best] = h.items[i]
+        h.items[i] = t
+        i = best
+
+## Generic merge sort over an injected comparator (v4.2). Stable.
+def sort_by[T](xs: list[T], cmp: fn(T, T) -> int) -> list[T]:
+    let n = len(xs)
+    if n <= 1:
+        return xs
+    let mid = n / 2
+    let mut left: list[T] = []
+    let mut right: list[T] = []
+    let mut i = 0
+    while i < mid:
+        push(left, xs[i])
+        i = i + 1
+    while i < n:
+        push(right, xs[i])
+        i = i + 1
+    return merge[T](sort_by[T](left, cmp), sort_by[T](right, cmp), cmp)
+
+def merge[T](a: list[T], b: list[T], cmp: fn(T, T) -> int) -> list[T]:
+    let mut out: list[T] = []
+    let mut i = 0
+    let mut j = 0
+    while i < len(a) and j < len(b):
+        if cmp(b[j], a[i]) < 0:
+            push(out, b[j])
+            j = j + 1
+        else:
+            push(out, a[i])
+            i = i + 1
+    while i < len(a):
+        push(out, a[i])
+        i = i + 1
+    while j < len(b):
+        push(out, b[j])
+        j = j + 1
+    return out
+
+## Smallest element under the comparator; `Err` on an empty list.
+def min_by[T](xs: list[T], cmp: fn(T, T) -> int) -> Result[T, str]:
+    if len(xs) == 0:
+        return Err("empty list")
+    let mut best = xs[0]
+    for x in xs:
+        if cmp(x, best) < 0:
+            best = x
+    return Ok(best)
+
+## Largest element under the comparator; `Err` on an empty list.
+def max_by[T](xs: list[T], cmp: fn(T, T) -> int) -> Result[T, str]:
+    if len(xs) == 0:
+        return Err("empty list")
+    let mut best = xs[0]
+    for x in xs:
+        if cmp(x, best) > 0:
+            best = x
+    return Ok(best)
+
+## True when `pred` holds for at least one element.
+def any[T](xs: list[T], pred: fn(T) -> bool) -> bool:
+    for x in xs:
+        if pred(x):
+            return true
+    return false
+
+## True when `pred` holds for every element.
+def all[T](xs: list[T], pred: fn(T) -> bool) -> bool:
+    for x in xs:
+        if not pred(x):
+            return false
+    return true

@@ -187,6 +187,8 @@ def emit_x64(a, op):
         a.jcc(X64_JC["ne"], op[2])
     elif k == "call":
         a.call(op[1])
+    elif k == "callr":
+        a.call_reg(_xreg(op[1]))
     elif k == "ret":
         a.ret()
     elif k == "udivmod":
@@ -501,6 +503,8 @@ def emit_a64(a, op):
         a.bcond(A64_CC["ne"], op[2])
     elif k == "call":
         a.bl(op[1])
+    elif k == "callr":
+        a.blr(_areg(op[1]))
     elif k == "ret":
         a.ret()
     elif k == "udivmod":

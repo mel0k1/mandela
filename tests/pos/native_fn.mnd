@@ -1,0 +1,39 @@
+def apply(f: fn(int) -> int, x: int) -> int:
+    return f(x)
+def inc(n: int) -> int:
+    return n + 1
+def dec(n: int) -> int:
+    return n - 1
+def twice[T](f: fn(T) -> T, x: T) -> T:
+    return f(f(x))
+def quad[T](f: fn(T) -> T, x: T) -> T:
+    return twice[T](f, twice[T](f, x))
+def half(x: f64) -> f64:
+    return x / 2.0
+def pick(flag: bool) -> fn(int) -> int:
+    if flag:
+        return inc
+    return dec
+def apply5(f: fn(int) -> int, a: int, b: int, c: int, d: int) -> int:
+    return f(a + b + c + d)
+def zero() -> int:
+    return 7
+def callz(f: fn() -> int) -> int:
+    return f()
+
+def main():
+    print(apply(inc, 41))
+    print(twice[int](inc, 40))
+    print(quad[int](inc, 30))
+    print(twice[f64](half, 20.0))
+    print(pick(true)(10))
+    print(pick(false)(10))
+    print(apply5(inc, 1, 2, 3, 4))
+    print(callz(zero))
+    let g = pick(true)
+    print(g(41))
+    let h: fn(int) -> int = dec
+    print(h(45))
+    print(apply(pick(false), 44))
+
+main()

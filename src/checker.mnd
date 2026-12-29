@@ -4405,6 +4405,11 @@ def ck_method_call(node: Node, fnode: Node) -> str:
         ck_struct_used(base)
         m = ck_find_method(sd, fnode.s1)
         if m == nil:
+            for f in sd.fields:
+                if f.name == fnode.s1:
+                    let ft = ck_subst(f.ty, sd.tps, tas)
+                    if ck_is_fn(ft):
+                        return ck_check_fnval(ft, args, pos)
             ck_err("E0599", "no method named `" + fnode.s1 + "` found for struct `" + rt + "`",
                 fnode.line, fnode.col)
     if m == nil:

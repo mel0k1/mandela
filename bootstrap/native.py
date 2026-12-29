@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import copy
 import os
 import struct
 import sys
@@ -47,14 +48,116 @@ UNSUPPORTED_EXPR = {
     "fnexpr": "functions as values",
 }
 
-def type_of_ann(ann, ln):
+def type_of_ann(ann, ln, wasm=False):
     if ann in ("int", "f64", "bool", "str", "nil", ""):
         return ann if ann else "nil"
     if ann == "list[int]":
         return "list"
+    if not wasm and is_fn_type(ann):
+        return ann
     raise NativeError("native backend: type `%s` is not supported yet "
                       "(dicts, structs, pointers and other list element "
                       "types stay on the C backend)" % ann, ln, 0)
+
+def is_fn_type(t):
+    if len(t) < 5 or t[:3] != "fn(":
+        return False
+    return fn_paren_end(t) >= 0
+
+def fn_paren_end(t):
+    depth = 0
+    for i in range(2, len(t)):
+        c = t[i]
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+    return -1
+
+def fn_params_of(t):
+    ci = fn_paren_end(t)
+    if ci < 0:
+        return []
+    inner = t[3:ci]
+    if inner == "":
+        return []
+    return split_targs(inner)
+
+def fn_ret_of(t):
+    ci = fn_paren_end(t)
+    if ci < 0:
+        return "nil"
+    return t[ci + 3:]
+
+def fn_sig(pts, ret):
+    return "fn(" + ",".join(pts) + ")->" + ret
+
+def split_targs(s):
+    out = []
+    depth = 0
+    start = 0
+    for i in range(len(s)):
+        c = s[i]
+        if c == "[" or c == "(":
+            depth += 1
+        elif c == "]" or c == ")":
+            depth -= 1
+        elif c == "," and depth == 0:
+            out.append(s[start:i])
+            start = i + 1
+    out.append(s[start:])
+    return out
+
+def top_bracket(t):
+    for i in range(len(t)):
+        if t[i] == "[":
+            return i
+    return -1
+
+def comma_at(s):
+    depth = 0
+    for i in range(len(s)):
+        c = s[i]
+        if c == "[" or c == "(":
+            depth += 1
+        elif c == "]" or c == ")":
+            depth -= 1
+        elif c == "," and depth == 0:
+            return i
+    return -1
+
+def type_subst(t, tps, tas):
+    for i in range(len(tps)):
+        if t == tps[i]:
+            return tas[i]
+    if is_fn_type(t):
+        ps = [type_subst(p, tps, tas) for p in fn_params_of(t)]
+        return fn_sig(ps, type_subst(fn_ret_of(t), tps, tas))
+    if t.startswith("ptr[") and t.endswith("]"):
+        return "ptr[" + type_subst(t[4:-1], tps, tas) + "]"
+    if len(t) >= 7 and t[:5] == "list[" and t[-1] == "]":
+        return "list[" + type_subst(t[5:-1], tps, tas) + "]"
+    if len(t) >= 8 and t[:5] == "dict[" and t[-1] == "]":
+        inner = t[5:-1]
+        ci = comma_at(inner)
+        if ci >= 0:
+            return "dict[" + type_subst(inner[:ci], tps, tas) + "," + \
+                type_subst(inner[ci + 1:], tps, tas) + "]"
+        return t
+    bi = top_bracket(t)
+    if bi >= 0:
+        args = split_targs(t[bi + 1:-1])
+        out = t[:bi] + "[" + type_subst(args[0], tps, tas)
+        for j in range(1, len(args)):
+            out = out + "," + type_subst(args[j], tps, tas)
+        return out + "]"
+    return t
+
+def tp_name(t):
+    i = t.find(":")
+    return t if i < 0 else t[:i]
 
 class Lowering:
     def __init__(self, arch):
@@ -68,6 +171,9 @@ class Lowering:
         self.ni = INT_REGS_MAX[arch]
 
         self.fns = {}
+        self.gen_fns = {}
+        self.ginst = {}
+        self.wasm = False
         self.globals = {}
         self.gsize = 0
         self.scopes = [{}]
@@ -84,6 +190,14 @@ class Lowering:
     def uniq(self):
         self._uniq += 1
         return "..%d" % self._uniq
+
+    def type_of_ann(self, ann, ln):
+        return type_of_ann(ann, ln, self.wasm)
+
+    def type_of_ann_relaxed(self, ann, tps, ln):
+        if ann in tps:
+            return ann
+        return self.type_of_ann(ann, ln)
 
     def emit(self, *op):
         self.ops.append(op)
@@ -168,7 +282,7 @@ class Lowering:
         if tag == "var":
             v = self.lookup(n[1])
             if v is None:
-                raise NativeError("undefined variable `%s`" % n[1])
+                return self.fn_value_type(n[1])
             return v[1]
         if tag == "bin":
             op = n[1]
@@ -220,6 +334,16 @@ class Lowering:
         raise NativeError("native backend: unsupported expression `%s`"
                           % UNSUPPORTED_EXPR.get(tag, tag))
 
+    def fn_value_type(self, name):
+        if name in self.gen_fns:
+            raise NativeError("native backend: generic function `%s` as a "
+                              "value is not supported yet; call it with "
+                              "explicit type arguments" % name)
+        if name in self.fns:
+            pts, ret = self.fns[name]
+            return fn_sig(pts, ret)
+        raise NativeError("undefined variable `%s`" % name)
+
     def call_type(self, n):
         f = n[1]
         if f[0] == "field":
@@ -253,8 +377,20 @@ class Lowering:
                                       "arguments", ln)
                 return "list"
         if f[0] != "var":
-            raise NativeError("native backend: method calls are not "
-                              "supported yet")
+            if f[0] == "field":
+                raise NativeError("native backend: method calls are not "
+                                  "supported yet")
+            ct = self.expr_type(f)
+            if not is_fn_type(ct):
+                raise NativeError("native backend: method calls are not "
+                                  "supported yet")
+            fps = fn_params_of(ct)
+            if len(n[2]) != len(fps):
+                ln = n[-1] if isinstance(n[-1], int) else 0
+                raise NativeError("native backend: the function value takes "
+                                  "%d arguments but %d were given"
+                                  % (len(fps), len(n[2])), ln)
+            return fn_ret_of(ct)
         name = f[1]
         if name in ("print", "eprint", "exit", "fatal"):
             return "nil"
@@ -299,6 +435,27 @@ class Lowering:
             return "int"
         if name in self.fns:
             return self.fns[name][1]
+        if name in self.gen_fns:
+            targs = n[5] if len(n) > 5 else []
+            if not targs:
+                raise NativeError("native backend: generic function `%s` "
+                                  "needs explicit type arguments here" % name)
+            tps, _, ret, _ = self.gen_fns[name]
+            if len(targs) != len(tps):
+                raise NativeError("native backend: `%s` takes %d type "
+                                  "arguments but %d were given"
+                                  % (name, len(tps), len(targs)))
+            return type_subst(ret, tps, targs)
+        if f[0] == "var":
+            v = self.lookup(name)
+            if v is not None and is_fn_type(v[1]):
+                fps = fn_params_of(v[1])
+                if len(n[2]) != len(fps):
+                    ln = n[-1] if isinstance(n[-1], int) else 0
+                    raise NativeError("native backend: the function in `%s` "
+                                      "takes %d arguments but %d were given"
+                                      % (name, len(fps), len(n[2])), ln)
+                return fn_ret_of(v[1])
         raise NativeError("native backend: `%s` is not supported yet" % name)
 
     def gate(self, n):
@@ -311,9 +468,11 @@ class Lowering:
             raise NativeError("native backend: %s are not supported yet"
                               % UNSUPPORTED_EXPR[tag], ln)
         if tag == "def":
+            if n[1] in self.gen_fns:
+                return
             fname = n[1]
-            pts = [type_of_ann(p[1], ln) for p in n[2]]
-            ret = type_of_ann(n[3], ln)
+            pts = [self.type_of_ann(p[1], ln) for p in n[2]]
+            ret = self.type_of_ann(n[3], ln)
             self.fns[fname] = (pts, ret)
             self.newscope()
             for p, pt in zip(n[2], pts):
@@ -405,6 +564,11 @@ class Lowering:
                     return
                 raise NativeError("native backend: method calls are not "
                                   "supported yet", ln)
+            if f[0] != "var":
+                self.expr_type_gate(f)
+                for a in n[2]:
+                    self.expr_type_gate(a)
+                return
             name = f[1]
             if name in ("split", "read_file", "write_file",
                         "args", "pow", "alloc", "arena_new", "arena_alloc",
@@ -487,7 +651,9 @@ class Lowering:
         if tag == "var":
             v = self.lookup(n[1])
             if v is None:
-                raise NativeError("undefined variable `%s`" % n[1])
+                ty = self.fn_value_type(n[1])
+                self.emit("addr", "R0", "fn_" + n[1])
+                return ty
             idx, ty, isg = v
             if isg:
                 self.emit("addr", "R8", "mnd_g")
@@ -774,6 +940,19 @@ class Lowering:
                     self.emit("call", "rt_dict_values")
                     self.emit("mov", "R0", "RET")
                     return "list"
+        if f[0] not in ("var", "field"):
+            ct = self.expr_type(f)
+            if not is_fn_type(ct):
+                ln = n[-1] if isinstance(n[-1], int) else 0
+                raise NativeError("native backend: method calls are not "
+                                  "supported yet", ln)
+            fps = fn_params_of(ct)
+            if len(n[2]) != len(fps):
+                ln = n[-1] if isinstance(n[-1], int) else 0
+                raise NativeError("native backend: the function value takes "
+                                  "%d arguments but %d were given"
+                                  % (len(fps), len(n[2])), ln)
+            return self.emit_user_call(None, f, fn_ret_of(ct), n[2])
         name = f[1] if f[0] == "var" else f[2]
         args = n[2]
         ln = n[-1] if isinstance(n[-1], int) else 0
@@ -974,20 +1153,55 @@ class Lowering:
         if name == "range":
             raise NativeError("`range` is only allowed in `for` loops", ln)
 
-        if name not in self.fns:
-            raise NativeError("native backend: `%s` is not supported yet" % name,
-                              ln)
-        ptypes, ret = self.fns[name]
-        if len(args) != len(ptypes):
-            raise NativeError("native backend: `%s` takes %d arguments but "
-                              "%d were given" % (name, len(ptypes),
-                                                 len(args)), ln)
+        mangled = name
+        if name in self.gen_fns:
+            targs = n[5] if len(n) > 5 else []
+            if not targs:
+                raise NativeError("native backend: generic function `%s` "
+                                  "needs explicit type arguments here" % name,
+                                  ln)
+            key = (name, tuple(targs))
+            if key not in self.ginst:
+                raise NativeError("native backend: generic call `%s` was not "
+                                  "monomorphized" % name, ln)
+            mangled = self.ginst[key]
+        if mangled in self.fns:
+            ptypes, ret = self.fns[mangled]
+            if len(args) != len(ptypes):
+                raise NativeError("native backend: `%s` takes %d arguments but "
+                                  "%d were given" % (name, len(ptypes),
+                                                     len(args)), ln)
+            for a, pt in zip(args, ptypes):
+                if is_fn_type(pt):
+                    at = self.expr_type(a)
+                    if at != pt:
+                        raise NativeError("native backend: cannot pass `%s` "
+                                          "where `%s` is expected" % (at, pt),
+                                          ln)
+            return self.emit_user_call("fn_" + mangled, None, ret, args)
+        if f[0] == "var":
+            v = self.lookup(name)
+            if v is not None and is_fn_type(v[1]):
+                fps = fn_params_of(v[1])
+                if len(args) != len(fps):
+                    raise NativeError("native backend: the function in `%s` "
+                                      "takes %d arguments but %d were given"
+                                      % (name, len(fps), len(args)), ln)
+                return self.emit_user_call(None, f, fn_ret_of(v[1]), args)
+        raise NativeError("native backend: `%s` is not supported yet" % name,
+                          ln)
 
+    def emit_user_call(self, label, fnode, ret, args):
         entry = self.spill
+        caddr = -1
+        if label is None:
+            self.gen_expr(fnode)
+            caddr = self.spill_alloc(1)
+            self.stslot("R0", caddr)
         staging = []
         istk = 0
         fstk = 0
-        for a, pt in zip(args, ptypes):
+        for a in args:
             ty = self.gen_expr(a)
             if ty == "f64":
                 base = self.spill_alloc(1)
@@ -1045,7 +1259,11 @@ class Lowering:
                         self.emit("store", "R2", "SP", i * 8 + 8)
 
                     self.emit("store", "R8", "SP", i * 8)
-        self.emit("call", "fn_" + name)
+        if caddr >= 0:
+            self.ldslot("R8", caddr)
+            self.emit("callr", "R8")
+        else:
+            self.emit("call", label)
         if nstack:
             nbytes = ((nstack * 8 + 15) // 16) * 16
             self.emit("addsp", nbytes)
@@ -1491,6 +1709,131 @@ class Lowering:
             self.emit("addsp", fbytes + 16)
             self.emit("ret")
 
+    def monomorphize(self, items):
+        seeds = []
+        for it in items:
+            if it[0] == "def":
+                if it[1] not in self.gen_fns:
+                    self.walk_stmts(it[4], seeds)
+            else:
+                self.walk_stmt(it, seeds)
+        queue = []
+        seen = set()
+        for name, targs in seeds:
+            key = (name, tuple(targs))
+            if key not in seen:
+                seen.add(key)
+                queue.append(key)
+        used = set(self.fns)
+        used |= set(self.gen_fns)
+        while queue:
+            name, targs = queue.pop(0)
+            key = (name, tuple(targs))
+            if key in self.ginst:
+                continue
+            tps, _, _, node = self.gen_fns[name]
+            if len(targs) != len(tps):
+                raise NativeError("native backend: `%s` takes %d type "
+                                  "arguments but %d were given"
+                                  % (name, len(tps), len(targs)), node[5])
+            mangled = self.mangle(name, targs, used)
+            self.ginst[key] = mangled
+            clone = copy.deepcopy(node)
+            clone[1] = mangled
+            clone[7] = []
+            for p in clone[2]:
+                p[1] = type_subst(p[1], tps, targs)
+            clone[3] = type_subst(clone[3], tps, targs)
+            more = []
+            self.walk_stmts(clone[4], more, (tps, targs))
+            self.fns[mangled] = ([p[1] for p in clone[2]], clone[3])
+            items.append(clone)
+            for cname, ctargs in more:
+                ckey = (cname, tuple(ctargs))
+                if ckey not in seen:
+                    seen.add(ckey)
+                    queue.append(ckey)
+
+    def mangle(self, name, targs, used):
+        parts = []
+        for t in targs:
+            parts.append("".join(c if c.isalnum() else "_" for c in t))
+        base = name + "__" + "_".join(parts)
+        m = base
+        k = 0
+        while m in used:
+            k += 1
+            m = "%s_%d" % (base, k)
+        used.add(m)
+        return m
+
+    def walk_stmts(self, stmts, out, sub=None):
+        for s in stmts:
+            self.walk_stmt(s, out, sub)
+
+    def walk_stmt(self, s, out, sub=None):
+        tag = s[0]
+        if tag == "let" or tag == "const":
+            self.walk_expr(s[3], out, sub)
+        elif tag == "assign":
+            if s[1][0] == "index":
+                self.walk_expr(s[1][1], out, sub)
+                self.walk_expr(s[1][2], out, sub)
+            self.walk_expr(s[2], out, sub)
+        elif tag == "expr":
+            self.walk_expr(s[1], out, sub)
+        elif tag == "return":
+            if s[1] is not None:
+                self.walk_expr(s[1], out, sub)
+        elif tag == "if":
+            for cond, body in s[1]:
+                self.walk_expr(cond, out, sub)
+                self.walk_stmts(body, out, sub)
+            if s[2] is not None:
+                self.walk_stmts(s[2], out, sub)
+        elif tag == "while":
+            self.walk_expr(s[1], out, sub)
+            self.walk_stmts(s[2], out, sub)
+        elif tag == "for":
+            self.walk_expr(s[2], out, sub)
+            self.walk_stmts(s[3], out, sub)
+        elif tag == "forpair":
+            self.walk_expr(s[3], out, sub)
+            self.walk_stmts(s[4], out, sub)
+
+    def walk_expr(self, n, out, sub=None):
+        tag = n[0]
+        if tag == "call":
+            if sub is not None and len(n) > 5 and n[5]:
+                n[5] = [type_subst(t, sub[0], sub[1]) for t in n[5]]
+            f = n[1]
+            if f[0] == "var" and len(n) > 5 and n[5] and f[1] in self.gen_fns:
+                out.append((f[1], n[5]))
+            else:
+                self.walk_expr(f, out, sub)
+            for a in n[2]:
+                self.walk_expr(a, out, sub)
+        elif tag == "bin":
+            self.walk_expr(n[2], out, sub)
+            self.walk_expr(n[3], out, sub)
+        elif tag == "un":
+            self.walk_expr(n[2], out, sub)
+        elif tag == "index":
+            self.walk_expr(n[1], out, sub)
+            self.walk_expr(n[2], out, sub)
+        elif tag == "list":
+            for el in n[1]:
+                self.walk_expr(el, out, sub)
+        elif tag == "dict":
+            for pair in n[1]:
+                self.walk_expr(pair[0], out, sub)
+                self.walk_expr(pair[1], out, sub)
+        elif tag == "field" or tag == "question":
+            self.walk_expr(n[1], out, sub)
+        elif tag == "rng":
+            self.walk_expr(n[1], out, sub)
+            self.walk_expr(n[2], out, sub)
+
     def program(self, ast):
         items = ast[1]
 
@@ -1502,8 +1845,19 @@ class Lowering:
 
         for it in items:
             if it[0] == "def":
-                pts = [type_of_ann(p[1], 0) for p in it[2]]
-                self.fns[it[1]] = (pts, type_of_ann(it[3], 0))
+                tps = it[7] if len(it) > 7 else []
+                if tps:
+                    names = [tp_name(t) for t in tps]
+                    for p in it[2]:
+                        self.type_of_ann_relaxed(p[1], names, 0)
+                    self.type_of_ann_relaxed(it[3], names, 0)
+                    self.gen_fns[it[1]] = (names, [p[1] for p in it[2]],
+                                           it[3], it)
+                else:
+                    pts = [self.type_of_ann(p[1], 0) for p in it[2]]
+                    self.fns[it[1]] = (pts, self.type_of_ann(it[3], 0))
+
+        self.monomorphize(items)
 
         saved_scopes = self.scopes
         self.scopes = [{}]
@@ -1529,7 +1883,7 @@ class Lowering:
         self.emit("call", "rt_exit")
 
         for it in items:
-            if it[0] == "def":
+            if it[0] == "def" and it[1] not in self.gen_fns:
                 self.gen_fn(it)
 
         saved_ops = self.ops
@@ -1666,6 +2020,7 @@ def main():
                          % (e.msg, src, e.line, e.col))
         sys.exit(1)
     lw = Lowering("x86-64" if arch == "wasm" else arch)
+    lw.wasm = arch == "wasm"
     try:
         lw.program(ast)
     except NativeError as e:
