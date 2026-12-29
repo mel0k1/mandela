@@ -1,0 +1,4 @@
+def pr[T](x: T) -> T:
+    return pr[list[T]]([x])
+
+print("no")

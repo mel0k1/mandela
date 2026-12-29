@@ -1,0 +1,29 @@
+def twice[T](f: fn(T) -> T, x: T) -> T:
+    return f(f(x))
+
+def apply[T](f: fn(T) -> T, x: T) -> T:
+    return f(x)
+
+def inc(n: int) -> int:
+    return n + 1
+
+def half(x: f64) -> f64:
+    return x / 2.0
+
+struct Box[T]:
+    v: T
+
+    def get(self) -> T:
+        return self.v
+
+def lift[T](b: Box[T]) -> T:
+    return b.get()
+
+def main():
+    print(twice[int](inc, 40))
+    print(apply[int](inc, 1))
+    print(twice[f64](half, 8.0))
+    let b = Box[int]{v: 9}
+    print(lift[int](b))
+
+main()

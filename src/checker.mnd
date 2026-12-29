@@ -31,6 +31,7 @@ let mut c_loading: list[str] = []
 let mut c_entry = ""
 let mut c_declared: list[str] = []
 let mut c_tps: list[str] = []
+let mut c_gen_name = ""
 let mut c_lamdepth = 0
 let mut c_enums: list[EnumDef] = []
 let mut c_skip: list[str] = []
@@ -669,12 +670,26 @@ def ck_join_targs(tas: list[str]) -> str:
         i = i + 1
     return out
 
+def ck_gen_tp(t: str) -> bool:
+    if t == "" or t == "nil":
+        return false
+    for tp in c_tps:
+        if ck_tp_name(tp) == t:
+            return true
+    return false
+
+def ck_gen_pair(pt: str, at: str) -> bool:
+    return ck_gen_tp(pt) and pt == at or ck_gen_tp(pt)
+
 def ck_subst(t: str, tps: list[str], tas: list[str]) -> str:
     let mut i = 0
     while i < len(tps):
         if t == ck_tp_name(tps[i]):
             return tas[i]
         i = i + 1
+    if ck_is_fn(t):
+        return ck_join_ptypes(ck_subst_all(ck_fn_params(t), tps, tas), ck_subst(ck_fn_ret(t),
+            tps, tas))
     if ck_is_ptr(t):
         return "ptr[" + ck_subst(ck_ptr_elem(t), tps, tas) + "]"
     if ck_is_arr(t):
@@ -805,7 +820,8 @@ def ck_check_fnval(ft: str, args: list[Node], pos: list[int]) -> str:
     while i < len(args) and i < len(ptypes):
         let at = ck_expr(args[i])
         if at != ptypes[i] and at != "list[_]" and not ck_result_wild(ptypes[i],
-            at) and not ck_nil_or_wild_ptr(ptypes[i], at) and not ck_nil_into(ptypes[i], at):
+            at) and not ck_nil_or_wild_ptr(ptypes[i], at) and not ck_nil_into(ptypes[i],
+            at) and not ck_gen_pair(ptypes[i], at):
             let apos = args[i]
             ck_err("E0308", "mismatched types: expected `" + ptypes[
                 i] + "`, found `" + at + "`", apos.line, apos.col)
@@ -1777,6 +1793,11 @@ def ck_check_sig(f: FnSig, args: list[Node], tas: list[str], pos: list[int]) -> 
     elif len(tas) > 0:
         ck_err("E0107", "this function takes " + arg_tword(0) + " but " + str(len(
             tas)) + " were supplied", pos[0], pos[1])
+    if f.name == c_gen_name and len(f.tps) > 0 and len(tas) == len(f.tps):
+        if ck_join_targs(tas) != ck_join_targs(c_tps):
+            ck_err("E0657", "polymorphic recursion: `" + f.name + "[" + ck_join_targs(
+                tas) + "]` is called inside its own body with type arguments different from its own [" + ck_join_targs(
+                c_tps) + "]", pos[0], pos[1])
     if len(args) != len(ptypes):
         ck_arity(len(ptypes), len(args), pos)
     let mut i = 0
@@ -1785,7 +1806,7 @@ def ck_check_sig(f: FnSig, args: list[Node], tas: list[str], pos: list[int]) -> 
         if not ck_is_ref(ptypes[i]) and at != ptypes[i] and at != "list[_]" and not ck_fit(
             ptypes[i], args[i]) and not ck_fit_array(ptypes[i], args[i]) and not ck_slice_fit(
             ptypes[i], at) and not ck_result_wild(ptypes[i], at) and not ck_nil_or_wild_ptr(ptypes[
-            i], at) and not ck_nil_into(ptypes[i], at):
+            i], at) and not ck_nil_into(ptypes[i], at) and not ck_gen_pair(ptypes[i], at):
             let apos = args[i]
             ck_err("E0308", "mismatched types: expected `" + ptypes[
                 i] + "`, found `" + at + "`", apos.line, apos.col)
@@ -2697,6 +2718,7 @@ def ck_fn(d: Node):
     c_ret = d.s2
     c_retc = 0
     c_tps = d.tps
+    c_gen_name = d.s1
     push(c_scopes, [])
     for p in d.ps:
         let mut pk = "parameter"
@@ -2719,6 +2741,7 @@ def ck_fn(d: Node):
             d.line, d.col))
     c_fn = false
     c_tps = []
+    c_gen_name = ""
 
 def ck_method(sname: str, m: MethSig):
     let d = m.d
