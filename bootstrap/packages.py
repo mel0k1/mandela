@@ -33,6 +33,11 @@ def usage():
         "                                   (MANDELA_INDEX, or [index] source in\n"
         "                                   Mandela.toml), vendor it and update\n"
         "                                   the lockfile\n"
+        "  publish [--force]                register the current package into the\n"
+        "                                   local index (MANDELA_INDEX, or\n"
+        "                                   [index] publish in Mandela.toml);\n"
+        "                                   refuses to overwrite an existing\n"
+        "                                   version unless --force\n"
         "  lock                             re-resolve all dependencies and vendor them\n"
         "                                   (workspace-aware: one shared lockfile and\n"
         "                                   vendor/ at the Mandela.workspace root)\n"
@@ -397,27 +402,39 @@ def index_path(url, index_file):
     return os.path.normpath(os.path.join(os.path.dirname(index_file), url))
 
 
-def find_index_file():
+def index_locations():
+    out = []
     env = os.environ.get("MANDELA_INDEX", "").strip()
+    if env:
+        for part in env.split(":"):
+            part = part.strip()
+            if part:
+                out.append((os.path.abspath(part), "MANDELA_INDEX"))
+        return out
     man_dir = find_up(MANIFEST)
-    man_src = ""
     if man_dir is not None:
         try:
             with open(os.path.join(man_dir, MANIFEST), encoding="utf-8") as fh:
                 man = parse_manifest(fh.read(), MANIFEST)
             idx = man.get("index")
             if isinstance(idx, dict):
-                src = idx.get("source")
-                if isinstance(src, str) and src.strip():
-                    man_src = src.strip()
+                srcs = []
+                arr = idx.get("sources")
+                if isinstance(arr, list):
+                    for x in arr:
+                        if isinstance(x, str) and x.strip():
+                            srcs.append(x.strip())
+                one = idx.get("source")
+                if isinstance(one, str) and one.strip():
+                    srcs.append(one.strip())
+                if srcs:
+                    base = man_dir if man_dir else os.getcwd()
+                    for s in srcs:
+                        out.append((os.path.normpath(os.path.join(base, s)),
+                                    "[index] source in %s" % os.path.join(base, MANIFEST)))
         except (OSError, PkgError):
             pass
-    if env:
-        return os.path.abspath(env), "MANDELA_INDEX"
-    if man_src:
-        base = man_dir if man_dir else os.getcwd()
-        return os.path.normpath(os.path.join(base, man_src)), "[index] source in %s" % os.path.join(base, MANIFEST)
-    return None, None
+    return out
 
 
 def load_index(path):
@@ -443,42 +460,45 @@ def load_index(path):
     return out
 
 
-def pick_index_entry(index, path, name, rng):
-    entries = index.get(name)
-    if not entries:
-        known = ", ".join(sorted(index)) or "the index is empty"
-        raise PkgError("package `%s` not found in the index %s (available: %s)"
-                       % (name, path, known))
-    pairs = constraint_set(rng)
-    best = None
-    for e in entries:
-        try:
-            v = parse_version(str(e.get("version", "")))
-        except PkgError:
-            continue
-        if not constraint_ok(pairs, v):
-            continue
-        if best is None or v > best[0]:
-            best = (v, e)
-    if best is None:
-        avail = ", ".join(sorted({str(e.get("version", "?")) for e in entries}))
-        raise PkgError("no version of `%s` in %s satisfies `%s` (available: %s)"
-                       % (name, path, rng, avail))
-    return best[1]
-
-
 def resolve_index_entry(name, rng):
-    path, where = find_index_file()
-    if path is None:
+    locs = index_locations()
+    if not locs:
         raise PkgError("cannot resolve package `%s`: no package index configured "
                        "(searched: MANDELA_INDEX is not set, no [index] source in "
                        "Mandela.toml here or above)" % name)
-    if not os.path.isfile(path):
-        raise PkgError("package index not found: %s points to `%s`" % (where, path))
-    index = load_index(path)
-    entry = dict(pick_index_entry(index, path, name, rng))
-    entry["_index"] = path
-    return entry
+    pairs = constraint_set(rng)
+    tried = []
+    for path, where in locs:
+        if not os.path.isfile(path):
+            tried.append("%s (%s): index file not found" % (path, where))
+            continue
+        index = load_index(path)
+        entries = index.get(name)
+        best = None
+        if entries:
+            for e in entries:
+                try:
+                    v = parse_version(str(e.get("version", "")))
+                except PkgError:
+                    continue
+                if not constraint_ok(pairs, v):
+                    continue
+                if best is None or v > best[0]:
+                    best = (v, e)
+        if best is not None:
+            entry = dict(best[1])
+            entry["_index"] = path
+            return entry
+        if entries:
+            avail = ", ".join(sorted({str(e.get("version", "?")) for e in entries}))
+            tried.append("%s (%s): no version of `%s` satisfies `%s` (available: %s)"
+                         % (path, where, name, rng, avail))
+        else:
+            known = ", ".join(sorted(index)) or "the index is empty"
+            tried.append("%s (%s): package `%s` not found (available: %s)"
+                         % (path, where, name, known))
+    raise PkgError("cannot resolve package `%s`: no matching entry in %d "
+                   "registries:\n  %s" % (name, len(locs), "\n  ".join(tried)))
 
 
 def index_dep(name, rng):
@@ -541,6 +561,93 @@ def add_from_index(name, rng):
             loc = p.get("url") or p.get("path")
             print("added %s %s (%s: %s)" % (p["name"],
                   p["version"] or "?", p["source"], loc))
+
+
+# ---- publish ----
+
+def publish_target():
+    env = os.environ.get("MANDELA_INDEX", "").strip()
+    if env:
+        for part in env.split(":"):
+            part = part.strip()
+            if part:
+                return os.path.abspath(part), "MANDELA_INDEX"
+    man_dir = find_up(MANIFEST)
+    if man_dir is not None:
+        try:
+            with open(os.path.join(man_dir, MANIFEST), encoding="utf-8") as fh:
+                man = parse_manifest(fh.read(), MANIFEST)
+            idx = man.get("index")
+            if isinstance(idx, dict):
+                pub = idx.get("publish")
+                if isinstance(pub, str) and pub.strip():
+                    return (os.path.normpath(os.path.join(man_dir, pub.strip())),
+                            "[index] publish in %s" % os.path.join(man_dir, MANIFEST))
+        except (OSError, PkgError):
+            pass
+    raise PkgError("no publish target: set MANDELA_INDEX or [index] publish = "
+                   "\"...\" in %s" % MANIFEST)
+
+
+def write_index_file(path, entries):
+    out = []
+    for name in sorted(entries):
+        lst = entries[name]
+        for e in lst:
+            if len(lst) == 1:
+                out.append('[package."%s"]' % name)
+            else:
+                out.append('[[package."%s"]]' % name)
+            for k, v in e.items():
+                out.append("%s = %s" % (k, emit_value(v)))
+            out.append("")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(out).rstrip("\n") + "\n")
+
+
+def cmd_publish(argv):
+    force = False
+    for a in argv:
+        if a == "--force":
+            force = True
+        else:
+            usage()
+            sys.exit(2)
+    man = read_manifest(".")
+    version = pkg_version(man)
+    if not version:
+        raise PkgError("%s: missing [package] version" % MANIFEST)
+    parse_version(version)
+    name = str(man["package"]["name"])
+    url = man.get("package", {}).get("url")
+    if isinstance(url, str) and url.strip():
+        loc = url.strip()
+    else:
+        loc = os.path.abspath(".")
+    target, where = publish_target()
+    entries = {}
+    if os.path.isfile(target):
+        entries = load_index(target)
+    dup = None
+    for e in entries.get(name, []):
+        if str(e.get("version", "")) == version:
+            dup = e
+    if dup is not None and not force:
+        raise PkgError("version %s of package `%s` is already in %s; pass "
+                       "--force to overwrite it" % (version, name, target))
+    if dup is not None:
+        dup["version"] = version
+        dup["url"] = loc
+    else:
+        entries.setdefault(name, []).append({"version": version, "url": loc})
+    d = os.path.dirname(target)
+    if d:
+        os.makedirs(d, exist_ok=True)
+    write_index_file(target, entries)
+    if dup is not None:
+        print("overwrote %s %s in %s (%s)" % (name, version, target, where))
+    else:
+        print("published %s %s to %s (%s)" % (name, version, target, where))
 
 
 # ---- resolution ----
@@ -1062,7 +1169,8 @@ def main():
         sys.exit(0 if args else 2)
     cmd, rest = args[0], args[1:]
     handlers = {"init": cmd_init, "add": cmd_add, "lock": cmd_lock,
-                "verify": cmd_verify, "workspace": cmd_workspace}
+                "verify": cmd_verify, "publish": cmd_publish,
+                "workspace": cmd_workspace}
     if cmd not in handlers:
         usage()
         sys.exit(2)

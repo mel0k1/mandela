@@ -63,8 +63,9 @@ usage() {
     echo "       mandela build --backend native <file.mnd> [-o out] [--target x86_64-linux|aarch64-linux|wasm32-wasi]"
     echo "       mandela build --freestanding <file.mnd> [-o out] [--target x86_64-linux|aarch64-linux|wasm32-wasi]"
     echo "       mandela test [dir|file ...] [--list] [--filter SUB] [--last] [--report FILE]"
-    echo "       mandela pkg <init|add|lock|verify>"
+    echo "       mandela pkg <init|add|lock|verify|publish>"
     echo "       mandela pkg add <name>[@version]   resolve via MANDELA_INDEX or [index] source"
+    echo "       mandela pkg publish [--force]      register this package into MANDELA_INDEX or [index] publish"
     echo "       mandela workspace <test|fmt|check> [args...]"
     echo "       mandela version"
 }

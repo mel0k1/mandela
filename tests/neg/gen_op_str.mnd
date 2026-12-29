@@ -1,0 +1,7 @@
+def sum[T](xs: list[T], acc: T) -> T:
+    for x in xs:
+        acc = acc + x
+    return acc
+
+def main():
+    print(sum[str](["a", "b"], ""))

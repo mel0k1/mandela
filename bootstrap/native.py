@@ -32,6 +32,18 @@ ARGI = {"x86-64": mc_isa.X64_ARG_I, "arm64": mc_a64 and mc_isa.A64_ARG_I}
 ARGF = {"x86-64": mc_isa.X64_ARG_F, "arm64": mc_isa.A64_ARG_F}
 
 INT_REGS_MAX = {"x86-64": 6, "arm64": 8}
+
+GEN_OP_WIDTHS = ("i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64")
+
+
+def gen_targ_supports(op, t):
+    if t in ("int", "f32", "f64") or t in GEN_OP_WIDTHS:
+        return True
+    if t in ("bool", "str"):
+        return op in ("==", "!=")
+    if t.startswith("list[") or t.startswith("dict["):
+        return op in ("==", "!=")
+    return True
 FLT_REGS_MAX = 8
 
 UNSUPPORTED_STMT = {
@@ -2370,6 +2382,7 @@ class Lowering:
                 raise NativeError("native backend: `%s` takes %d type "
                                   "arguments but %d were given"
                                   % (name, len(tps), len(targs)), node[5])
+            self.check_gen_ops(name, node, targs)
             mangled = self.mangle(name, targs, used)
             self.ginst[key] = mangled
             clone = copy.deepcopy(node)
@@ -2387,6 +2400,122 @@ class Lowering:
                 if ckey not in seen:
                     seen.add(ckey)
                     queue.append(ckey)
+
+    def gen_op_uses(self, stmts, tps, vtypes, out):
+        for s in stmts:
+            self.gen_op_stmt(s, tps, vtypes, out)
+
+    def gen_op_stmt(self, s, tps, vtypes, out):
+        tag = s[0]
+        if tag == "let" or tag == "const":
+            ann = s[2]
+            if ann == "" and isinstance(s[3], list) and len(s[3]) > 0 \
+                    and s[3][0] == "var" and vtypes.get(s[3][1]) in tps:
+                ann = vtypes[s[3][1]]
+            if ann:
+                vtypes = dict(vtypes)
+                vtypes[s[1]] = ann
+            self.gen_op_expr(s[3], tps, vtypes, out)
+        elif tag == "assign":
+            if s[1][0] == "index":
+                self.gen_op_expr(s[1][1], tps, vtypes, out)
+                self.gen_op_expr(s[1][2], tps, vtypes, out)
+            self.gen_op_expr(s[2], tps, vtypes, out)
+        elif tag == "expr":
+            self.gen_op_expr(s[1], tps, vtypes, out)
+        elif tag == "return":
+            if s[1] is not None:
+                self.gen_op_expr(s[1], tps, vtypes, out)
+        elif tag == "if":
+            for cond, body in s[1]:
+                self.gen_op_expr(cond, tps, vtypes, out)
+                self.gen_op_uses(body, tps, dict(vtypes), out)
+            if s[2] is not None:
+                self.gen_op_uses(s[2], tps, dict(vtypes), out)
+        elif tag == "while":
+            self.gen_op_expr(s[1], tps, vtypes, out)
+            self.gen_op_uses(s[2], tps, dict(vtypes), out)
+        elif tag == "for":
+            it = s[2]
+            if isinstance(it, list) and len(it) > 0 and it[0] == "var":
+                et = vtypes.get(it[1], "")
+                if len(et) >= 6 and et[:5] == "list[" and et.endswith("]") \
+                        and et[5:-1] in tps:
+                    vtypes = dict(vtypes)
+                    vtypes[s[1]] = et[5:-1]
+            self.gen_op_expr(s[2], tps, vtypes, out)
+            self.gen_op_uses(s[3], tps, vtypes, out)
+        elif tag == "forpair":
+            self.gen_op_expr(s[3], tps, vtypes, out)
+            self.gen_op_uses(s[4], tps, dict(vtypes), out)
+        elif tag == "defer":
+            self.gen_op_expr(s[1], tps, vtypes, out)
+
+    def gen_op_expr(self, n, tps, vtypes, out):
+        if not isinstance(n, list) or len(n) == 0:
+            return
+        tag = n[0]
+        if tag == "bin":
+            for k in (2, 3):
+                if len(n) > k and isinstance(n[k], list) and len(n[k]) > 0 \
+                        and n[k][0] == "var" and vtypes.get(n[k][1]) in tps:
+                    out.append((vtypes[n[k][1]], n[1]))
+            self.gen_op_expr(n[2], tps, vtypes, out)
+            self.gen_op_expr(n[3], tps, vtypes, out)
+        elif tag == "un":
+            self.gen_op_expr(n[2], tps, vtypes, out)
+        elif tag == "index":
+            self.gen_op_expr(n[1], tps, vtypes, out)
+            self.gen_op_expr(n[2], tps, vtypes, out)
+        elif tag == "list":
+            for el in n[1]:
+                self.gen_op_expr(el, tps, vtypes, out)
+        elif tag == "dict":
+            for pair in n[1]:
+                self.gen_op_expr(pair[0], tps, vtypes, out)
+                self.gen_op_expr(pair[1], tps, vtypes, out)
+        elif tag == "field" or tag == "question":
+            self.gen_op_expr(n[1], tps, vtypes, out)
+        elif tag == "rng":
+            self.gen_op_expr(n[1], tps, vtypes, out)
+            self.gen_op_expr(n[2], tps, vtypes, out)
+        elif tag == "call":
+            self.gen_op_expr(n[1], tps, vtypes, out)
+            for a in n[2]:
+                self.gen_op_expr(a, tps, vtypes, out)
+
+    def check_gen_ops(self, name, node, targs):
+        ftps = node[7] if len(node) > 7 else []
+        if len(ftps) == 0:
+            return
+        nonconst = [tp_name(t) for t in ftps if ":" not in t]
+        if len(nonconst) == 0:
+            return
+        vtypes = {}
+        for p in node[2]:
+            vtypes[p[0]] = p[1]
+        uses = []
+        self.gen_op_uses(node[4], nonconst, vtypes, uses)
+        opmap = {}
+        for tpn, op in uses:
+            ops = opmap.setdefault(tpn, [])
+            if op not in ops:
+                ops.append(op)
+        if len(opmap) == 0:
+            return
+        for i, tpi in enumerate(ftps):
+            if ":" in tpi or i >= len(targs):
+                continue
+            pn = tp_name(tpi)
+            if pn not in opmap:
+                continue
+            for op in opmap[pn]:
+                if not gen_targ_supports(op, targs[i]):
+                    raise NativeError(
+                        "type `%s` does not support operator `%s` "
+                        "(used in the body of `%s[%s]`)"
+                        % (targs[i], op, name,
+                           ",".join(tp_name(t) for t in ftps)), node[5])
 
     def mangle(self, name, targs, used):
         parts = []

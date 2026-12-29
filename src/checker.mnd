@@ -34,6 +34,7 @@ let mut c_tps: list[str] = []
 let mut c_gen_name = ""
 let mut c_gen_edges: dict[str, list[CkGenEdge]] = {}
 let mut c_gen_cycles: dict[str, bool] = {}
+let mut c_gen_ops: dict[str, dict[str, list[str]]] = {}
 let mut c_json_structs: list[str] = []
 let mut c_unit_structs: list[str] = []
 let mut c_lamdepth = 0
@@ -1935,6 +1936,7 @@ def ck_check_sig(f: FnSig, args: list[Node], tas: list[str], pos: list[int]) -> 
             ri = ri + 1
         ptypes = ck_subst_all(f.ptypes, f.tps, tseff)
         ret = ck_subst(f.ret, f.tps, tseff)
+        ck_gen_ops_check(f, tseff, pos)
     elif len(tas) > 0:
         ck_err("E0107", "this function takes " + arg_tword(0) + " but " + str(len(
             tas)) + " were supplied", pos[0], pos[1])
@@ -3205,6 +3207,7 @@ def ck_fn(d: Node):
     c_retc = 0
     c_tps = d.tps
     c_gen_name = d.s1
+    c_gen_ops[d.s1] = {}
     push(c_scopes, [])
     for p in d.ps:
         let mut pk = "parameter"
@@ -4754,6 +4757,47 @@ def ck_gen_tp_bin(node: Node, op: str, lt: str, rt: str) -> str:
         return ""
     return ""
 
+def ck_gen_op_record(op: str, tp: str):
+    if c_gen_name == "":
+        return
+    let mut m: dict[str, list[str]] = {}
+    if c_gen_ops.has(c_gen_name):
+        m = c_gen_ops[c_gen_name]
+    let mut ops: list[str] = []
+    if m.has(tp):
+        ops = m[tp]
+    if not ck_in_list(ops, op):
+        push(ops, op)
+    m[tp] = ops
+    c_gen_ops[c_gen_name] = m
+
+def ck_targ_supports(op: str, t: str) -> bool:
+    if t == "int" or t == "f32" or t == "f64" or ck_is_width(t):
+        return true
+    if t == "bool" or t == "str":
+        return op == "==" or op == "!="
+    if len(t) >= 5 and substr(t, 0, 5) == "list[":
+        return op == "==" or op == "!="
+    if len(t) >= 5 and substr(t, 0, 5) == "dict[":
+        return op == "==" or op == "!="
+    return true
+
+def ck_gen_ops_check(f: FnSig, tseff: list[str], pos: list[int]):
+    if not c_gen_ops.has(f.name):
+        return
+    let ops_map = c_gen_ops[f.name]
+    let mut i = 0
+    while i < len(f.tps) and i < len(tseff):
+        let tp = f.tps[i]
+        if not ck_tp_is_const(tp) and ops_map.has(ck_tp_name(tp)):
+            let t = tseff[i]
+            for op in ops_map[ck_tp_name(tp)]:
+                if not ck_targ_supports(op, t):
+                    ck_err("E0369",
+                        "type `" + t + "` does not support operator `" + op + "` (used in the body of `" + f.name + "[" + ck_join_targs(
+                        f.tps) + "]`)", pos[0], pos[1])
+        i = i + 1
+
 def ck_bin(node: Node) -> str:
     let op = node.s1
     if op == "and" or op == "or":
@@ -4774,6 +4818,10 @@ def ck_bin(node: Node) -> str:
     if ck_gen_typaram(lt) or ck_gen_typaram(rt):
         let g = ck_gen_tp_bin(node, op, lt, rt)
         if g != "":
+            if ck_gen_typaram(lt):
+                ck_gen_op_record(op, lt)
+            elif ck_gen_typaram(rt):
+                ck_gen_op_record(op, rt)
             return g
     if op == "==" or op == "!=":
         if ck_is_fn(lt) or ck_is_fn(rt):

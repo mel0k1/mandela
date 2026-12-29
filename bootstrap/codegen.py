@@ -210,6 +210,7 @@ RUNTIME_C = r'''/* ---- Mandela runtime (v0.5) ---------------------------------
 #else
 #include <alloca.h>
 #include <fcntl.h>
+#include <sched.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -2378,6 +2379,22 @@ static char **mnd_argv_c(MndValue argv, const char *who) {
     return av;
 }
 
+static int64_t mnd_vtime_clock = 0;
+static int mnd_vtime_mode = 0;
+static int64_t mnd_vtime_slot_ns = 0;
+
+static int64_t mnd_real_mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static int64_t mnd_real_mono_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
+}
+
 static MndValue mnd_bi_now_millis(void) {
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
@@ -2385,9 +2402,23 @@ static MndValue mnd_bi_now_millis(void) {
 }
 
 static MndValue mnd_bi_mono_millis(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return mnd_int_v((int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+    int mode = __atomic_load_n(&mnd_vtime_mode, __ATOMIC_ACQUIRE);
+    if (mode == 0) {
+        const char *env = getenv("MANDELA_VTIME");
+        mode = (env != NULL && env[0] != '\0' && strcmp(env, "0") != 0) ? 1 : 2;
+        if (mode == 1) {
+            __atomic_store_n(&mnd_vtime_clock, mnd_real_mono_ms(), __ATOMIC_RELAXED);
+            __atomic_store_n(&mnd_vtime_slot_ns, mnd_real_mono_ns(), __ATOMIC_RELAXED);
+        }
+        __atomic_store_n(&mnd_vtime_mode, mode, __ATOMIC_RELEASE);
+    }
+    if (mode == 1) {
+        int64_t slot = __atomic_add_fetch(&mnd_vtime_slot_ns, 50000, __ATOMIC_RELAXED);
+        while (mnd_real_mono_ns() < slot) {
+        }
+        return mnd_int_v(__atomic_add_fetch(&mnd_vtime_clock, 1, __ATOMIC_RELAXED));
+    }
+    return mnd_int_v(mnd_real_mono_ms());
 }
 
 

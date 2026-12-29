@@ -386,15 +386,26 @@ let r: list[int] = swap[int](1, 2)
   type parameter, or one operand is the parameter and the other a literal
   (`acc = acc + x` accumulates over `T`). The operator is not resolved at
   the call site: the body is compiled once against dynamic values, and at
-  instantiation time the concrete type must support the operator - `int`
-  and `f64`/`f32` for the arithmetic set, `str` for `+` (concatenation) and
-  the ordering comparisons, `list[int]` and other structural types for
-  `==` / `!=`. A substitution that does not support the operator panics at
-  runtime with the same message a concrete-typed program would get
-  (`cannot apply operator \`-\` to types \`str\` and \`str\``); mixing an
-  `int` literal with a `T` bound to `f64` panics the same way, so keep
-  literal shapes in sync with the instantiation. Indexing, methods and
-  unary operators on a type parameter stay rejected.
+  instantiation time the concrete type must support the operator. Since
+  v4.5 the checker records every operator applied to a bare type parameter
+  while checking the generic body and validates the recorded set against
+  the concrete type at every instantiation, so an unsupported substitution
+  is a compile-time error at the call site (`E0369`: "type `str` does not
+  support operator `+` (used in the body of `sum[T]`)") instead of a
+  mid-run panic. The capability table mirrors the concrete-typed operator
+  rules: `int`, `f32`, `f64` and the fixed-width integers support the
+  arithmetic and ordering set, while `str`, `bool`, `list[T]` and
+  `dict[K,V]` support `==` / `!=` only (concatenating or ordering a type
+  parameter bound to `str` is rejected; build strings concretely).
+  Instantiations
+  with types outside the table (pointers, generic structs, placeholders
+  such as `list[_]`) skip the validation and keep the dynamic behavior.
+  The native backend applies the same table while monomorphizing and
+  rejects the build with the same message. Literal shapes are still
+  unchecked: mixing an `int` literal with a `T` bound to `f64` fails the
+  same way a concrete-typed program does, so keep literal shapes in sync
+  with the instantiation. Indexing, methods and unary operators on a type
+  parameter stay rejected.
 - The runtime is dynamically typed: one body serves every substitution. Type
   parameters are a checker-time contract only.
 - Generic functions are imported like ordinary ones; each importing module

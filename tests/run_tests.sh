@@ -706,6 +706,165 @@ else
     fail=$((fail + 1))
     echo "FAIL index: [index] source in Mandela.toml drives resolution"
 fi
+
+cat > "$ixroot/r2.toml" <<'IDX_EOF'
+[package."strkit"]
+version = "0.4.0"
+url = "pkgs/strkit_next"
+
+[package."wavkit"]
+version = "0.9.1"
+url = "pkgs/wavkit"
+IDX_EOF
+mkdir -p "$ixroot/pkgs/strkit_next"
+cat > "$ixroot/pkgs/strkit_next/Mandela.toml" <<'IDX_EOF'
+[package]
+name = "strkit"
+version = "0.4.0"
+
+[dependencies]
+IDX_EOF
+printf 'def ver() -> str:\n    return "0.4.0"\n' > "$ixroot/pkgs/strkit_next/__init__.mnd"
+mkdir -p "$ixroot/pkgs/wavkit"
+cat > "$ixroot/pkgs/wavkit/Mandela.toml" <<'IDX_EOF'
+[package]
+name = "wavkit"
+version = "0.9.1"
+
+[dependencies]
+IDX_EOF
+printf 'def ping() -> str:\n    return "pong 0.9.1"\n' > "$ixroot/pkgs/wavkit/__init__.mnd"
+mkdir "$ixroot/app3"
+if ( cd "$ixroot/app3" && \
+        "$ROOT/bin/mandela" pkg init demo3 >/dev/null && \
+        MANDELA_INDEX="$ixroot/index.toml:$ixroot/r2.toml" "$ROOT/bin/mandela" pkg add strkit >/dev/null && \
+        grep -q 'version = "0.3.0"' mandela.lock && \
+        [ -f vendor/strkit/__init__.mnd ] && \
+        MANDELA_INDEX="$ixroot/index.toml:$ixroot/r2.toml" "$ROOT/bin/mandela" pkg add wavkit >/dev/null && \
+        [ -f vendor/wavkit/__init__.mnd ] ); then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL index: MANDELA_INDEX registries search in order, first match wins"
+fi
+err="$( cd "$ixroot/app3" && MANDELA_INDEX="$ixroot/index.toml:$ixroot/r2.toml" "$ROOT/bin/mandela" pkg add nosuchkit 2>&1 )"
+if [ $? -ne 0 ] && printf '%s' "$err" | grep -qF "$ixroot/index.toml" && \
+        printf '%s' "$err" | grep -qF "$ixroot/r2.toml"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL index: resolution failure names every searched registry"
+    printf '%s\n' "$err"
+fi
+mkdir "$ixroot/app4"
+if ( cd "$ixroot/app4" && \
+        printf '[package]\nname = "demo4"\nversion = "0.1.0"\n\n[index]\nsources = ["../r2.toml", "../index.toml"]\n\n[dependencies]\n' > Mandela.toml && \
+        "$ROOT/bin/mandela" pkg add strkit >/dev/null && \
+        grep -q 'version = "0.4.0"' mandela.lock && \
+        grep -q 'index = true' mandela.lock && \
+        "$ROOT/bin/mandela" pkg add wavkit >/dev/null && \
+        [ -f vendor/wavkit/__init__.mnd ] ); then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL index: [index] sources array drives resolution order"
+fi
+
+mkdir -p "$ixroot/pubsrc"
+cat > "$ixroot/pubsrc/Mandela.toml" <<'IDX_EOF'
+[package]
+name = "pubkit"
+version = "0.7.0"
+
+[dependencies]
+IDX_EOF
+printf 'def tag() -> str:\n    return "pub 0.7.0"\n' > "$ixroot/pubsrc/__init__.mnd"
+if ( cd "$ixroot/pubsrc" && MANDELA_INDEX="$ixroot/pubindex.toml" "$ROOT/bin/mandela" pkg publish >/dev/null ) && \
+        grep -qF '[package."pubkit"]' "$ixroot/pubindex.toml" && \
+        grep -qF 'version = "0.7.0"' "$ixroot/pubindex.toml" && \
+        grep -qF "url = \"$ixroot/pubsrc\"" "$ixroot/pubindex.toml"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL index: publish registers the local package into an empty index"
+fi
+pub_dup_ok=1
+( cd "$ixroot/pubsrc" && MANDELA_INDEX="$ixroot/pubindex.toml" "$ROOT/bin/mandela" pkg publish >/dev/null 2>&1 ) || pub_dup_ok=0
+if [ "$pub_dup_ok" = 0 ] && \
+        ( cd "$ixroot/pubsrc" && MANDELA_INDEX="$ixroot/pubindex.toml" "$ROOT/bin/mandela" pkg publish --force >/dev/null ) && \
+        [ "$(grep -cF 'version = "0.7.0"' "$ixroot/pubindex.toml")" = 1 ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL index: publish refuses a duplicate version without --force"
+fi
+printf '[package]\nname = "pubkit"\nversion = "0.8.0"\n\n[dependencies]\n' > "$ixroot/pubsrc/Mandela.toml"
+printf 'def tag() -> str:\n    return "pub 0.8.0"\n' > "$ixroot/pubsrc/__init__.mnd"
+if ( cd "$ixroot/pubsrc" && MANDELA_INDEX="$ixroot/pubindex.toml" "$ROOT/bin/mandela" pkg publish >/dev/null ) && \
+        grep -qF 'version = "0.7.0"' "$ixroot/pubindex.toml" && \
+        grep -qF 'version = "0.8.0"' "$ixroot/pubindex.toml" && \
+        grep -qF '[[package."pubkit"]]' "$ixroot/pubindex.toml"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL index: publish keeps earlier versions and stacks the new one"
+fi
+mkdir -p "$ixroot/pubsrc2"
+cat > "$ixroot/pubsrc2/Mandela.toml" <<'IDX_EOF'
+[package]
+name = "gitkit"
+version = "0.2.0"
+url = "git@example.local:acme/gitkit.git"
+
+[dependencies]
+IDX_EOF
+printf 'def tag() -> str:\n    return "git"\n' > "$ixroot/pubsrc2/__init__.mnd"
+if ( cd "$ixroot/pubsrc2" && MANDELA_INDEX="$ixroot/pubindex.toml" "$ROOT/bin/mandela" pkg publish >/dev/null ) && \
+        grep -qF 'url = "git@example.local:acme/gitkit.git"' "$ixroot/pubindex.toml"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL index: publish uses the manifest [package] url as the location"
+fi
+mkdir -p "$ixroot/pubsrc3"
+cat > "$ixroot/pubsrc3/Mandela.toml" <<'IDX_EOF'
+[package]
+name = "localkit"
+version = "0.5.0"
+
+[index]
+publish = "../pubindex2.toml"
+
+[dependencies]
+IDX_EOF
+printf 'def tag() -> str:\n    return "local"\n' > "$ixroot/pubsrc3/__init__.mnd"
+if ( cd "$ixroot/pubsrc3" && "$ROOT/bin/mandela" pkg publish >/dev/null ) && \
+        grep -qF '[package."localkit"]' "$ixroot/pubindex2.toml" && \
+        grep -qF "url = \"$ixroot/pubsrc3\"" "$ixroot/pubindex2.toml"; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL index: [index] publish names the registry to write to"
+fi
+mkdir "$ixroot/app5"
+cat > "$ixroot/app5/main.mnd" <<'IDX_EOF'
+import pubkit
+
+def main():
+    print(pubkit.tag())
+
+main()
+IDX_EOF
+if ( cd "$ixroot/app5" && \
+        "$ROOT/bin/mandela" pkg init demo5 >/dev/null && \
+        MANDELA_INDEX="$ixroot/pubindex.toml" "$ROOT/bin/mandela" pkg add pubkit >/dev/null && \
+        [ -f vendor/pubkit/__init__.mnd ] && \
+        [ "$("$ROOT/bin/mandela" run main.mnd 2>&1)" = "pub 0.8.0" ] ); then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL index: pkg add pulls the published version and the program runs"
+fi
 rm -rf "$ixroot"
 
 ldir="$(mktemp -d /tmp/mandela_lint.XXXXXX)"
@@ -941,6 +1100,48 @@ if command -v "$CC_BIN" >/dev/null 2>&1; then
     done
 else
     echo "note: no C compiler found, skipping native build tests"
+fi
+
+if command -v "${CC:-cc}" >/dev/null 2>&1; then
+    vbin="$(mktemp /tmp/mandela_vt.XXXXXX)"
+    vt_start="$(date +%s%3N)"
+    vt_reason=""
+    if MANDELA_VTIME=1 "$ROOT/bin/mandela" build "$ROOT/tests/pos/stdlib_tasks.mnd" -o "$vbin" >/dev/null 2>&1; then
+        vt_out="$(MANDELA_VTIME=1 "$vbin" 2>&1)"
+        if [ "$vt_out" != "$(cat "$ROOT/tests/pos/stdlib_tasks.mnd.out")" ]; then
+            vt_reason="output differs from the golden real-clock run"
+        fi
+    else
+        vt_reason="C-backend build failed"
+    fi
+    vt_ms=$(( $(date +%s%3N) - vt_start ))
+    if [ -z "$vt_reason" ] && [ "$vt_ms" -lt 8000 ]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+        if [ -n "$vt_reason" ]; then
+            echo "FAIL vtime: stdlib_tasks under MANDELA_VTIME=1: $vt_reason"
+        else
+            echo "FAIL vtime: stdlib_tasks under MANDELA_VTIME=1 took ${vt_ms}ms (virtual clock did not engage)"
+        fi
+    fi
+    vcbin="$(mktemp /tmp/mandela_vt.XXXXXX)"
+    vc_reason=""
+    if MANDELA_VTIME=1 "$ROOT/bin/mandela" build "$ROOT/tests/pos/stdlib_chan.mnd" -o "$vcbin" >/dev/null 2>&1; then
+        vc_out="$(MANDELA_VTIME=1 "$vcbin" 2>&1)"
+        if [ "$vc_out" != "$(cat "$ROOT/tests/pos/stdlib_chan.mnd.out")" ]; then
+            vc_reason="output differs from the golden real-clock run"
+        fi
+    else
+        vc_reason="C-backend build failed"
+    fi
+    if [ -z "$vc_reason" ]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+        echo "FAIL vtime: stdlib_chan under MANDELA_VTIME=1: $vc_reason"
+    fi
+    rm -f "$vbin" "$vcbin"
 fi
 
 if command -v "${CC:-cc}" >/dev/null 2>&1; then
