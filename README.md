@@ -10,7 +10,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/mel0k1/mandela/actions/workflows/ci.yml/badge.svg)](https://github.com/mel0k1/mandela/actions/workflows/ci.yml)
-[![Stage](https://img.shields.io/badge/stage-v4.0%20mono-blue.svg)]()
+[![Stage](https://img.shields.io/badge/stage-v4.1%20mono-blue.svg)]()
 [![Tests](https://img.shields.io/badge/tests-769%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
@@ -196,7 +196,7 @@ C-сигнатуры, `--emit lib` строит разделяемую библ�
 | v3.2 | `Mandela.workspace` (общий lockfile, vendor на корень), `mandela workspace test/fmt/check`, `mandela lint` (импорты, имена, caps в манифесте) - готово |
 | v3.3 | wasm32-wasi своим эмиттером (`mc_wasm.py`, без WASI-тулчейна), раннер и CI-лега - готово |
 | v3.5 | Дифференциальный генератор программ: лега с абсолютным оракулом (semantic reification) - готово |
-| v3.6 | Типизированные мутации: pos→neg с предсказанием E-кода, pos→pos с байт-паритетом - готово |
+| v3.6 | Типизированные мутации: невалидный мутант ловится предсказанным E-кодом, валидный - байт-паритетом - готово |
 | v3.7 | TRUST.md: доверенная база и границы; стабильность валидности в COMPAT.md - готово |
 | v3.8 | Долги бэкендов: печать f64 на wasm32, dict[int] в прямом бэкенде - готово |
 | v3.9 | Оптимизации замыканий перед C-бэкендом (плоские замыкания, FCC) - готово |
