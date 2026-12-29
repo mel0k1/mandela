@@ -23,6 +23,13 @@ def bump(a: Atomic) -> nil:
         i = i + 1
     return
 
+def slow_f64() -> f64:
+    let end = mono_millis() + 5000
+    while mono_millis() < end:
+        if mono_millis() >= end:
+            break
+    return 0.5
+
 def spin_until_cancel(sc: TaskScope, n: Atomic) -> nil:
     while not tasks.task_cancelled(sc):
         atomic_add(n, 1)
@@ -47,5 +54,11 @@ def main():
     let s = tasks.task_timeout_str(fn() -> str: return "done", 2000)
     print(s)
     print(tasks.task_race_int([]))
+    let fr = tasks.task_race[f64]([fn() -> f64: return 1.5, fn() -> f64: return slow_f64()])
+    print(fr)
+    let ft = tasks.task_timeout[f64](fn() -> f64: return 2.5, 2000)
+    print(ft)
+    let fl = tasks.task_timeout[f64](fn() -> f64: return slow_f64(), 40)
+    print(fl)
 
 main()

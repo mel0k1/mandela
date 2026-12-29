@@ -8,6 +8,31 @@
 ##! length are clamped.
 
 ## Applies `f` to every element and collects the results in order.
+def iter_map[T](xs: list[T], f: fn(T) -> T) -> list[T]:
+    return map(xs, f)
+
+## Keeps the elements for which `f` returns true, order preserved.
+def iter_filter[T](xs: list[T], f: fn(T) -> bool) -> list[T]:
+    return filter(xs, f)
+
+## Folds xs left to right: acc starts at `init`, each element
+## updates it with `f(acc, x)`. An empty list returns `init`.
+def iter_reduce[T](xs: list[T], init: T, f: fn(T, T) -> T) -> T:
+    let mut acc = init
+    for x in xs:
+        acc = f(acc, x)
+    return acc
+
+## Calls `f` for every element; meant for side effects like
+## appending to a shared list. Returns nil.
+def iter_each[T](xs: list[T], f: fn(T) -> nil) -> nil:
+    for x in xs:
+        f(x)
+    return
+
+## Flavor wrappers kept from before v4.0: each forwards to the
+## generic form. New code can call `iter_map[int]` directly.
+## Applies `f` to every element and collects the results in order.
 def iter_map_int(xs: list[int], f: fn(int) -> int) -> list[int]:
     return map(xs, f)
 
