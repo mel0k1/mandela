@@ -2547,10 +2547,11 @@ returns the count, `task_cancel` raises the flag and
 and returns the first value that reaches the internal channel, then
 cancels and joins the rest; `task_timeout_int(f, ms)` and
 `task_timeout_str(f, ms)` bound one producer by wall time and return
-`Err("timeout")` past the deadline. The race flavor is typed `int` in
-this release (a generic `race[T]` form is planned as a follow-up
-minor after the v4.0 substitution lift); the racers send their results
-through an MPMC channel.
+`Err("timeout")` past the deadline. Since v4.0 the forms are generic:
+`task_race[T](fs)` and `task_timeout[T](f, ms)` serve any producer
+type (`fn`-typed parameters substitute inside generic code); the
+flavored names remain as wrappers forwarding to the generic forms.
+The racers send their results through an MPMC channel.
 Every wait is a polling loop that releases the lock between checks -
 Mandela has no sleep. Race and timeout outcomes depend on timing, so
 test legs use one fast producer and slow producers that only spin or
