@@ -10,8 +10,8 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/mel0k1/mandela/actions/workflows/ci.yml/badge.svg)](https://github.com/mel0k1/mandela/actions/workflows/ci.yml)
-[![Stage](https://img.shields.io/badge/stage-v3.9%20wasm32-blue.svg)]()
-[![Tests](https://img.shields.io/badge/tests-764%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v4.0%20mono-blue.svg)]()
+[![Tests](https://img.shields.io/badge/tests-769%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -200,13 +200,13 @@ C-сигнатуры, `--emit lib` строит разделяемую библ�
 | v3.7 | TRUST.md: доверенная база и границы; стабильность валидности в COMPAT.md - готово |
 | v3.8 | Долги бэкендов: печать f64 на wasm32, dict[int] в прямом бэкенде - готово |
 | v3.9 | Оптимизации замыканий перед C-бэкендом (плоские замыкания, FCC) - готово |
-| v4.0 | Ядро: мономорфизация, снятие §30 (fn-параметры и методы сквозь дженерики) |
+| v4.0 | Ядро: мономорфизация, снятие §30 (fn-параметры и методы сквозь дженерики) - готово |
 | и дальше | Кандидаты: JSON-derive, tree-sitter-грамматика, детерминированный планировщик, пакетный индекс |
 
 ## Разработка
 
 ```bash
-make test        # 764 лег: позитивные (два движка), негативные, паники,
+make test        # 769 лег: позитивные (два движка), негативные, паники,
                  # модули, тулчейн, цели, паритет движков, самосборка
 make reference   # питон-хостинг обязан выдать тот же C, что и нативный компилятор
 make bench       # замеры: самосборка, компиляция эталона, оба движка

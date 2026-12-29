@@ -10,8 +10,8 @@ English | [Русский](README.md)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/mel0k1/mandela/actions/workflows/ci.yml/badge.svg)](https://github.com/mel0k1/mandela/actions/workflows/ci.yml)
-[![Stage](https://img.shields.io/badge/stage-v3.9%20wasm32-blue.svg)]()
-[![Tests](https://img.shields.io/badge/tests-764%20passing-brightgreen.svg)](tests/run_tests.sh)
+[![Stage](https://img.shields.io/badge/stage-v4.0%20mono-blue.svg)]()
+[![Tests](https://img.shields.io/badge/tests-769%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
 
@@ -201,13 +201,13 @@ the trusted base in [TRUST.md](TRUST.md)); after that, only add-ons.
 | v3.7 | TRUST.md: trusted base and boundaries; validity stability in COMPAT.md - done |
 | v3.8 | Backend debts: f64 printing on wasm32, dict[int] in the direct backend - done |
 | v3.9 | Closure optimizations ahead of the C backend (flat closures, FCC) - done |
-| v4.0 | Core: monomorphization, lifting §30 (fn params and methods through generics) |
+| v4.0 | Core: monomorphization, lifting §30 (fn params and methods through generics) - done |
 | beyond | Candidates: JSON derive, a tree-sitter grammar, a deterministic scheduler, a package index |
 
 ## Development
 
 ```bash
-make test        # 764 legs: positive (two engines), negative, panics,
+make test        # 769 legs: positive (two engines), negative, panics,
                  # modules, toolchain, targets, engine parity, self-build
 make reference   # the Python host must emit the same C as the native compiler
 make bench       # timings: self-build, reference compile, both engines
