@@ -10,7 +10,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/mel0k1/mandela/actions/workflows/ci.yml/badge.svg)](https://github.com/mel0k1/mandela/actions/workflows/ci.yml)
-[![Stage](https://img.shields.io/badge/stage-v4.7%20fibers-blue.svg)]()
+[![Stage](https://img.shields.io/badge/stage-v4.8%20targs-blue.svg)]()
 [![Tests](https://img.shields.io/badge/tests-769%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
@@ -241,7 +241,7 @@ C-сигнатуры, `--emit lib` строит разделяемую библ�
 ## Разработка
 
 ```bash
-make test        # 831 лег: позитивные (два движка), негативные, паники,
+make test        # 818 лег: позитивные (два движка), негативные, паники,
                  # модули, тулчейн, цели, паритет движков, самосборка
 make reference   # питон-хостинг обязан выдать тот же C, что и нативный компилятор
 make bench       # замеры: самосборка, компиляция эталона, оба движка

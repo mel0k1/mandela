@@ -10,7 +10,7 @@ English | [Русский](README.md)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/mel0k1/mandela/actions/workflows/ci.yml/badge.svg)](https://github.com/mel0k1/mandela/actions/workflows/ci.yml)
-[![Stage](https://img.shields.io/badge/stage-v4.7%20fibers-blue.svg)]()
+[![Stage](https://img.shields.io/badge/stage-v4.8%20targs-blue.svg)]()
 [![Tests](https://img.shields.io/badge/tests-769%20passing-brightgreen.svg)](tests/run_tests.sh)
 
 </div>
@@ -208,12 +208,13 @@ the trusted base in [TRUST.md](TRUST.md)); after that, only add-ons.
 | v4.5 | Deterministic scheduler, operators on T, indirect recursion, editors - done |
 | v4.6 | Constraint system, virtual clock in C, multi-index and publish - done |
 | v4.7 | Fibers in the C backend, method targ inference, list[T] in native, methods on T - done |
-| beyond | Candidates: native-site targ inference, constraint system in codegen, editor integration |
+| v4.8 | Native targ inference, editor integration - done |
+| beyond | Candidates: closures in wasm, constraint system in codegen, deterministic scheduler in C |
 
 ## Development
 
 ```bash
-make test        # 831 legs: positive (two engines), negative, panics,
+make test        # 818 legs: positive (two engines), negative, panics,
                  # modules, toolchain, targets, engine parity, self-build
 make reference   # the Python host must emit the same C as the native compiler
 make bench       # timings: self-build, reference compile, both engines
