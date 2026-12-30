@@ -2250,7 +2250,15 @@ methods, the call is checked against that signature (arity E0061,
 argument types E0308) and returns the `str`-method result type;
 any other name is accepted without static arity or argument checks
 and its result falls back to `int`, so uses that need another
-static type surface E0308 at the use site. At runtime the call
+static type surface E0308 at the use site. Stated as a rule for the
+fallback case: the result of a method call on a bare type parameter
+is typed `int`; using it in a position expecting a different type
+requires the caller to bind the method result to a concrete type at
+the instantiation site or to use the value in a dynamically-typed
+context (for example `str(...)`, whose parameter is `any`). This is
+inherent to the design — one body per declaration means the check
+time has no substitution to type the call against, even though the
+runtime dispatch resolves the concrete result. At runtime the call
 dispatches on the concrete receiver through the same method tables
 as concrete receivers — `str`, `dict` and struct methods all
 resolve, a struct's fn-typed field called through `T` reaches the

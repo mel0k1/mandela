@@ -188,6 +188,8 @@ class Lowering:
         self.fns = {}
         self.gen_fns = {}
         self.ginst = {}
+        self.seeding = False
+        self.seed_out = None
         self.wasm = False
         self.globals = {}
         self.gsize = 0
@@ -491,6 +493,10 @@ class Lowering:
             return self.fns[name][1]
         if name in self.gen_fns:
             targs = n[5] if len(n) > 5 else []
+            if not targs and self.seeding:
+                it = self.infer_call_targs(n, name)
+                if it:
+                    targs = it
             if not targs:
                 raise NativeError("native backend: type inference at generic "
                                   "call sites is not supported yet; give "
@@ -2363,51 +2369,119 @@ class Lowering:
         self.emit("call", "rt_write")
         self.spill = entry
 
+    def infer_reject(self, t):
+        if t == "" or t == "nil":
+            return True
+        if t == "list" or t.startswith("list[") or t.startswith("ptr["):
+            return True
+        if t == "dict" or t.startswith("dict["):
+            return True
+        return False
+
+    def infer_gen_targs(self, name, ats):
+        tps, ptypes, _, node = self.gen_fns[name]
+        raw = node[7] if len(node) > 7 else []
+        bound = ["" for _ in tps]
+        for i in range(min(len(ats), len(ptypes))):
+            at = ats[i]
+            if self.infer_reject(at):
+                continue
+            for k in range(len(tps)):
+                if ptypes[i] == tps[k] and (k >= len(raw) or ":" not in raw[k]):
+                    if bound[k] == "":
+                        bound[k] = at
+                    elif bound[k] != at:
+                        return None
+        for k in range(len(tps)):
+            if bound[k] == "":
+                return None
+        return bound
+
+    def infer_call_targs(self, n, name):
+        try:
+            ats = [self.expr_type(a) for a in n[2]]
+        except NativeError:
+            return None
+        it = self.infer_gen_targs(name, ats)
+        if it is None:
+            return None
+        if len(n) > 5:
+            n[5] = it
+        else:
+            n.append(it)
+        if self.seed_out is not None:
+            self.seed_out.append((name, it))
+        return it
+
     def monomorphize(self, items):
         seeds = []
-        for it in items:
-            if it[0] == "def":
-                if it[1] not in self.gen_fns:
-                    self.walk_stmts(it[4], seeds)
-            else:
-                self.walk_stmt(it, seeds)
-        queue = []
-        seen = set()
-        for name, targs in seeds:
-            key = (name, tuple(targs))
-            if key not in seen:
-                seen.add(key)
-                queue.append(key)
-        used = set(self.fns)
-        used |= set(self.gen_fns)
-        while queue:
-            name, targs = queue.pop(0)
-            key = (name, tuple(targs))
-            if key in self.ginst:
-                continue
-            tps, _, _, node = self.gen_fns[name]
-            if len(targs) != len(tps):
-                raise NativeError("native backend: `%s` takes %d type "
-                                  "arguments but %d were given"
-                                  % (name, len(tps), len(targs)), node[5])
-            self.check_gen_ops(name, node, targs)
-            mangled = self.mangle(name, targs, used)
-            self.ginst[key] = mangled
-            clone = copy.deepcopy(node)
-            clone[1] = mangled
-            clone[7] = []
-            for p in clone[2]:
-                p[1] = type_subst(p[1], tps, targs)
-            clone[3] = type_subst(clone[3], tps, targs)
-            more = []
-            self.walk_stmts(clone[4], more, (tps, targs))
-            self.fns[mangled] = ([p[1] for p in clone[2]], clone[3])
-            items.append(clone)
-            for cname, ctargs in more:
-                ckey = (cname, tuple(ctargs))
-                if ckey not in seen:
-                    seen.add(ckey)
-                    queue.append(ckey)
+        saved_scopes = self.scopes
+        self.scopes = [{}]
+        self.seeding = True
+        try:
+            self.seed_out = seeds
+            for it in items:
+                if it[0] == "def":
+                    if it[1] not in self.gen_fns:
+                        self.newscope()
+                        for p in it[2]:
+                            try:
+                                pt = self.type_of_ann(p[1], 0)
+                            except NativeError:
+                                pt = ""
+                            if pt:
+                                self.scopes[-1][p[0]] = (0, pt, False)
+                        self.walk_stmts(it[4], seeds)
+                        self.endscope()
+                else:
+                    self.walk_stmt(it, seeds)
+            queue = []
+            seen = set()
+            for name, targs in seeds:
+                key = (name, tuple(targs))
+                if key not in seen:
+                    seen.add(key)
+                    queue.append(key)
+            used = set(self.fns)
+            used |= set(self.gen_fns)
+            while queue:
+                name, targs = queue.pop(0)
+                key = (name, tuple(targs))
+                if key in self.ginst:
+                    continue
+                tps, _, _, node = self.gen_fns[name]
+                if len(targs) != len(tps):
+                    raise NativeError("native backend: `%s` takes %d type "
+                                      "arguments but %d were given"
+                                      % (name, len(tps), len(targs)), node[5])
+                self.check_gen_ops(name, node, targs)
+                mangled = self.mangle(name, targs, used)
+                self.ginst[key] = mangled
+                clone = copy.deepcopy(node)
+                clone[1] = mangled
+                clone[7] = []
+                for p in clone[2]:
+                    p[1] = type_subst(p[1], tps, targs)
+                clone[3] = type_subst(clone[3], tps, targs)
+                more = []
+                self.seed_out = more
+                self.newscope()
+                for p in clone[2]:
+                    self.scopes[-1][p[0]] = (0, p[1], False)
+                self.walk_stmts(clone[4], more, (tps, targs))
+                self.endscope()
+                self.seed_out = seeds
+                self.fns[mangled] = ([p[1] for p in clone[2]], clone[3])
+                items.append(clone)
+                for cname, ctargs in more:
+                    ckey = (cname, tuple(ctargs))
+                    if ckey not in seen:
+                        seen.add(ckey)
+                        queue.append(ckey)
+        finally:
+            self.seeding = False
+            self.seed_out = None
+            self.scopes = saved_scopes
 
     def gen_op_uses(self, stmts, tps, vtypes, out):
         for s in stmts:
@@ -2546,6 +2620,19 @@ class Lowering:
         tag = s[0]
         if tag == "let" or tag == "const":
             self.walk_expr(s[3], out, sub)
+            ty = ""
+            if s[2]:
+                try:
+                    ty = self.type_of_ann(s[2], 0)
+                except NativeError:
+                    ty = ""
+            if ty == "":
+                try:
+                    ty = self.expr_type(s[3])
+                except NativeError:
+                    ty = ""
+            if ty:
+                self.scopes[-1][s[1]] = (0, ty, False)
         elif tag == "assign":
             if s[1][0] == "index":
                 self.walk_expr(s[1][1], out, sub)
@@ -2559,18 +2646,45 @@ class Lowering:
         elif tag == "if":
             for cond, body in s[1]:
                 self.walk_expr(cond, out, sub)
+                self.newscope()
                 self.walk_stmts(body, out, sub)
+                self.endscope()
             if s[2] is not None:
+                self.newscope()
                 self.walk_stmts(s[2], out, sub)
+                self.endscope()
         elif tag == "while":
             self.walk_expr(s[1], out, sub)
+            self.newscope()
             self.walk_stmts(s[2], out, sub)
+            self.endscope()
         elif tag == "for":
             self.walk_expr(s[2], out, sub)
+            vt = ""
+            it = s[2]
+            if it[0] == "call" and it[1][0] == "var" and it[1][1] == "range":
+                vt = "int"
+            else:
+                try:
+                    vt = self.expr_type(it)
+                except NativeError:
+                    vt = ""
+                if vt == "dict" or vt == "list":
+                    vt = "int"
+                elif vt.startswith("list["):
+                    vt = vt[5:-1]
+            self.newscope()
+            if vt:
+                self.scopes[-1][s[1]] = (0, vt, False)
             self.walk_stmts(s[3], out, sub)
+            self.endscope()
         elif tag == "forpair":
             self.walk_expr(s[3], out, sub)
+            self.newscope()
+            self.scopes[-1][s[1]] = (0, "int", False)
+            self.scopes[-1][s[2]] = (0, "int", False)
             self.walk_stmts(s[4], out, sub)
+            self.endscope()
 
     def walk_expr(self, n, out, sub=None):
         tag = n[0]
@@ -2578,6 +2692,12 @@ class Lowering:
             if sub is not None and len(n) > 5 and n[5]:
                 n[5] = [type_subst(t, sub[0], sub[1]) for t in n[5]]
             f = n[1]
+            if self.seeding and f[0] == "var" and f[1] in self.gen_fns \
+                    and not (len(n) > 5 and n[5]):
+                try:
+                    self.expr_type(n)
+                except NativeError:
+                    pass
             if f[0] == "var" and len(n) > 5 and n[5] and f[1] in self.gen_fns:
                 out.append((f[1], n[5]))
             else:

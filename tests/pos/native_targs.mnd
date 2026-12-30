@@ -1,0 +1,45 @@
+def twice[T](f: fn(T) -> T, x: T) -> T:
+    return f(f(x))
+
+def quad[T](f: fn(T) -> T, x: T) -> T:
+    return twice(f, twice(f, x))
+
+def inc(n: int) -> int:
+    return n + 1
+
+def half(x: f64) -> f64:
+    return x / 2.0
+
+def id[T](x: T) -> T:
+    return x
+
+def pair[T](a: T, b: T) -> T:
+    return a
+
+def add2[T](a: T, b: T) -> T:
+    return a + b
+
+def gbool[T](a: T) -> bool:
+    return a == a
+
+let G = add2(3, 4)
+
+def main():
+    print(twice(inc, 40))
+    print(twice(half, 8.0))
+    print(quad(inc, 10))
+    print(id(42))
+    print(id("hi"))
+    print(id(2.5))
+    print(id(true))
+    print(id(id(5)))
+    print(pair(7, 8))
+    print(pair("a", "b"))
+    print(add2(1, 2))
+    print(add2(1.5, 2.5))
+    print(G)
+    print(twice[int](inc, 1))
+    print(id[int](9))
+    print(gbool("x"))
+
+main()
