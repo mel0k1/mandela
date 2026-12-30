@@ -3623,6 +3623,7 @@ struct MndFiber {
     void *stack;
     int64_t stack_size;
     int trace_depth;
+    MndTraceFrame trace_frames[256];
     int alive;
     int waiting;
     int idx;
@@ -3681,8 +3682,18 @@ static void mnd_coop_switch(MndFiber *from, MndFiber *to) {
         mnd_fiber_stack_reap();
     from->chain = mnd_chunks;
     from->trace_depth = mnd_trace_depth;
+    if (mnd_trace_depth > 0) {
+        int ns = mnd_trace_depth < 256 ? mnd_trace_depth : 256;
+        memcpy(from->trace_frames, mnd_trace_frames,
+               sizeof(MndTraceFrame) * (size_t)ns);
+    }
     mnd_chunks = to->chain;
     mnd_trace_depth = to->trace_depth;
+    if (mnd_trace_depth > 0) {
+        int nr = mnd_trace_depth < 256 ? mnd_trace_depth : 256;
+        memcpy(mnd_trace_frames, to->trace_frames,
+               sizeof(MndTraceFrame) * (size_t)nr);
+    }
     mnd_coop_cur = to;
     swapcontext(&from->ctx, &to->ctx);
 }

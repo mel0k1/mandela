@@ -11,7 +11,11 @@ trap 'rm -rf "$MANDELA_CACHE"' EXIT
 
 for f in "$ROOT"/tests/pos/*.mnd; do
     exp="$f.out"
-    if out="$("$ROOT/bin/mandela" run "$f" 2>&1)" && [ "$out" = "$(cat "$exp")" ]; then
+    case "$f" in
+        *stdlib_tasks*|*stdlib_chan*) sched_env="MANDELA_SCHED=coop MANDELA_VTIME=1" ;;
+        *) sched_env="" ;;
+    esac
+    if out="$(env $sched_env "$ROOT/bin/mandela" run "$f" 2>&1)" && [ "$out" = "$(cat "$exp")" ]; then
         pass=$((pass + 1))
     else
         fail=$((fail + 1))
@@ -25,7 +29,11 @@ done
 
 for f in "$ROOT"/tests/pos/*.mnd; do
     exp="$f.out"
-    if out="$(MANDALA_BOOTSTRAP=1 "$ROOT/bin/mandela" run "$f" 2>&1)" && [ "$out" = "$(cat "$exp")" ]; then
+    case "$f" in
+        *stdlib_tasks*) sched_env="MANDELA_SCHED=coop" ;;
+        *) sched_env="" ;;
+    esac
+    if out="$(env $sched_env MANDALA_BOOTSTRAP=1 "$ROOT/bin/mandela" run "$f" 2>&1)" && [ "$out" = "$(cat "$exp")" ]; then
         pass=$((pass + 1))
     else
         fail=$((fail + 1))
@@ -1080,8 +1088,12 @@ CC_BIN="${CC:-cc}"
 if command -v "$CC_BIN" >/dev/null 2>&1; then
     for f in "$ROOT"/tests/pos/*.mnd; do
         bin="$(mktemp /tmp/mandela_native.XXXXXX)"
-        if build_out="$("$ROOT/bin/mandela" build "$f" -o "$bin" 2>&1)"; then
-            if nat_out="$("$bin" 2>&1)" && [ "$nat_out" = "$(cat "$f.out")" ]; then
+        case "$f" in
+            *stdlib_tasks*|*stdlib_chan*) sched_env="MANDELA_SCHED=coop MANDELA_VTIME=1" ;;
+            *) sched_env="" ;;
+        esac
+        if build_out="$(env $sched_env "$ROOT/bin/mandela" build "$f" -o "$bin" 2>&1)"; then
+            if nat_out="$(env $sched_env "$bin" 2>&1)" && [ "$nat_out" = "$(cat "$f.out")" ]; then
                 pass=$((pass + 1))
             else
                 fail=$((fail + 1))

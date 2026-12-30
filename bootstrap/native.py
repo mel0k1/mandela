@@ -59,16 +59,16 @@ UNSUPPORTED_EXPR = {
     "field": "field access",
 }
 
-def type_of_ann(ann, ln, wasm=False):
+def type_of_ann(ann, ln):
     if ann in ("int", "f64", "bool", "str", "nil", ""):
         return ann if ann else "nil"
     if ann == "list[int]":
         return "list"
-    if not wasm and is_fn_type(ann):
+    if is_fn_type(ann):
         return ann
     if ann.startswith("list[") and ann.endswith("]"):
         inner = ann[5:-1]
-        if not wasm and is_fn_type(inner):
+        if is_fn_type(inner):
             return "list[" + inner + "]"
     raise NativeError("native backend: type `%s` is not supported yet "
                       "(dicts, structs, pointers and other list element "
@@ -214,7 +214,7 @@ class Lowering:
         return "..%d" % self._uniq
 
     def type_of_ann(self, ann, ln):
-        return type_of_ann(ann, ln, self.wasm)
+        return type_of_ann(ann, ln)
 
     def type_of_ann_relaxed(self, ann, tps, ln):
         if ann in tps:
@@ -369,9 +369,6 @@ class Lowering:
             return "dict"
         if tag == "fnexpr":
             ln = n[4] if len(n) > 4 and isinstance(n[4], int) else 0
-            if self.wasm:
-                raise NativeError("native backend: functions as values are "
-                                  "not supported yet", ln)
             pts = [self.type_of_ann(p[1], ln) for p in n[1]]
             ret = self.type_of_ann(n[2], ln)
             return fn_sig(pts, ret)
@@ -719,16 +716,13 @@ class Lowering:
             v = self.lookup(n[1])
             if v is None:
                 ty = self.fn_value_type(n[1])
-                if self.wasm:
-                    self.emit("addr", "R0", "fn_" + n[1])
-                else:
-                    if n[1] not in self.fnpairs:
-                        self.fnpairs[n[1]] = len(self.fnpairs)
-                    k = self.fnpairs[n[1]]
-                    self.emit("addr", "R8", "mnd_fp")
-                    self.emit("mov", "R0", "R8")
-                    if k:
-                        self.emit("add", "R0", "R0", 16 * k)
+                if n[1] not in self.fnpairs:
+                    self.fnpairs[n[1]] = len(self.fnpairs)
+                k = self.fnpairs[n[1]]
+                self.emit("addr", "R8", "mnd_fp")
+                self.emit("mov", "R0", "R8")
+                if k:
+                    self.emit("add", "R0", "R0", 16 * k)
                 return ty
             idx, ty, isg = v
             if idx in self.capcells:
@@ -1788,7 +1782,7 @@ class Lowering:
         return pro
 
     def emit_param_copies(self, pro, fbytes):
-        base = fbytes + 16
+        base = fbytes if self.wasm else fbytes + 16
         for kind, idx, k, so in pro:
             if so >= 0:
                 if kind == "f":
@@ -1979,9 +1973,6 @@ class Lowering:
 
     def gate_fnexpr(self, n):
         ln = n[4] if len(n) > 4 and isinstance(n[4], int) else 0
-        if self.wasm:
-            raise NativeError("native backend: functions as values are not "
-                              "supported yet", ln)
         ptypes = [self.type_of_ann(p[1], ln) for p in n[1]]
         self.type_of_ann(n[2], ln)
         muts = []
@@ -2937,7 +2928,7 @@ def main():
     ro.update(lw.ro)
 
     if arch == "wasm":
-        blob = mc_wasm.build_wasm(ops, ro, lw.gsize)
+        blob = mc_wasm.build_wasm(ops, ro, lw.gsize, len(lw.fnpairs))
         with open(out, "wb") as fh:
             fh.write(blob)
         return

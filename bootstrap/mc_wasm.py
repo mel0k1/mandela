@@ -22,15 +22,16 @@ A_ABI = {"A0": "R4", "A1": "R3", "A2": "R2", "A3": "R1", "A4": "R5",
          "A5": "R6", "RET": "R0", "RET2": "R2", "SYSNO": "R0"}
 F_REGS = ["F%d" % i for i in range(8)]
 
-L_FREG = 17
-L_STATE = 18
-L_SA = 19
-L_SB = 20
-L_SC = 21
-L_SD = 22
-L_SE = 23
-L_SF = 24
-L_SG = 25
+L_ENV = 17
+L_FREG = 18
+L_STATE = 19
+L_SA = 20
+L_SB = 21
+L_SC = 22
+L_SD = 23
+L_SE = 24
+L_SF = 25
+L_SG = 26
 
 LOCALS = [(1, I_I64), (1, I_I32), (1, I_I32), (6, I_I64)]
 
@@ -119,9 +120,10 @@ def fn_cases(fn):
 
 
 class Emitter:
-    def __init__(self, ro_addr, fn_index):
+    def __init__(self, ro_addr, fn_index, fn_base):
         self.ro_addr = ro_addr
         self.fn_index = fn_index
+        self.fn_base = fn_base
         self.out = bytearray()
         self.extra = 0
         self.pending_syscall = None
@@ -133,6 +135,8 @@ class Emitter:
         name = A_ABI.get(name, name)
         if name in R_REGS:
             return R_REGS.index(name)
+        if name == "ENV":
+            return L_ENV
         if name == "FREG":
             return L_FREG
         raise ValueError("unknown register %r" % name)
@@ -217,14 +221,19 @@ class Emitter:
         self.extra -= 1
         self.out.append(0x0B)
 
-    def call_fn(self, name):
-        idx = self.fn_index[name]
+    def push_args(self):
         for r in R_REGS:
             self.out.append(0x20)
             self.out.extend(leb_u(R_REGS.index(r)))
         for fi in range(8):
             self.out.append(0x20)
             self.out.extend(leb_u(9 + fi))
+        self.out.append(0x20)
+        self.out.extend(leb_u(L_ENV))
+
+    def call_fn(self, name):
+        idx = self.fn_index[name]
+        self.push_args()
         self.out.append(0x10)
         self.out.extend(leb_u(idx))
 
@@ -469,11 +478,35 @@ class Emitter:
             self.cond_jump(bytes(cond), op[2], case_no)
         elif k == "call":
             self.call_fn(op[1])
+            self.fset(o, "F0")
             self.eset(o, "RET2")
             self.eset(o, "RET")
+        elif k == "callr":
+            self.push_args()
+            self.eget(o, op[1])
+            o.append(0xA7)
+            o.append(0x41)
+            o.extend(leb_s(self.fn_base))
+            o.append(0x6B)
+            o.append(0x41)
+            o.extend(leb_s(3))
+            o.append(0x76)
+            o.append(0x11)
+            o.extend(leb_u(2))
+            o.append(0x00)
+            self.fset(o, "F0")
+            self.eset(o, "RET2")
+            self.eset(o, "RET")
+        elif k == "faddr":
+            self.eget(o, "FREG")
+            o.append(0x42)
+            o.extend(leb_s(op[2]))
+            o.append(0x7C)
+            self.eset(o, op[1])
         elif k == "ret":
             self.eget(o, "RET")
             self.eget(o, "RET2")
+            self.fget(o, "F0")
             o.append(0x0F)
         elif k == "int3":
             o.append(0x00)
@@ -621,10 +654,10 @@ class Emitter:
         o.append(0x0B)
 
 
-def build_fn_body(fn, ro_addr, fn_index):
+def build_fn_body(fn, ro_addr, fn_index, fn_base):
     labels, cases = fn_cases(fn)
     n = len(labels)
-    em = Emitter(ro_addr, fn_index)
+    em = Emitter(ro_addr, fn_index, fn_base)
     em.case_depth = n
     em.own_labels = set(labels)
     em.labels = {lbl: i for i, lbl in enumerate(labels)}
@@ -658,7 +691,7 @@ def encode_fn(body):
     return leb_u(len(payload)) + payload
 
 
-def layout(ro, gsize):
+def layout(ro, gsize, nfp):
     off = RO_BASE
     ro_off = {}
     for lbl in sorted(ro):
@@ -672,11 +705,13 @@ def layout(ro, gsize):
     off += RT_DATA_SIZE + mc_rt.RT_SCRATCH
     mnd_g = off
     off += gsize
+    mnd_fp = off
+    off += 16 * nfp
     stack_top = ((off + 15) // 16) * 16 + STACK_BYTES
-    return ro_off, rt_data, mnd_g, stack_top
+    return ro_off, rt_data, mnd_g, mnd_fp, stack_top
 
 
-def addr_fn_of(ro_off, rt_data, mnd_g):
+def addr_fn_of(ro_off, rt_data, mnd_g, mnd_fp, fn_base, fn_slot):
     def addr(label):
         if label in ro_off:
             return ro_off[label]
@@ -684,25 +719,31 @@ def addr_fn_of(ro_off, rt_data, mnd_g):
             return rt_data
         if label == "mnd_g":
             return mnd_g
+        if label == "mnd_fp":
+            return mnd_fp
+        if label in fn_slot:
+            return fn_base + 8 * fn_slot[label]
         raise ValueError("addr of non-data label %r" % label)
     return addr
 
 
-def build_wasm(ops, ro, gsize):
-    ro_off, rt_data, mnd_g, stack_top = layout(ro, gsize)
-    a_of = addr_fn_of(ro_off, rt_data, mnd_g)
+def build_wasm(ops, ro, gsize, nfp):
+    ro_off, rt_data, mnd_g, mnd_fp, stack_top = layout(ro, gsize, nfp)
     fns = split_functions(ops)
+    fn_slot = {f["name"]: i for i, f in enumerate(fns)}
+    fn_base = stack_top
+    a_of = addr_fn_of(ro_off, rt_data, mnd_g, mnd_fp, fn_base, fn_slot)
     fn_index = {f["name"]: i + 2 for i, f in enumerate(fns)}
     bodies = []
     for f in fns:
-        bodies.append(encode_fn(build_fn_body(f, a_of, fn_index)))
+        bodies.append(encode_fn(build_fn_body(f, a_of, fn_index, fn_base)))
 
     types = bytearray()
     types += leb_u(4)
     types += b"\x60" + leb_u(4) + bytes([I_I32] * 4) + leb_u(1) + bytes([I_I32])
     types += b"\x60" + leb_u(1) + bytes([I_I32]) + leb_u(0)
-    types += b"\x60" + leb_u(17) + bytes([I_I64] * 9 + [I_F64] * 8) + \
-        leb_u(2) + bytes([I_I64, I_I64])
+    types += b"\x60" + leb_u(18) + bytes([I_I64] * 9 + [I_F64] * 8 + [I_I64]) + \
+        leb_u(3) + bytes([I_I64, I_I64, I_F64])
     types += b"\x60" + leb_u(0) + leb_u(0)
 
     imports = bytearray()
@@ -717,6 +758,17 @@ def build_wasm(ops, ro, gsize):
     for _ in fns:
         funcs += leb_u(2)
     funcs += leb_u(3)
+
+    table = bytearray()
+    table += leb_u(1)
+    table += b"\x70" + b"\x00" + leb_u(len(fns))
+
+    elems = bytearray()
+    elems += leb_u(1)
+    elems += b"\x00" + b"\x41" + leb_s(0) + b"\x0B"
+    elems += leb_u(len(fns))
+    for i in range(len(fns)):
+        elems += leb_u(i + 2)
 
     min_pages = (stack_top + PAGE - 1) // PAGE + 1
     max_pages = min_pages + 1024 + 16
@@ -742,8 +794,9 @@ def build_wasm(ops, ro, gsize):
         wrapper += bytes([0x42]) + leb_s(0)
     for _ in range(8):
         wrapper += bytes([0x44]) + struct.pack("<d", 0.0)
+    wrapper += bytes([0x42]) + leb_s(0)
     wrapper += bytes([0x10]) + leb_u(fn_index["_start"])
-    wrapper += bytes([0x1A, 0x1A])
+    wrapper += bytes([0x1A, 0x1A, 0x1A])
     wrapper.append(0x0B)
     code += encode_fn(bytes(wrapper))
 
@@ -760,9 +813,11 @@ def build_wasm(ops, ro, gsize):
     out += section(1, bytes(types))
     out += section(2, bytes(imports))
     out += section(3, bytes(funcs))
+    out += section(4, bytes(table))
     out += section(5, bytes(mem))
     out += section(6, bytes(glob))
     out += section(7, bytes(exports))
+    out += section(9, bytes(elems))
     out += section(10, bytes(code))
     out += section(11, bytes(data))
     return bytes(out)
