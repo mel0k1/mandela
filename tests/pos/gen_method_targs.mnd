@@ -1,0 +1,26 @@
+struct Box[T]:
+    v: T
+
+    def get(self) -> T:
+        return self.v
+
+    def set(mut self, nv: T):
+        self.v = nv
+
+def make[T](v: T) -> Box[T]:
+    return Box[T]{v: v}
+
+def unwrap[T](b: Box[T]) -> T:
+    return b.get()
+
+def main():
+    let b = Box[int]{v: 9}
+    print(b.get())
+    let mut c = Box[str]{v: "hi"}
+    c.set("yo")
+    print(c.get())
+    print(Box[int]{v: 5}.get())
+    print(make[int](7).get())
+    print(unwrap[int](make[int](11)))
+
+main()

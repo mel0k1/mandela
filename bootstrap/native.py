@@ -217,7 +217,14 @@ class Lowering:
     def type_of_ann_relaxed(self, ann, tps, ln):
         if ann in tps:
             return ann
-        return self.type_of_ann(ann, ln)
+        probe = type_subst(ann, tps, ["int"] * len(tps))
+        try:
+            return self.type_of_ann(probe, ln)
+        except NativeError:
+            raise NativeError("native backend: type `%s` is not supported "
+                              "yet (dicts, structs, pointers and other list "
+                              "element types stay on the C backend)" % ann,
+                              ln, 0)
 
     def emit(self, *op):
         self.ops.append(op)
@@ -485,8 +492,9 @@ class Lowering:
         if name in self.gen_fns:
             targs = n[5] if len(n) > 5 else []
             if not targs:
-                raise NativeError("native backend: generic function `%s` "
-                                  "needs explicit type arguments here" % name)
+                raise NativeError("native backend: type inference at generic "
+                                  "call sites is not supported yet; give "
+                                  "explicit type arguments to `%s`" % name)
             tps, _, ret, _ = self.gen_fns[name]
             if len(targs) != len(tps):
                 raise NativeError("native backend: `%s` takes %d type "
@@ -1244,9 +1252,9 @@ class Lowering:
         if name in self.gen_fns:
             targs = n[5] if len(n) > 5 else []
             if not targs:
-                raise NativeError("native backend: generic function `%s` "
-                                  "needs explicit type arguments here" % name,
-                                  ln)
+                raise NativeError("native backend: type inference at generic "
+                                  "call sites is not supported yet; give "
+                                  "explicit type arguments to `%s`" % name, ln)
             key = (name, tuple(targs))
             if key not in self.ginst:
                 raise NativeError("native backend: generic call `%s` was not "

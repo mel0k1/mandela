@@ -1145,6 +1145,48 @@ if command -v "${CC:-cc}" >/dev/null 2>&1; then
 fi
 
 if command -v "${CC:-cc}" >/dev/null 2>&1; then
+    cp1="$(mktemp /tmp/mandela_coop.XXXXXX)"
+    cp_start="$(date +%s%3N)"
+    cp_reason=""
+    if MANDELA_SCHED=coop "$ROOT/bin/mandela" build "$ROOT/tests/pos/stdlib_tasks.mnd" -o "$cp1" >/dev/null 2>&1; then
+        cp_out="$(MANDELA_SCHED=coop "$cp1" 2>&1)"
+        if [ "$cp_out" != "$(cat "$ROOT/tests/pos/stdlib_tasks.mnd.out")" ]; then
+            cp_reason="output differs from the golden run"
+        fi
+    else
+        cp_reason="C-backend build failed"
+    fi
+    cp_ms=$(( $(date +%s%3N) - cp_start ))
+    if [ -z "$cp_reason" ] && [ "$cp_ms" -lt 8000 ]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+        if [ -n "$cp_reason" ]; then
+            echo "FAIL coop: stdlib_tasks under MANDELA_SCHED=coop: $cp_reason"
+        else
+            echo "FAIL coop: stdlib_tasks under MANDELA_SCHED=coop took ${cp_ms}ms (fibers did not engage)"
+        fi
+    fi
+    cp2="$(mktemp /tmp/mandela_coop.XXXXXX)"
+    cp2_reason=""
+    if MANDELA_SCHED=coop "$ROOT/bin/mandela" build "$ROOT/tests/pos/stdlib_chan.mnd" -o "$cp2" >/dev/null 2>&1; then
+        cp2_out="$(MANDELA_SCHED=coop "$cp2" 2>&1)"
+        if [ "$cp2_out" != "$(cat "$ROOT/tests/pos/stdlib_chan.mnd.out")" ]; then
+            cp2_reason="output differs from the golden run"
+        fi
+    else
+        cp2_reason="C-backend build failed"
+    fi
+    if [ -z "$cp2_reason" ]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+        echo "FAIL coop: stdlib_chan under MANDELA_SCHED=coop: $cp2_reason"
+    fi
+    rm -f "$cp1" "$cp2"
+fi
+
+if command -v "${CC:-cc}" >/dev/null 2>&1; then
     sbdir="$(mktemp -d /tmp/mandela_sb.XXXXXX)"
     if "$ROOT/bin/mandela" build "$ROOT/src/main.mnd" -o "$sbdir/compiler" >/dev/null 2>&1; then
         python3 "$ROOT/bootstrap/codegen.py" "$ROOT/src/main.mnd" --emit c -o "$sbdir/py.c" 2>/dev/null

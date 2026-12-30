@@ -2240,6 +2240,30 @@ a library one. Methods, by contrast, are visible through module
 imports since the 2.0 audit — a method declared in an imported
 module is callable on its struct type (verified on both engines).
 
+Method dispatch also works through type parameters (v4.7): in a
+generic body, a method call on a value whose static type is a bare
+non-const type parameter (`x.upper()` where `x: T`) is accepted by
+the checker for any method name — the instantiation is not known at
+check time (one body per declaration), so the call is validated
+dynamically. When the method name matches one of the thirteen `str`
+methods, the call is checked against that signature (arity E0061,
+argument types E0308) and returns the `str`-method result type;
+any other name is accepted without static arity or argument checks
+and its result falls back to `int`, so uses that need another
+static type surface E0308 at the use site. At runtime the call
+dispatches on the concrete receiver through the same method tables
+as concrete receivers — `str`, `dict` and struct methods all
+resolve, a struct's fn-typed field called through `T` reaches the
+field value — and a receiver whose type has no such method panics
+with the standard `no method ... on type ...` message (interpreter
+and C runtime, verified parity; the machine backend still rejects
+method calls outright, and monomorphization makes `T` concrete
+there, so the case cannot arise). Explicit type arguments on such
+a call are rejected with E0107 as before, and a `str`-named method
+shadows a same-named struct method only at check time — the
+runtime still dispatches to whatever the concrete receiver
+provides.
+
 Every positive test for the library runs on both engines with
 byte-identical output, the panic contract of an empty queue matches
 the standard index panic on both engines, and `mandela doc stdlib`

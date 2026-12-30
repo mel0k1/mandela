@@ -4977,6 +4977,8 @@ def ck_method_call(node: Node, fnode: Node) -> str:
         return ck_str_method(node, fnode)
     if substr(rt, 0, 5) == "dict[":
         return ck_dict_method(node, fnode, rt)
+    if ck_gen_typaram(rt):
+        return ck_gen_method(node, fnode, pos)
     if len(node.tas) > 0:
         ck_err("E0107", "this method takes " + arg_tword(0) + " but " + str(len(
             node.tas)) + " were supplied", pos[0], pos[1])
@@ -5077,6 +5079,32 @@ def ck_str_method(node: Node, fnode: Node) -> str:
                 node.xs[i].line, node.xs[i].col)
         i = i + 1
     return m[1]
+
+def ck_gen_method(node: Node, fnode: Node, pos: list[int]) -> str:
+    if len(node.tas) > 0:
+        ck_err("E0107", "this method takes " + arg_tword(0) + " but " + str(len(
+            node.tas)) + " were supplied", pos[0], pos[1])
+    let mname = fnode.s1
+    for e in ck_str_methods():
+        if e[0] == mname:
+            let want = len(e) - 2
+            let n = len(node.xs)
+            if n != want:
+                ck_err("E0061", "this function takes " + arg_word(want) + " but " + str(
+                    n) + " arguments were supplied", node.line, node.col)
+            let mut i = 0
+            while i < n and i < want:
+                let at = ck_expr(node.xs[i])
+                let pt = e[i + 2]
+                if at != pt and at != "list[_]":
+                    ck_err("E0308",
+                        "mismatched types: expected `" + pt + "`, found `" + at + "`", node.xs[
+                        i].line, node.xs[i].col)
+                i = i + 1
+            return e[1]
+    for a in node.xs:
+        ck_expr(a)
+    return "int"
 
 def ck_dict_method(node: Node, fnode: Node, rt: str) -> str:
     let mname = fnode.s1

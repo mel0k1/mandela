@@ -219,6 +219,7 @@ RUNTIME_C = r'''/* ---- Mandela runtime (v0.5) ---------------------------------
 #include <netdb.h>
 #include <poll.h>
 #include <signal.h>
+#include <ucontext.h>
 #endif
 
 #ifdef _WIN32
@@ -253,6 +254,7 @@ typedef struct MndOwn MndOwn;
 typedef struct MndMutex MndMutex;
 typedef struct MndAtomic MndAtomic;
 typedef struct MndThreadRec MndThreadRec;
+typedef struct MndFiber MndFiber;
 typedef struct MndBytes MndBytes;
 typedef struct MndUnion MndUnion;
 typedef struct MndAlloc MndAlloc;
@@ -357,10 +359,16 @@ static void mnd_trace_line(long long line);
 static void mnd_trace_print(void);
 
 static MndValue mnd_g_args;
+static int mnd_coop_wanted(void);
+static void mnd_coop_ensure(void);
+static void mnd_coop_yield(void);
+static void mnd_coop_kill(void);
+static MndValue mnd_coop_mono(void);
 
 static void mnd_panic(const char *msg) {
     fprintf(stderr, "panic: %s\n", msg);
     mnd_trace_print();
+    mnd_coop_kill();
     exit(101);
 }
 
@@ -2402,6 +2410,7 @@ static MndValue mnd_bi_now_millis(void) {
 }
 
 static MndValue mnd_bi_mono_millis(void) {
+    if (mnd_coop_wanted()) return mnd_coop_mono();
     int mode = __atomic_load_n(&mnd_vtime_mode, __ATOMIC_ACQUIRE);
     if (mode == 0) {
         const char *env = getenv("MANDELA_VTIME");
@@ -3315,6 +3324,7 @@ typedef struct MndAtomic { int64_t v; } MndAtomic;
 
 struct MndThreadRec {
     pthread_t pt;
+    MndFiber *fib;
     int started;
     int done;
     int joined;
@@ -3543,6 +3553,249 @@ static MndValue mnd_ffi_ptr_ret(void *p) {
     return mnd_ptr_val(pt);
 }
 
+/* ---- coop fibers (v4.7) ------------------------------------------ */
+
+#ifdef _WIN32
+static int mnd_coop_wanted(void) { return 0; }
+static void mnd_coop_ensure(void) { }
+static void mnd_coop_yield(void) { }
+static void mnd_coop_kill(void) { }
+static MndValue mnd_coop_mono(void) { return mnd_int_v(mnd_real_mono_ms()); }
+static MndValue mnd_coop_join(MndThreadRec *h) { (void)h; return mnd_nil_v(); }
+#else
+static MndFiber **mnd_coop_rot = NULL;
+static int mnd_coop_nrot = 0;
+static int mnd_coop_cap = 0;
+static MndFiber *mnd_coop_cur = NULL;
+static int mnd_coop_on = 0;
+static int mnd_coop_done = 0;
+static int64_t mnd_coop_clock = 0;
+static void *mnd_coop_dead_stack = NULL;
+static int64_t mnd_coop_dead_size = 0;
+
+static void mnd_coop_drain(void);
+
+static int mnd_coop_wanted(void) {
+    static int cached = -1;
+    if (cached < 0) {
+        const char *e = getenv("MANDELA_SCHED");
+        cached = (e != NULL && strcmp(e, "coop") == 0) ? 1 : 0;
+    }
+    return cached;
+}
+
+static void *mnd_fiber_stack_new(int64_t *size_out) {
+    int64_t kb = 256;
+    const char *e = getenv("MANDELA_FIBER_STACK");
+    if (e != NULL && *e != '\0') {
+        char *end = NULL;
+        long v = strtol(e, &end, 10);
+        if (end != e && v > 0) kb = (int64_t)v;
+    }
+    if (kb < 64) kb = 64;
+    if (kb > 1048576) kb = 1048576;
+    int64_t bytes = kb * 1024;
+    long page = sysconf(_SC_PAGESIZE);
+    if (page <= 0) page = 4096;
+    int64_t total = ((bytes + page - 1) / page) * page + page;
+    void *base = mmap(NULL, (size_t)total, PROT_READ | PROT_WRITE,
+                      MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (base == MAP_FAILED)
+        mnd_panic("out of memory for a fiber stack");
+    mprotect(base, (size_t)page, PROT_NONE);
+    *size_out = total - page;
+    return (char *)base + page;
+}
+
+static void mnd_fiber_stack_reap(void) {
+    if (mnd_coop_dead_stack == NULL) return;
+    long page = sysconf(_SC_PAGESIZE);
+    if (page <= 0) page = 4096;
+    munmap((char *)mnd_coop_dead_stack - page,
+           (size_t)(mnd_coop_dead_size + page));
+    mnd_coop_dead_stack = NULL;
+}
+
+struct MndFiber {
+    ucontext_t ctx;
+    MndThreadRec *rec;
+    MndChunk *chain;
+    void *stack;
+    int64_t stack_size;
+    int trace_depth;
+    int alive;
+    int waiting;
+    int idx;
+    MndFiber *join_target;
+};
+
+static void mnd_fiber_boot(int lo, int hi);
+
+static MndFiber *mnd_fiber_new(MndThreadRec *rec) {
+    MndFiber *f = (MndFiber *)mnd_alloc_eternal(sizeof(MndFiber));
+    memset(f, 0, sizeof(MndFiber));
+    f->rec = rec;
+    f->alive = 1;
+    f->idx = mnd_coop_nrot;
+    f->stack = mnd_fiber_stack_new(&f->stack_size);
+    getcontext(&f->ctx);
+    f->ctx.uc_stack.ss_sp = f->stack;
+    f->ctx.uc_stack.ss_size = (size_t)f->stack_size;
+    f->ctx.uc_link = NULL;
+    uintptr_t ip = (uintptr_t)f;
+    makecontext(&f->ctx, (void (*)(void))mnd_fiber_boot, 2,
+                (int)(uint32_t)(ip & 0xffffffffu),
+                (int)(uint32_t)((uint64_t)ip >> 32));
+    if (mnd_coop_nrot == mnd_coop_cap) {
+        int ncap = mnd_coop_cap > 0 ? mnd_coop_cap * 2 : 8;
+        MndFiber **nr = (MndFiber **)realloc(mnd_coop_rot,
+            sizeof(MndFiber *) * (size_t)ncap);
+        if (nr == NULL) mnd_panic("out of memory");
+        mnd_coop_rot = nr;
+        mnd_coop_cap = ncap;
+    }
+    mnd_coop_rot[mnd_coop_nrot] = f;
+    mnd_coop_nrot += 1;
+    return f;
+}
+
+static MndFiber *mnd_coop_next(int i) {
+    int n = mnd_coop_nrot;
+    for (int k = 1; k <= n; k++) {
+        MndFiber *r = mnd_coop_rot[(i + k) % n];
+        if (r->alive && !r->waiting) return r;
+    }
+    return NULL;
+}
+
+static MndFiber *mnd_coop_joiner_of(MndFiber *f) {
+    for (int i = 0; i < mnd_coop_nrot; i++) {
+        MndFiber *r = mnd_coop_rot[i];
+        if (r->waiting && r->join_target == f) return r;
+    }
+    return NULL;
+}
+
+static void mnd_coop_switch(MndFiber *from, MndFiber *to) {
+    if (mnd_coop_dead_stack != NULL && from->stack != mnd_coop_dead_stack)
+        mnd_fiber_stack_reap();
+    from->chain = mnd_chunks;
+    from->trace_depth = mnd_trace_depth;
+    mnd_chunks = to->chain;
+    mnd_trace_depth = to->trace_depth;
+    mnd_coop_cur = to;
+    swapcontext(&from->ctx, &to->ctx);
+}
+
+static void mnd_coop_yield(void) {
+    if (!mnd_coop_on || mnd_coop_nrot < 2) return;
+    MndFiber *me = mnd_coop_cur;
+    MndFiber *next = mnd_coop_next(me->idx);
+    if (next == NULL) return;
+    mnd_coop_switch(me, next);
+}
+
+static void mnd_fiber_finish(MndFiber *f) {
+    f->alive = 0;
+    if (mnd_coop_dead_stack != NULL && mnd_coop_dead_stack != f->stack)
+        mnd_fiber_stack_reap();
+    mnd_coop_dead_stack = f->stack;
+    mnd_coop_dead_size = f->stack_size;
+    MndFiber *j = mnd_coop_joiner_of(f);
+    if (j != NULL) j->waiting = 0;
+    MndFiber *next = mnd_coop_next(f->idx);
+    if (next == NULL) next = j;
+    if (next == NULL) {
+        for (;;) pause();
+    }
+    mnd_coop_switch(f, next);
+    for (;;) pause();
+}
+
+static void mnd_fiber_boot(int lo, int hi) {
+    uintptr_t ip = (uint32_t)(unsigned int)lo
+        | ((uintptr_t)(uint32_t)(unsigned int)hi << 32);
+    MndFiber *f = (MndFiber *)ip;
+    MndThreadRec *rec = f->rec;
+    MndValue fv;
+    fv.tag = MND_FN;
+    fv.u.fnp = &rec->fp;
+    rec->result = mnd_call_value(fv, "spawn", rec->nargs, rec->args);
+    f->chain = mnd_chunks;
+    rec->done = 1;
+    mnd_fiber_finish(f);
+    for (;;) pause();
+}
+
+static void mnd_coop_ensure(void) {
+    if (mnd_coop_on) return;
+    mnd_coop_on = 1;
+    mnd_coop_clock = mnd_real_mono_ms();
+    MndFiber *mf = (MndFiber *)mnd_alloc_eternal(sizeof(MndFiber));
+    memset(mf, 0, sizeof(MndFiber));
+    mf->alive = 1;
+    mf->idx = 0;
+    mnd_coop_cap = 8;
+    mnd_coop_rot = (MndFiber **)malloc(sizeof(MndFiber *) * (size_t)mnd_coop_cap);
+    if (mnd_coop_rot == NULL) mnd_panic("out of memory");
+    mnd_coop_rot[0] = mf;
+    mnd_coop_nrot = 1;
+    mnd_coop_cur = mf;
+    atexit(mnd_coop_drain);
+}
+
+static MndValue mnd_coop_join(MndThreadRec *h) {
+    MndFiber *t = h->fib;
+    MndValue r;
+    if (t->alive) {
+        MndFiber *me = mnd_coop_cur;
+        me->waiting = 1;
+        me->join_target = t;
+        MndFiber *next = mnd_coop_next(me->idx);
+        if (next == NULL) next = t;
+        mnd_coop_switch(me, next);
+        me->waiting = 0;
+        me->join_target = NULL;
+        r = h->result;
+        h->result = mnd_nil_v();
+        h->args = NULL;
+        mnd_coop_yield();
+        return r;
+    }
+    r = h->result;
+    h->result = mnd_nil_v();
+    h->args = NULL;
+    return r;
+}
+
+static void mnd_coop_drain(void) {
+    if (!mnd_coop_on || mnd_coop_done) return;
+    for (;;) {
+        MndThreadRec *t = NULL;
+        for (int i = 0; i < mnd_coop_nrot; i++) {
+            MndFiber *r = mnd_coop_rot[i];
+            if (r != mnd_coop_cur && r->alive && r->rec != NULL) {
+                t = r->rec;
+                break;
+            }
+        }
+        if (t == NULL) break;
+        mnd_coop_join(t);
+    }
+}
+
+static void mnd_coop_kill(void) {
+    mnd_coop_done = 1;
+}
+
+static MndValue mnd_coop_mono(void) {
+    mnd_coop_ensure();
+    mnd_coop_clock += 1;
+    mnd_coop_yield();
+    return mnd_int_v(mnd_coop_clock);
+}
+#endif
+
 static MndValue mnd_bi_spawn(int64_t n, const MndValue *args) {
     if (n < 1 || args[0].tag != MND_FN)
         mnd_panic("spawn expects a function as its first argument");
@@ -3570,6 +3823,13 @@ static MndValue mnd_bi_spawn(int64_t n, const MndValue *args) {
         rec->args[i - 1] = args[i].tag == MND_PTR ? mnd_deep_copy(args[i]) : args[i];
     }
     rec->chain = NULL;
+    rec->fib = NULL;
+    if (mnd_coop_wanted()) {
+        mnd_coop_ensure();
+        rec->fib = mnd_fiber_new(rec);
+        rec->started = 1;
+        return mnd_thread_val(rec);
+    }
     if (pthread_create(&rec->pt, NULL, mnd_thread_body, rec) != 0)
         mnd_panic("failed to start a thread");
     rec->started = 1;
@@ -3584,6 +3844,11 @@ static MndValue mnd_bi_join(MndValue h) {
         mnd_panic("join on a thread that never started");
     if (rec->joined)
         mnd_panic("the thread has already been joined");
+    if (rec->fib != NULL) {
+        MndValue r = mnd_coop_join(rec);
+        rec->joined = 1;
+        return r;
+    }
     pthread_join(rec->pt, NULL);
     rec->joined = 1;
     /* the result crosses by reference; the child's chunk chain stays
@@ -3603,6 +3868,13 @@ static MndValue mnd_bi_mutex_new(void) {
 static MndValue mnd_bi_mutex_lock(MndValue m) {
     if (m.tag != MND_MUTEX)
         mnd_panic("mutex_lock expects a Mutex");
+    if (mnd_coop_wanted()) {
+        mnd_coop_ensure();
+        for (;;) {
+            mnd_coop_yield();
+            if (pthread_mutex_trylock(&m.u.mx->mx) == 0) return mnd_nil_v();
+        }
+    }
     pthread_mutex_lock(&m.u.mx->mx);
     return mnd_nil_v();
 }
@@ -3623,18 +3895,30 @@ static MndValue mnd_bi_atomic_new(MndValue n) {
 static MndValue mnd_bi_atomic_add(MndValue a, MndValue n) {
     if (a.tag != MND_ATOMIC)
         mnd_panic("atomic_add expects an Atomic");
+    if (mnd_coop_wanted()) {
+        mnd_coop_ensure();
+        mnd_coop_yield();
+    }
     return mnd_int_v(__atomic_add_fetch(&a.u.at->v, mnd_as_i64(n), __ATOMIC_SEQ_CST));
 }
 
 static MndValue mnd_bi_atomic_get(MndValue a) {
     if (a.tag != MND_ATOMIC)
         mnd_panic("atomic_get expects an Atomic");
+    if (mnd_coop_wanted()) {
+        mnd_coop_ensure();
+        mnd_coop_yield();
+    }
     return mnd_int_v(__atomic_load_n(&a.u.at->v, __ATOMIC_SEQ_CST));
 }
 
 static MndValue mnd_bi_atomic_set(MndValue a, MndValue n) {
     if (a.tag != MND_ATOMIC)
         mnd_panic("atomic_set expects an Atomic");
+    if (mnd_coop_wanted()) {
+        mnd_coop_ensure();
+        mnd_coop_yield();
+    }
     __atomic_store_n(&a.u.at->v, mnd_as_i64(n), __ATOMIC_SEQ_CST);
     return mnd_nil_v();
 }
@@ -4061,12 +4345,14 @@ static MndValue mnd_bi_args(void) {
 static MndValue mnd_bi_fatal(MndValue msg) {
     if (msg.tag != MND_STR) mnd_panic("fatal() expects a `str` message");
     fprintf(stderr, "%s\n", msg.u.s->data);
+    mnd_coop_kill();
     exit(1);
     return mnd_nil_v();
 }
 
 static MndValue mnd_bi_exit(MndValue code) {
     if (code.tag != MND_INT) mnd_panic("exit() expects an `int` code");
+    mnd_coop_kill();
     exit((int)code.u.i);
     return mnd_nil_v();
 }

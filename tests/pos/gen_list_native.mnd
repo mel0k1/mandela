@@ -1,0 +1,15 @@
+def first[T](xs: list[T]) -> T:
+    return xs[0]
+
+def last[T](xs: list[T]) -> T:
+    return xs[len(xs) - 1]
+
+def main() -> int:
+    print(first[int]([4, 5, 6]))
+    print(last[int]([7, 8, 9]))
+    let mut xs = [10, 20]
+    xs[0] = first[int]([99])
+    print(xs[0])
+    return 0
+
+main()

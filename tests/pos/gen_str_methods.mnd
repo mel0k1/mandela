@@ -1,0 +1,17 @@
+def shout[T](x: T) -> str:
+    return x.upper() + "!"
+
+def tagged[T](x: T) -> str:
+    if x.starts_with("ok"):
+        return x.replace("ok", "OK")
+    return x.trim()
+
+def main():
+    print(shout[str]("hi"))
+    print(shout[str]("yo"))
+    print(tagged[str]("ok go"))
+    print(tagged[str]("  pad  "))
+    let w = shout[str]("we")
+    print(len(w))
+
+main()
