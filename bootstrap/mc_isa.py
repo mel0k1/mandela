@@ -402,7 +402,9 @@ def emit_x64(a, op):
         if op[2]:
             a.add_ir(_xreg(op[1]), op[2])
     elif k == "sysno":
-        a.mov_ir(mc_x64.RAX, {"write": 1, "exit": 231, "mmap": 9}[op[1]])
+        a.mov_ir(mc_x64.RAX, {"write": 1, "exit": 231, "mmap": 9,
+                              "munmap": 11, "mprotect": 10,
+                              "clock_gettime": 228}[op[1]])
     elif k == "syscall":
         a.mov_rr(mc_x64.R10, mc_x64.RCX)
         a.syscall()
@@ -642,7 +644,9 @@ def emit_a64(a, op):
         else:
             a.mov_rr(_areg(op[1]), 31)
     elif k == "sysno":
-        a.mov_ir(_areg("SYSNO"), {"write": 64, "exit": 93, "mmap": 222}[op[1]])
+        a.mov_ir(_areg("SYSNO"), {"write": 64, "exit": 93, "mmap": 222,
+                                  "munmap": 215, "mprotect": 226,
+                                  "clock_gettime": 113}[op[1]])
     elif k == "syscall":
         a.svc(0)
     elif k == "int3":

@@ -2256,9 +2256,20 @@ is typed `int`; using it in a position expecting a different type
 requires the caller to bind the method result to a concrete type at
 the instantiation site or to use the value in a dynamically-typed
 context (for example `str(...)`, whose parameter is `any`). This is
-inherent to the design — one body per declaration means the check
-time has no substitution to type the call against, even though the
-runtime dispatch resolves the concrete result. At runtime the call
+inherent to the design, and the reason is worth stating precisely:
+typing the result statically would require emitting one body per
+instantiation, with the receiver and every parameter at their
+concrete types, so that the checker could resolve the method name
+against a known receiver type at compile time. The C backend does
+the opposite — it emits exactly one body per declaration, with the
+receiver and every parameter carried as runtime-tagged `MndValue`
+values, and dispatches method calls on bare type parameters
+dynamically at runtime (`mnd_call_method`) — so the concrete result
+type exists only at runtime, and check time, seeing one
+declaration-wide body with no substitution, has nothing to type the
+call against. The same holds for the interpreter's evaluator, which
+runs the single body against runtime-tagged values as well. At
+runtime the call
 dispatches on the concrete receiver through the same method tables
 as concrete receivers — `str`, `dict` and struct methods all
 resolve, a struct's fn-typed field called through `T` reaches the

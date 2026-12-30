@@ -59,6 +59,34 @@ UNSUPPORTED_EXPR = {
     "field": "field access",
 }
 
+COOP_TYPES = {
+    "spawn": ("thread[nil]", 1),
+    "join": ("nil", 1),
+    "mutex_new": ("Mutex", 0),
+    "mutex_lock": ("nil", 1),
+    "mutex_unlock": ("nil", 1),
+    "atomic_new": ("Atomic", 1),
+    "atomic_add": ("int", 2),
+    "atomic_get": ("int", 1),
+    "atomic_set": ("nil", 2),
+    "now_millis": ("int", 0),
+    "mono_millis": ("int", 0),
+}
+
+COOP_LABELS = {
+    "spawn": "rt_fiber_spawn",
+    "join": "rt_fiber_join",
+    "mutex_new": "rt_fiber_mutex_new",
+    "mutex_lock": "rt_fiber_mutex_lock",
+    "mutex_unlock": "rt_fiber_mutex_unlock",
+    "atomic_new": "rt_fiber_atomic_new",
+    "atomic_add": "rt_fiber_atomic_add",
+    "atomic_get": "rt_fiber_atomic_get",
+    "atomic_set": "rt_fiber_atomic_set",
+    "now_millis": "rt_fiber_now_millis",
+    "mono_millis": "rt_fiber_mono_millis",
+}
+
 def type_of_ann(ann, ln):
     if ann in ("int", "f64", "bool", "str", "nil", ""):
         return ann if ann else "nil"
@@ -191,6 +219,7 @@ class Lowering:
         self.seeding = False
         self.seed_out = None
         self.wasm = False
+        self.coop = False
         self.globals = {}
         self.gsize = 0
         self.scopes = [{}]
@@ -214,6 +243,8 @@ class Lowering:
         return "..%d" % self._uniq
 
     def type_of_ann(self, ann, ln):
+        if self.coop and ann in ("Atomic", "Mutex", "thread[nil]"):
+            return ann
         return type_of_ann(ann, ln)
 
     def type_of_ann_relaxed(self, ann, tps, ln):
@@ -385,6 +416,22 @@ class Lowering:
             return fn_sig(pts, ret)
         raise NativeError("undefined variable `%s`" % name)
 
+    def coop_check(self, name, args, ln):
+        ret, nargs = COOP_TYPES[name]
+        if len(args) != nargs:
+            raise NativeError("%s() takes exactly %d argument%s"
+                              % (name, nargs, "" if nargs == 1 else "s"), ln)
+        if name == "spawn":
+            ft = self.expr_type(args[0])
+            if not is_fn_type(ft) or fn_params_of(ft) or \
+                    fn_ret_of(ft) != "nil":
+                raise NativeError("native backend: `spawn` expects a "
+                                  "`fn() -> nil` value", ln)
+        elif nargs:
+            for a in args:
+                self.expr_type(a)
+        return ret
+
     def call_type(self, n):
         f = n[1]
         if f[0] == "field":
@@ -392,6 +439,9 @@ class Lowering:
             name = f[2]
         else:
             bt = None
+        if bt is None and self.coop and f[1] in COOP_TYPES:
+            ln = n[-1] if isinstance(n[-1], int) else 0
+            return self.coop_check(f[1], n[2], ln)
         if f[0] == "field" and bt == "dict":
             if name == "has":
                 if len(n[2]) != 1 or self.expr_type(n[2][0]) != "int":
@@ -652,8 +702,9 @@ class Lowering:
                         "shm_map", "shm_unmap", "shm_unlink",
                         "shm_get_i64", "shm_set_i64", "poll_read",
                         "poll_write", "poll_many", "pipe_pair"):
-                raise NativeError("native backend: `%s` is not supported yet"
-                                  % name, ln)
+                if not (self.coop and name in COOP_TYPES):
+                    raise NativeError("native backend: `%s` is not supported "
+                                      "yet" % name, ln)
             for a in n[2]:
                 self.expr_type_gate(a)
         elif tag == "bin":
@@ -1044,6 +1095,22 @@ class Lowering:
         args = n[2]
         ln = n[-1] if isinstance(n[-1], int) else 0
 
+        if self.coop and name in COOP_TYPES:
+            ret = self.coop_check(name, args, ln)
+            entry = self.spill
+            slots = []
+            for a in args:
+                self.gen_expr(a)
+                sb = self.spill_alloc(1)
+                self.stslot("R0", sb)
+                slots.append(sb)
+            self.spill = entry
+            for i, s in enumerate(slots):
+                self.ldslot("A%d" % i, s)
+            self.emit("call", COOP_LABELS[name])
+            if ret != "nil":
+                self.emit("mov", "R0", "RET")
+            return ret
         if name in ("Ok", "Err"):
             raise NativeError("native backend: `Result` is not supported yet; "
                               "use the C backend (`mandela build`)", ln)
@@ -2810,6 +2877,8 @@ class Lowering:
             start_ops.append(("set", "R8", 0))
             start_ops.append(("store", "R8", "R6", 16 * k + 8))
         start_ops.append(("call", "mandela_main"))
+        if self.coop:
+            start_ops.append(("call", "rt_fiber_drain"))
         start_ops.append(("set", "A0", 0))
         start_ops.append(("call", "rt_exit"))
         self.ops = start_ops + self.ops
@@ -2914,6 +2983,8 @@ def main():
         sys.exit(1)
     lw = Lowering("x86-64" if arch == "wasm" else arch)
     lw.wasm = arch == "wasm"
+    lw.coop = os.environ.get("MANDELA_SCHED", "") == "coop" \
+        and arch != "wasm"
     try:
         lw.program(ast)
     except NativeError as e:
@@ -2922,7 +2993,7 @@ def main():
             sys.stderr.write("  --> %s:%d:0\n" % (src, e.line))
         sys.exit(1)
 
-    rt_ops, rt_ro = mc_rt.gen_runtime()
+    rt_ops, rt_ro = mc_rt.gen_runtime(coop=lw.coop)
     ops = rt_ops + lw.ops
     ro = dict(rt_ro)
     ro.update(lw.ro)
@@ -2960,10 +3031,14 @@ def main():
 
     rw_vaddr = mc_elf.BASE + ((len(a.buf) + 64 + 2 * 56 + 4095) // 4096) * 4096
 
-    bss_abs = {"rt_data": rw_vaddr, "mnd_g": rw_vaddr + 80 + mc_rt.RT_SCRATCH}
+    coop_extra = mc_rt.RT_COOP_SIZE if lw.coop else 0
+    bss_abs = {"rt_data": rw_vaddr,
+               "mnd_g": rw_vaddr + 80 + mc_rt.RT_SCRATCH + coop_extra}
     if lw.fnpairs:
-        bss_abs["mnd_fp"] = rw_vaddr + 80 + mc_rt.RT_SCRATCH + lw.gsize
-    bss_size = 80 + mc_rt.RT_SCRATCH + lw.gsize + 16 * len(lw.fnpairs)
+        bss_abs["mnd_fp"] = rw_vaddr + 80 + mc_rt.RT_SCRATCH + coop_extra \
+            + lw.gsize
+    bss_size = 80 + mc_rt.RT_SCRATCH + coop_extra + lw.gsize \
+        + 16 * len(lw.fnpairs)
     a.bss_abs = bss_abs
     a.text_base = text_base
     code = resolve_with_bss(a, arch)
